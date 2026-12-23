@@ -201,6 +201,67 @@ func TestNativeCompositionSnapshotWaitsForOriginalHTTPSReceipt(t *testing.T) {
 	}
 }
 
+// A slow final fence can use up the original Close observation window.
+// An otherwise idle device has no subsequent socket or drain to reap it.
+func TestNativeCompositionExpiredCloseReleasesWithoutAnotherConnection(t *testing.T) {
+	c := compositionScopedFailureController()
+	f := newCompositionChainWorkload(t, c, nil, false, "fallback", 25*time.Millisecond)
+	counts := func() map[string]int64 {
+		t.Helper()
+		raw, err := native.TrafficJSON()
+		var stats map[string]int64
+		if err != nil || json.Unmarshal([]byte(raw), &stats) != nil {
+			t.Fatal("native counters", err)
+		}
+		return stats
+	}
+	before := counts()
+	ingest := c.ports.ingest
+	var closeRow *native.ScopedEnhancementTCPOutcome
+	c.ports.ingest = func(ctx context.Context, l *appservice.RuntimeEnhancementTargetLearner, rows []appservice.RuntimeEnhancementTargetOutcomeWitness) error {
+		for _, row := range rows {
+			if tcp, ok := row.(*native.ScopedEnhancementTCPOutcome); ok && tcp.TerminalObservationPending() {
+				closeRow = tcp
+				return context.DeadlineExceeded
+			}
+		}
+		return ingest(ctx, l, rows)
+	}
+	body, m, err := f.exchange(t)
+	if err != nil || !bytes.Equal(body, f.body) || m.RouteScopedExecution == nil {
+		t.Fatal("actual HTTPS response", err)
+	}
+	if err = c.flush(t.Context(), f.service); !errors.Is(err, context.DeadlineExceeded) || closeRow == nil {
+		t.Fatal("expected the original unconfirmed Close", err)
+	}
+	c.ports.ingest = ingest
+	until := closeRow.TerminalObservationRetryUntilUnixMS()
+	if wait := time.Until(time.UnixMilli(until + 2)); wait > 0 {
+		time.Sleep(wait)
+	}
+	// A pending pass must not drain a successor batch to fix accounting.
+	drain := c.ports.drain
+	c.ports.drain = func(int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
+		t.Fatal("unexpected second drain")
+		return nil
+	}
+	err = c.flush(t.Context(), f.service)
+	c.ports.drain = drain
+	after := counts()
+	if err != nil || len(c.pending) != 0 || closeRow.Facts().Flow.TerminalSettled() ||
+		after["learningTerminalExpired"]-before["learningTerminalExpired"] != 1 ||
+		after["learningTerminalSettled"] != before["learningTerminalSettled"] {
+		t.Fatal("idle expiry not accounted exactly once without ACK", err, len(c.pending), before, after)
+	}
+	f.download(t)
+	next := counts()
+	if next["learningTerminalExpired"] != after["learningTerminalExpired"] ||
+		next["learningTerminalSettled"]-before["learningTerminalSettled"] != 1 ||
+		f.applicationRequests.Load() != 2 {
+		t.Fatal("new request lost, replayed or charged the old receipt", before, next)
+	}
+}
+
 func TestNativeCompositionPendingGrantReviewSurvivesFreshReaderOP133UnchangedSource(t *testing.T) {
 	f := newCompositionChainFixture(t)
 	config, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
@@ -287,6 +348,13 @@ func newCompositionChainFixtureWithService(t *testing.T, controller *scopedEnhan
 
 func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancementController, service *appservice.Service, hedge bool, readers ...appservice.RuntimeCatalogReader) *compositionChainFixture {
 	t.Helper()
+	return newCompositionChainWorkload(t, controller, service, hedge, "fallback", 0, readers...)
+}
+
+// A short interval changes only the test origin's payload and pacing. The
+// controller, deadlines and all Native and Core delegates stay in production.
+func newCompositionChainWorkload(t *testing.T, controller *scopedEnhancementController, service *appservice.Service, hedge bool, groupType string, intervalOverride time.Duration, readers ...appservice.RuntimeCatalogReader) *compositionChainFixture {
+	t.Helper()
 	if controller == nil {
 		t.Fatal("actual fixture controller required")
 	}
@@ -305,6 +373,9 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 		service = appservice.New()
 	}
 	f := &compositionChainFixture{service: service, controller: controller, body: bytes.Repeat([]byte("verified native automatic chain body\n"), 4096), network: &model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 7, Revision: 3, Transport: "wifi", IPv4Available: true, DNSEpoch: 2, RouteEpoch: 1}, heldStarted: make(chan struct{}, 1), heldRelease: make(chan struct{})}
+	if intervalOverride > 0 {
+		f.body = f.body[:2048]
+	}
 	if len(readers) > 1 {
 		t.Fatal("only one original native reader may own the fixture")
 	}
@@ -313,6 +384,9 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 	}
 	t.Cleanup(func() { _ = f.service.Close() })
 	origin := func(interval time.Duration, delay *atomic.Int64) *httptest.Server {
+		if intervalOverride > 0 {
+			interval = intervalOverride
+		}
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			f.applicationRequests.Add(1)
 			if r.Method != "GET" || r.URL.Path != "/fixture" {
@@ -368,7 +442,16 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 	})
 	b := compositionChainProxy(t, fast.Listener.Addr().String(), domain, &f.fast)
 	pa, pb := netip.MustParseAddrPort(a.Listener.Addr().String()), netip.MustParseAddrPort(b.Listener.Addr().String())
-	yaml := fmt.Sprintf("mode: rule\nproxies:\n  - {name: original, type: http, server: '%s', port: %d}\n  - {name: alternate, type: http, server: '%s', port: %d}\nproxy-groups:\n  - {name: Inner, type: select, proxies: [original]}\n  - {name: Review, type: fallback, url: https://%s/fixture, interval: 0, lazy: true, proxies: [Inner, alternate]}\nrules:\n  - DOMAIN,%s,Review\n  - MATCH,REJECT\n", pa.Addr(), pa.Port(), pb.Addr(), pb.Port(), f.host, f.host)
+	yaml := fmt.Sprintf("mode: rule\nproxies:\n  - {name: original, type: http, server: '%s', port: %d}\n  - {name: alternate, type: http, server: '%s', port: %d}\nproxy-groups:\n  - {name: Inner, type: select, proxies: [original]}\n  - {name: Review, type: %s, url: https://%s/fixture, interval: 0, lazy: true, proxies: [Inner, alternate]}\nrules:\n  - DOMAIN,%s,Review\n  - MATCH,REJECT\n", pa.Addr(), pa.Port(), pb.Addr(), pb.Port(), groupType, f.host, f.host)
+	yes, no := true, false
+	f.installChainWorkload(t, yaml, appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, DirectToProxy: &no, ProxyToDirect: &no, ActiveProbe: &no, Hedge: &hedge})
+	// Runs before listener cleanup even if an assertion fails while held.
+	t.Cleanup(func() { f.heldReleaseOnce.Do(func() { close(f.heldRelease) }) })
+	return f
+}
+
+func (f *compositionChainFixture) installChainWorkload(t *testing.T, yaml string, permissions appservice.EnhancementGrantPermissionIntent) {
+	t.Helper()
 	profile, err := f.service.SaveProfile(t.Context(), model.ImportProfileRequest{SourceName: "actual-chain-controller.yaml", Content: yaml})
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +463,7 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 	if err != nil || config.RuntimePolicy.Strategy != "balanced" {
 		t.Fatal("actual balanced policy", err)
 	}
-	yes, no := true, false
+	yes := true
 	artifact, err := f.service.PrepareTunnelArtifact(t.Context(), model.PrepareTunnelArtifactRequest{ProfileID: f.profile, MinimumStateVersion: config.StateVersion, Target: model.TunnelArtifactTargetMihomo, SmartRouting: &yes, HostExecutionCapability: tunnelArtifactHostCapabilityForControllerTest()})
 	if err != nil {
 		t.Fatal(err)
@@ -395,7 +478,7 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{ProfileID: f.profile, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: catalog.Catalog.IdentitySHA256, BindingOrdinal: 0, Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, DirectToProxy: &no, ProxyToDirect: &no, ActiveProbe: &no, Hedge: &hedge}})
+	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{ProfileID: f.profile, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: catalog.Catalog.IdentitySHA256, BindingOrdinal: 0, Permissions: permissions})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,16 +491,13 @@ func newCompositionChainGrantFixture(t *testing.T, controller *scopedEnhancement
 		native.StopTun()
 		f.controller.mu.Lock()
 		if f.controller.service == f.service {
-			f.controller.owned = nil
+			f.controller.owned, f.controller.ownedCore, f.controller.renewalRequest = nil, nil, nil
 			f.controller.learner = nil
 			f.controller.service = nil
 			f.controller.clearPending()
 		}
 		f.controller.mu.Unlock()
 	})
-	// Runs before listener cleanup even if an assertion fails while held.
-	t.Cleanup(func() { f.heldReleaseOnce.Do(func() { close(f.heldRelease) }) })
-	return f
 }
 
 func (f *compositionChainFixture) runtimeCatalogReader() appservice.RuntimeCatalogReader {
@@ -474,8 +554,12 @@ func (f *compositionChainFixture) refreshOnce(ctx context.Context) error {
 
 func (f *compositionChainFixture) exchange(t *testing.T) ([]byte, *C.Metadata, error) {
 	t.Helper()
+	return f.exchangeFrom(32217)
+}
+
+func (f *compositionChainFixture) exchangeFrom(sourcePort uint16) ([]byte, *C.Metadata, error) {
 	client, ingress := net.Pipe()
-	m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: f.host, DstIP: netip.MustParseAddr("8.8.8.8"), DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 32217}
+	m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: f.host, DstIP: netip.MustParseAddr("8.8.8.8"), DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: sourcePort}
 	done := make(chan struct{})
 	go func() { tunnel.Tunnel.HandleTCPConn(ingress, m); close(done) }()
 	conn := tls.Client(client, &tls.Config{RootCAs: f.roots, ServerName: f.host, MinVersion: tls.VersionTLS12})
@@ -500,23 +584,56 @@ func (f *compositionChainFixture) exchange(t *testing.T) ([]byte, *C.Metadata, e
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("actual native TLS stream did not settle")
+		return nil, m, errors.New("actual native TLS stream did not settle")
 	}
 	return body, m, err
 }
 
 func (f *compositionChainFixture) download(t *testing.T) {
 	t.Helper()
-	// Serialize the existing consumer so this test can inspect original opaque
-	// native rows before exactly the production consumer ingests/ACKs them.
+	// Keep the production consumer and lease scheduler running during I/O.
+	// Holding c.mu across a multi-second download can prevent renewal of
+	// the very collection this test expects to handle the next connection.
+	body, m, err := f.exchange(t)
 	c := f.controller
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	body, m, err := f.exchange(t)
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(f.body) || m.RouteScopedExecution == nil {
 		t.Fatal("actual verified TLS full body", err, len(body), m.RouteScopedExecution != nil)
 	}
-	if err = c.flushLocked(t.Context(), f.service); err != nil {
+	err = c.flushLocked(t.Context(), f.service)
+	if errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) && len(c.pending) > 0 {
+		// The fixture owns c.mu, so the real worker cannot deliver this
+		// batch's next pass. Drive only the same unacknowledged Close,
+		// through the production controller and within both original limits.
+		batch, learner, until := c.pendingBatch, c.pendingLearner, c.pendingUntil
+		var terminal *appservice.RuntimeEnhancementTargetFlow
+		for _, w := range c.pending {
+			row := w.Facts()
+			if row.Kind != "transport_closed" || row.Flow == nil {
+				continue
+			}
+			if terminal != nil && terminal != row.Flow {
+				t.Fatal("unexpected second download")
+			}
+			terminal = row.Flow
+			closeLimit := time.UnixMilli(w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }).TerminalObservationRetryUntilUnixMS())
+			if closeLimit.Before(until) {
+				until = closeLimit
+			}
+		}
+		for terminal != nil && errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) && len(c.pending) > 0 {
+			if c.pendingBatch != batch || c.pendingLearner != learner || !time.Now().Add(50*time.Millisecond).Before(until) {
+				t.Fatal("original terminal batch replaced or unconfirmed at deadline", err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			err = c.flushLocked(t.Context(), f.service)
+		}
+		if terminal == nil || !terminal.TerminalSettled() || !time.Now().Before(until) {
+			t.Fatal("missing original durable terminal ACK", err)
+		}
+	}
+	if err != nil {
 		t.Fatal("production window/terminal ingestion", err)
 	}
 }

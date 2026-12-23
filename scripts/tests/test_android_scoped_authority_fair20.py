@@ -45,6 +45,22 @@ class AndroidFair20Controls(unittest.TestCase):
         fixture_dir = ROOT/"scripts/targetlab/descriptor_snapshots"
         versions = [
             (V.Protocol, current, "current_schema_descriptor_hash", V.SCHEMA_SHA),
+            (V.HistoricalPrePacingProtocol, (fixture_dir / "pre-trial-pacing-5d3f.schema.pb").read_bytes(),
+             "historical_pre_pacing_schema_descriptor_hash", V.HISTORICAL_PRE_PACING_SCHEMA_SHA),
+            (V.HistoricalPreContextProtocol, (fixture_dir / "pre-selection-context-0f26.schema.pb").read_bytes(),
+             "historical_pre_context_schema_descriptor_hash", V.HISTORICAL_PRE_CONTEXT_SCHEMA_SHA),
+            (V.HistoricalPreStartupCheckProtocol, (fixture_dir / "pre-startup-check-08f7.schema.pb").read_bytes(),
+             "historical_pre_startup_check_schema_descriptor_hash", V.HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA),
+            (V.HistoricalPreHandshakeProtocol, (fixture_dir / "pre-background-handshake-f83f.schema.pb").read_bytes(),
+             "historical_pre_handshake_schema_descriptor_hash", V.HISTORICAL_PRE_HANDSHAKE_SCHEMA_SHA),
+            (V.HistoricalPreRaceSkipProtocol, (fixture_dir / "pre-race-skip-f9c3.schema.pb").read_bytes(),
+             "historical_pre_race_skip_schema_descriptor_hash", V.HISTORICAL_PRE_RACE_SKIP_SCHEMA_SHA),
+            (V.HistoricalPreDirectFamilyProtocol, (fixture_dir / "pre-direct-family-c938.schema.pb").read_bytes(),
+             "historical_pre_direct_family_schema_descriptor_hash", V.HISTORICAL_PRE_DIRECT_FAMILY_SCHEMA_SHA),
+            (V.HistoricalPreSelectionDetailProtocol, (fixture_dir / "pre-selection-detail-d71f.schema.pb").read_bytes(),
+             "historical_pre_selection_detail_schema_descriptor_hash", V.HISTORICAL_PRE_SELECTION_DETAIL_SCHEMA_SHA),
+            (V.HistoricalPreMonitorBatchProtocol, (fixture_dir / "pre-monitor-batch-3677.schema.pb").read_bytes(),
+             "historical_pre_monitor_batch_schema_descriptor_hash", V.HISTORICAL_PRE_MONITOR_BATCH_SCHEMA_SHA),
             (V.HistoricalPreTLSRaceProtocol, (fixture_dir / "pre-tls-race-a7de.schema.pb").read_bytes(),
              "historical_pre_tls_race_schema_descriptor_hash", V.HISTORICAL_PRE_TLS_RACE_SCHEMA_SHA),
             (V.HistoricalPreLiveSelectorsProtocol, (fixture_dir / "pre-live-selectors-25f7.schema.pb").read_bytes(),
@@ -72,7 +88,14 @@ class AndroidFair20Controls(unittest.TestCase):
             (V.HistoricalSixCountProtocol, (fixture_dir/"six-count-d52e.schema.pb").read_bytes(),
              "historical_six_count_schema_descriptor_hash", V.HISTORICAL_SIX_COUNT_SCHEMA_SHA),
         ]
-        self.assertEqual(V.SCHEMA_SHA, "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08")
+        self.assertEqual(V.SCHEMA_SHA, "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1")
+        self.assertEqual(V.HISTORICAL_PRE_PACING_SCHEMA_SHA, "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7")
+        self.assertEqual(V.HISTORICAL_PRE_CONTEXT_SCHEMA_SHA, "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45")
+        self.assertEqual(V.HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA, "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7")
+        self.assertEqual(V.HISTORICAL_PRE_HANDSHAKE_SCHEMA_SHA, "f83f5627be16af3370ce0ed2bf334be48f34e94f88efd889c9ced521aabc8cb2")
+        self.assertEqual(V.HISTORICAL_PRE_RACE_SKIP_SCHEMA_SHA, "f9c3949d336be8deb2d21ef15a0b98f35e6e92fa81a30dd97945e05151646afe")
+        self.assertEqual(V.HISTORICAL_PRE_DIRECT_FAMILY_SCHEMA_SHA, "c9388e9c5f3ed71c148764d26f72e803ad0288cee05f65ed82f8b5c0f0c41041")
+        self.assertEqual(V.HISTORICAL_PRE_SELECTION_DETAIL_SCHEMA_SHA, "d71f24c9fb46b8aa54fad9b00cc222afb00bdaf2477d4373f652e78156def6bf")
         self.assertEqual(V.HISTORICAL_PRE_LIVE_SELECTORS_SCHEMA_SHA, "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa")
         self.assertEqual(V.HISTORICAL_PRE_SELECTOR_OVERRIDES_SCHEMA_SHA, "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee")
         self.assertEqual(V.HISTORICAL_PRE_TRUSTED_LAN_SUBSCRIPTION_SCHEMA_SHA, "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b")

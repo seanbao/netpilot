@@ -115,6 +115,8 @@ internal data class PathProbePlan(
 internal interface PathProbeRuntimeAuthority {
     fun access(): PathProbeRuntimeAccess
 
+    fun startupAccess(): PathProbeRuntimeAccess = access()
+
     fun currentNetwork(): AndroidRoutingNetworkContext?
 
     fun snapshot(profileID: String): AndroidRuntimeSnapshot?
@@ -191,8 +193,9 @@ internal class NetpilotPathDiagnosticsRunner(
                 field = "url",
                 description = "must be http or https and include a host",
             )
+        fun currentAccess() = if (request.recordSamples) runtime.access() else runtime.startupAccess()
         val access = operation(PathProbeOperation.RuntimeAccess, "path probe runtime access failed") {
-            runtime.access()
+            currentAccess()
         }
         if (access.vpnStatus != "running") {
             throw PathProbeOperationError(
@@ -277,7 +280,7 @@ internal class NetpilotPathDiagnosticsRunner(
         // A batch can outlive an underlay handover, a VPN stop or a profile reload.
         // Do not send the next request or publish mixed measurements under the first plan.
         fun requireCurrent() = operation(PathProbeOperation.RuntimeAccess, "path probe runtime changed") {
-            check(plan.networkContext != null && runtime.access() == access &&
+            check(plan.networkContext != null && currentAccess() == access &&
                 runtime.currentNetwork() == plan.networkContext) { "VPN owner or physical network changed" }
         }
         val results = selection.map { path ->

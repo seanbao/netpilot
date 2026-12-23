@@ -101,4 +101,25 @@ public interface UiPreferencesOrBuilder extends
    */
   com.google.protobuf.ByteString
       getProfileIntroductionSha256Bytes();
+
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return Whether the startupSelfTestDisabled field is set.
+   */
+  boolean hasStartupSelfTestDisabled();
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return The startupSelfTestDisabled.
+   */
+  boolean getStartupSelfTestDisabled();
 }

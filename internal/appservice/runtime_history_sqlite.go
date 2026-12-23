@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -31,11 +30,13 @@ const (
 	maxCoreStateDatabaseBytes            = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes
 	maxRuntimeHistoryRecordPayloadBytes  = 1024 * 1024
 	maxRuntimeHistoryProfilePayloadBytes = 32 * 1024 * 1024
-	runtimeHistoryDatabaseSchemaVersion  = 7
+	runtimeHistoryDatabaseSchemaVersion  = 9
 )
 
 // Physical predecessor with the complete v4/v5 GC migration committed.
 const coreGCWitnessDatabaseSchemaVersion = 6
+const speedPriorDatabaseSchemaVersion = 7
+const targetEvidenceDatabaseSchemaVersion = 8
 
 type sqliteRuntimeHistoryStore struct {
 	path string
@@ -236,7 +237,7 @@ CHECK (installed_generation > 0)`); err != nil {
 		}
 		schemaVersion = coreGCWitnessDatabaseSchemaVersion
 	}
-	if schemaVersion == coreGCWitnessDatabaseSchemaVersion {
+	if schemaVersion == coreGCWitnessDatabaseSchemaVersion || schemaVersion == speedPriorDatabaseSchemaVersion || schemaVersion == targetEvidenceDatabaseSchemaVersion {
 		tx, err := store.beginWrite()
 		if err != nil {
 			return err
@@ -253,7 +254,7 @@ CHECK (installed_generation > 0)`); err != nil {
 		// Load owns both projections of an installed predecessor. It must be
 		// able to roll back the physical upgrade if either projection fails.
 		if errors.Is(err, sql.ErrNoRows) || logical == coreStateSQLiteStorageSchema {
-			if err := upgradeSpeedPriorSchema(tx); err != nil {
+			if err := upgradeCoreTables(tx, schemaVersion); err != nil {
 				return err
 			}
 		}
@@ -269,8 +270,30 @@ CHECK (installed_generation > 0)`); err != nil {
 	return validateRuntimeHistorySQLiteSchema(store.db)
 }
 
-func upgradeSpeedPriorSchema(tx *sql.Tx) error {
-	if err := createSpeedPriorSchema(tx); err != nil {
+// Upgrade the physical layout in the same transaction as both logical
+// projections. An interrupted installation must still open in the prior binary.
+func upgradeCoreTables(tx *sql.Tx, physical int) error {
+	if physical == coreGCWitnessDatabaseSchemaVersion {
+		if err := createSpeedPriorSchema(tx); err != nil {
+			return err
+		}
+	}
+	if physical == runtimeHistoryDatabaseSchemaVersion {
+		return nil
+	}
+	if physical != coreGCWitnessDatabaseSchemaVersion && physical != speedPriorDatabaseSchemaVersion && physical != targetEvidenceDatabaseSchemaVersion {
+		return errors.New("core state: unexpected physical predecessor")
+	}
+	if physical < targetEvidenceDatabaseSchemaVersion {
+		ddl := strings.Replace(targetEvidenceSchema, "CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+		if _, err := tx.Exec(ddl); err != nil {
+			return err
+		}
+	}
+	if err := validateTargetEvidenceSchema(tx); err != nil {
+		return err
+	}
+	if err := createInteractionSchema(tx); err != nil {
 		return err
 	}
 	_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", runtimeHistoryDatabaseSchemaVersion))
@@ -337,7 +360,17 @@ func validateRuntimeHistorySQLiteSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&physicalVersion); err != nil {
 		return err
 	}
-	if physicalVersion >= 7 {
+	if physicalVersion >= 9 {
+		if err := validateInteractionSchema(db); err != nil {
+			return err
+		}
+	}
+	if physicalVersion >= targetEvidenceDatabaseSchemaVersion {
+		if err := validateTargetEvidenceSchema(db); err != nil {
+			return err
+		}
+	}
+	if physicalVersion >= speedPriorDatabaseSchemaVersion {
 		if err := validateSpeedPriorSchema(db); err != nil {
 			return err
 		}
@@ -1269,32 +1302,16 @@ func sqliteRuntimeObservationKey(profileID string, observation model.RuntimeObse
 	return runtimeHistoryRecordKey(profileID + "\x00" + runtimeEvidenceIdentityKey(observation.Provenance, observation.ID))
 }
 
-// Compare the same identity fields as sqliteRuntimeObservationKey without
-// formatting and hashing the unchanged rows of the committed predecessor.
-type runtimeHistoryObservationIdentity struct {
-	id         string
-	provenance model.RuntimeEvidenceProvenance
-	scoped     bool
-}
-
-func sqliteObservationIdentity(observation *model.RuntimeObservation) runtimeHistoryObservationIdentity {
-	identity := runtimeHistoryObservationIdentity{id: observation.ID}
-	if observation.Provenance != nil {
-		identity.provenance = *observation.Provenance
-		identity.scoped = true
-	}
-	return identity
-}
-
 type sqliteRuntimeObservationDelta struct {
 	remove, update []int
 	appendFrom     int
 }
 
 func planSQLiteRuntimeObservationDelta(previous, next []model.RuntimeObservation) (sqliteRuntimeObservationDelta, error) {
-	indices := make(map[runtimeHistoryObservationIdentity]int, len(previous))
+	var identities observationIdentities
+	indices := make(map[observationKey]int, max(len(previous), len(next)))
 	for i := range previous {
-		identity := sqliteObservationIdentity(&previous[i])
+		identity := identities.key(&previous[i])
 		if _, duplicate := indices[identity]; duplicate {
 			return sqliteRuntimeObservationDelta{}, errors.New("duplicate predecessor observation identity")
 		}
@@ -1302,25 +1319,25 @@ func planSQLiteRuntimeObservationDelta(previous, next []model.RuntimeObservation
 	}
 	plan := sqliteRuntimeObservationDelta{appendFrom: len(next)}
 	retained := make([]bool, len(previous))
-	seen := make(map[runtimeHistoryObservationIdentity]struct{}, len(next))
 	lastRetained := -1
 	for i := range next {
-		identity := sqliteObservationIdentity(&next[i])
-		if _, duplicate := seen[identity]; duplicate {
+		identity := identities.key(&next[i])
+		index, exists := indices[identity]
+		if exists && index < 0 {
 			return sqliteRuntimeObservationDelta{}, errors.New("duplicate observation identity")
 		}
-		seen[identity] = struct{}{}
+		// Even a row in the appended suffix must be unique.
+		indices[identity] = -1
 		if i >= plan.appendFrom {
 			continue
 		}
-		index, exists := indices[identity]
 		if !exists || index <= lastRetained {
 			plan.appendFrom = i
 			continue
 		}
 		lastRetained = index
 		retained[index] = true
-		if !reflect.DeepEqual(&previous[index], &next[i]) {
+		if !sameRuntimeObservation(&previous[index], &next[i]) {
 			plan.update = append(plan.update, i)
 		}
 	}
@@ -1330,6 +1347,48 @@ func planSQLiteRuntimeObservationDelta(previous, next []model.RuntimeObservation
 		}
 	}
 	return plan, nil
+}
+
+// Each reconciliation writes one profile and one table, using at most
+// three statements. Prepare each on first use and share it only for this
+// batch. Bursts of closes otherwise parse the same SQL once per record
+// while holding the state writer.
+type sqliteHistoryBatch struct {
+	tx        *sql.Tx
+	removeSQL string
+	kind      runtimeHistorySQLiteRecordKind
+	profileID string
+	prepared  map[string]*sql.Stmt
+}
+
+func (b *sqliteHistoryBatch) exec(query string, args ...any) (sql.Result, error) {
+	stmt := b.prepared[query]
+	if stmt == nil {
+		var err error
+		stmt, err = b.tx.Prepare(query)
+		if err != nil {
+			return nil, err
+		}
+		if b.prepared == nil {
+			b.prepared = make(map[string]*sql.Stmt, 3)
+		}
+		b.prepared[query] = stmt
+	}
+	return stmt.Exec(args...)
+}
+
+func (b *sqliteHistoryBatch) close() {
+	for _, stmt := range b.prepared {
+		_ = stmt.Close()
+	}
+}
+
+func (b *sqliteHistoryBatch) remove(key string) (sql.Result, error) {
+	if b.removeSQL == "" {
+		table, column := sqliteRuntimeHistoryTable(b.kind)
+		b.removeSQL = fmt.Sprintf("DELETE FROM %s WHERE profile_id = ? AND %s = ?", table, column)
+	}
+	return b.exec(b.removeSQL, b.profileID, key)
 }
 
 // The metadata CAS has already verified this committed predecessor. Keep the
@@ -1356,11 +1415,10 @@ func syncSQLiteRuntimeObservationDelta(tx *sql.Tx, profileID string, previous, n
 			return syncSQLiteRuntimeHistoryRecords(tx, runtimeHistoryObservationRecord, profileID, records)
 		}
 	}
+	batch := sqliteHistoryBatch{tx: tx, kind: runtimeHistoryObservationRecord, profileID: profileID}
+	defer batch.close()
 	for _, index := range plan.remove {
-		result, err := tx.Exec(
-			"DELETE FROM runtime_history_observations WHERE profile_id = ? AND record_key = ?",
-			profileID, sqliteRuntimeObservationKey(profileID, previous[index]),
-		)
+		result, err := batch.remove(sqliteRuntimeObservationKey(profileID, previous[index]))
 		if err != nil {
 			return fmt.Errorf("runtime history: delete observation for %q: %w", profileID, err)
 		}
@@ -1373,7 +1431,7 @@ func syncSQLiteRuntimeObservationDelta(tx *sql.Tx, profileID string, previous, n
 		if err != nil {
 			return err
 		}
-		if err := updateSQLiteRuntimeHistoryRecord(tx, runtimeHistoryObservationRecord, profileID, record); err != nil {
+		if err := batch.update(record); err != nil {
 			return err
 		}
 	}
@@ -1383,7 +1441,7 @@ func syncSQLiteRuntimeObservationDelta(tx *sql.Tx, profileID string, previous, n
 			return err
 		}
 		lastOrdinal++
-		if err := insertSQLiteRuntimeHistoryRecord(tx, runtimeHistoryObservationRecord, profileID, lastOrdinal, record); err != nil {
+		if err := batch.insert(lastOrdinal, record); err != nil {
 			return err
 		}
 	}
@@ -1476,6 +1534,8 @@ func syncSQLiteRuntimeHistoryRecords(
 	if lastRetainedOrdinal > maxRuntimeHistoryOrdinal-int64(newRecords) {
 		incremental = false
 	}
+	batch := sqliteHistoryBatch{tx: tx, kind: kind, profileID: profileID}
+	defer batch.close()
 	if !incremental {
 		if _, err := tx.Exec(
 			fmt.Sprintf("DELETE FROM %s WHERE profile_id = ?", table),
@@ -1484,13 +1544,7 @@ func syncSQLiteRuntimeHistoryRecords(
 			return fmt.Errorf("runtime history: rebalance %s %q: %w", table, profileID, err)
 		}
 		for index, record := range records {
-			if err := insertSQLiteRuntimeHistoryRecord(
-				tx,
-				kind,
-				profileID,
-				int64(index),
-				record,
-			); err != nil {
+			if err := batch.insert(int64(index), record); err != nil {
 				return err
 			}
 		}
@@ -1501,11 +1555,7 @@ func syncSQLiteRuntimeHistoryRecords(
 		if _, retained := wanted[key]; retained {
 			continue
 		}
-		if _, err := tx.Exec(
-			fmt.Sprintf("DELETE FROM %s WHERE profile_id = ? AND %s = ?", table, keyColumn),
-			profileID,
-			key,
-		); err != nil {
+		if _, err := batch.remove(key); err != nil {
 			return fmt.Errorf("runtime history: delete stale %s record for %q: %w", table, profileID, err)
 		}
 	}
@@ -1516,18 +1566,12 @@ func syncSQLiteRuntimeHistoryRecords(
 			if bytes.Equal(stored.payload, record.payload) {
 				continue
 			}
-			if err := updateSQLiteRuntimeHistoryRecord(tx, kind, profileID, record); err != nil {
+			if err := batch.update(record); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := insertSQLiteRuntimeHistoryRecord(
-			tx,
-			kind,
-			profileID,
-			nextOrdinal,
-			record,
-		); err != nil {
+		if err := batch.insert(nextOrdinal, record); err != nil {
 			return err
 		}
 		nextOrdinal++
@@ -1583,22 +1627,16 @@ func loadStoredSQLiteRuntimeHistoryRecords(
 	return records, nil
 }
 
-func insertSQLiteRuntimeHistoryRecord(
-	tx *sql.Tx,
-	kind runtimeHistorySQLiteRecordKind,
-	profileID string,
-	ordinal int64,
-	record runtimeHistorySQLiteRecord,
-) error {
+func (b *sqliteHistoryBatch) insert(ordinal int64, record runtimeHistorySQLiteRecord) error {
 	var err error
-	switch kind {
+	switch b.kind {
 	case runtimeHistoryObservationRecord:
-		_, err = tx.Exec(`
+		_, err = b.exec(`
 INSERT INTO runtime_history_observations(
     record_key, profile_id, ordinal, item_id, owner_key, observed_at, created_at, payload
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			record.key,
-			profileID,
+			b.profileID,
 			ordinal,
 			record.itemID,
 			record.ownerKey,
@@ -1607,12 +1645,12 @@ INSERT INTO runtime_history_observations(
 			record.payload,
 		)
 	case runtimeHistoryMetricRecord:
-		_, err = tx.Exec(`
+		_, err = b.exec(`
 INSERT INTO runtime_history_metric_samples(
     record_key, profile_id, ordinal, item_id, owner_key, recorded_at, payload
 ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			record.key,
-			profileID,
+			b.profileID,
 			ordinal,
 			record.itemID,
 			record.ownerKey,
@@ -1620,10 +1658,10 @@ INSERT INTO runtime_history_metric_samples(
 			record.payload,
 		)
 	case runtimeHistoryChangeRecord:
-		_, err = tx.Exec(`
+		_, err = b.exec(`
 INSERT INTO runtime_history_changes(profile_id, ordinal, change_id, created_at, payload)
 VALUES (?, ?, ?, ?, ?)`,
-			profileID,
+			b.profileID,
 			ordinal,
 			record.key,
 			record.primaryTime,
@@ -1633,23 +1671,18 @@ VALUES (?, ?, ?, ?, ?)`,
 		panic("unknown runtime history SQLite record kind")
 	}
 	if err != nil {
-		table, _ := sqliteRuntimeHistoryTable(kind)
-		return fmt.Errorf("runtime history: insert %s record for %q: %w", table, profileID, err)
+		table, _ := sqliteRuntimeHistoryTable(b.kind)
+		return fmt.Errorf("runtime history: insert %s record for %q: %w", table, b.profileID, err)
 	}
 	return nil
 }
 
-func updateSQLiteRuntimeHistoryRecord(
-	tx *sql.Tx,
-	kind runtimeHistorySQLiteRecordKind,
-	profileID string,
-	record runtimeHistorySQLiteRecord,
-) error {
+func (b *sqliteHistoryBatch) update(record runtimeHistorySQLiteRecord) error {
 	var result sql.Result
 	var err error
-	switch kind {
+	switch b.kind {
 	case runtimeHistoryObservationRecord:
-		result, err = tx.Exec(`
+		result, err = b.exec(`
 UPDATE runtime_history_observations
 SET item_id = ?, owner_key = ?, observed_at = ?, created_at = ?, payload = ?
 WHERE profile_id = ? AND record_key = ?`,
@@ -1658,11 +1691,11 @@ WHERE profile_id = ? AND record_key = ?`,
 			record.primaryTime,
 			record.secondaryTime,
 			record.payload,
-			profileID,
+			b.profileID,
 			record.key,
 		)
 	case runtimeHistoryMetricRecord:
-		result, err = tx.Exec(`
+		result, err = b.exec(`
 UPDATE runtime_history_metric_samples
 SET item_id = ?, owner_key = ?, recorded_at = ?, payload = ?
 WHERE profile_id = ? AND record_key = ?`,
@@ -1670,28 +1703,28 @@ WHERE profile_id = ? AND record_key = ?`,
 			record.ownerKey,
 			record.primaryTime,
 			record.payload,
-			profileID,
+			b.profileID,
 			record.key,
 		)
 	case runtimeHistoryChangeRecord:
-		result, err = tx.Exec(`
+		result, err = b.exec(`
 UPDATE runtime_history_changes
 SET created_at = ?, payload = ?
 WHERE profile_id = ? AND change_id = ?`,
 			record.primaryTime,
 			record.payload,
-			profileID,
+			b.profileID,
 			record.key,
 		)
 	default:
 		panic("unknown runtime history SQLite record kind")
 	}
-	table, _ := sqliteRuntimeHistoryTable(kind)
+	table, _ := sqliteRuntimeHistoryTable(b.kind)
 	if err != nil {
-		return fmt.Errorf("runtime history: update %s record for %q: %w", table, profileID, err)
+		return fmt.Errorf("runtime history: update %s record for %q: %w", table, b.profileID, err)
 	}
 	if rows, err := result.RowsAffected(); err != nil || rows != 1 {
-		return fmt.Errorf("runtime history: update %s record for %q: affected %d rows: %v", table, profileID, rows, err)
+		return fmt.Errorf("runtime history: update %s record for %q: affected %d rows: %v", table, b.profileID, rows, err)
 	}
 	return nil
 }
@@ -1722,7 +1755,7 @@ func runtimeHistoryOwnerKey(provenance *model.RuntimeEvidenceProvenance) string 
 		fmt.Sprint(provenance.TunnelSession.Generation),
 		fmt.Sprint(provenance.TunnelSession.Revision),
 		fmt.Sprint(provenance.TunnelSession.UpdatedUnixMS),
-		provenance.TunnelArtifact.ConfigSHA256,
+		runtimeEvidenceArtifactKey(provenance.TunnelArtifact),
 		provenance.TunnelArtifact.SourceStateVersion.Lineage,
 		fmt.Sprint(provenance.TunnelArtifact.SourceStateVersion.Generation),
 		fmt.Sprint(provenance.TunnelArtifact.SmartRouting),

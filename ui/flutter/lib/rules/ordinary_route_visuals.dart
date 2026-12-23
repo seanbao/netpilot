@@ -91,14 +91,20 @@ class _SelectionIntro extends StatelessWidget {
 /// Each path keeps its own label, including when a long group wraps on a
 /// narrow outer screen. Permission to try a path never implies it won.
 class _AvailablePaths extends StatelessWidget {
-  const _AvailablePaths({required this.original, required this.alternate});
+  const _AvailablePaths({required this.original, required this.alternate})
+      : directRace = null;
   _AvailablePaths.saved(pb.EnhancementGrantRecord record)
       : original = record.scope.rule.originalAdapter,
+        directRace =
+            reviewedMatchBackup(record.scope, record.permissions) != null
+                ? record.permissions.hedge
+                : null,
         alternate = record.permissions.proxyToDirect
             ? 'DIRECT'
             : record.permissions.otherGroups.single.name;
   final String original;
   final String? alternate;
+  final bool? directRace;
 
   @override
   Widget build(BuildContext context) {
@@ -141,7 +147,51 @@ class _AvailablePaths extends StatelessWidget {
       children: [
         path(zh ? '原出口' : 'Original', original),
         if (alternate case final name?) path(zh ? '备选' : 'Alternate', name),
+        if (directRace != null)
+          Text(zh ? '组内所有可用节点' : 'All eligible group nodes',
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: NetPilotTheme.brand)),
+        if (directRace case final enabled?)
+          Text(
+              enabled
+                  ? zh
+                      ? '已允许 TLS 握手竞速'
+                      : 'TLS racing allowed'
+                  : zh
+                      ? '仅按顺序尝试'
+                      : 'Sequential attempts only',
+              style: theme.textTheme.labelMedium?.copyWith(
+                  color: enabled
+                      ? NetPilotTheme.selectedRoute
+                      : NetPilotTheme.graphMuted)),
       ],
+    );
+  }
+}
+
+class _DirectRaceSwitch extends StatelessWidget {
+  const _DirectRaceSwitch({required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final theme = Theme.of(context);
+    return SwitchListTile(
+      key: const Key('ordinary-direct-race'),
+      contentPadding: EdgeInsets.zero,
+      value: value,
+      onChanged: onChanged,
+      activeThumbColor: NetPilotTheme.selectedRoute,
+      title: Text(zh ? '允许 TLS 握手竞速' : 'Allow TLS racing',
+          style: theme.textTheme.titleSmall),
+      subtitle: Text(
+          zh
+              ? '最多两条线路同时握手，只有胜出线路传输应用数据。关闭后按顺序尝试。'
+              : 'Up to two paths can start TLS handshakes together. Only the winner carries app data. Turn off to try one path at a time.',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: NetPilotTheme.graphMuted, height: 1.4)),
     );
   }
 }
@@ -243,11 +293,20 @@ extension _DailyRuleView on _DailyRuleSelectionState {
     final permissions = wasSaved ? slots[n]!.record.permissions : null;
     final failover = permissions?.withinOriginalGroup ??
         widget.catalog.failoverGroup(rule) != null;
+    final prior = slots[n];
+    final review = prior != null &&
+        _renewable(prior) &&
+        (prior.record.expiresAtUnixMs == Int64.ZERO ||
+            prior.record.expiresAtUnixMs.toInt() > owner._nowMs);
     final label = wasSaved
         ? (checked ? msg('已保存', 'Saved') : msg('将撤销', 'Will revoke'))
-        : matched
-            ? msg('本次命中', 'Matched')
-            : null;
+        : review
+            ? checked
+                ? msg('将重新授权', 'Will reauthorize')
+                : msg('待重新确认', 'Review needed')
+            : matched
+                ? msg('本次命中', 'Matched')
+                : null;
     final heading = Wrap(
       spacing: 9,
       runSpacing: 2,
@@ -275,6 +334,9 @@ extension _DailyRuleView on _DailyRuleSelectionState {
     } else if (unavailable) {
       note = msg('没有可用的备用代理组，继续按 YAML 直连。',
           'No eligible backup group. Direct access stays in place.');
+    } else if (checked && fallback && direct && !wasSaved) {
+      note = msg('按目标逐步比较直连和组内所有可用节点。组内默认选择不变。',
+          'Compare direct access with all eligible group nodes over time for each destination. The group default stays unchanged.');
     } else if (checked && failover) {
       note = msg('可在组内换线，最多两条线路竞速 TLS 握手。只有胜出线路传输应用数据。',
           'Allow group switching and TLS handshakes on up to two paths. Only the winner carries app data.');

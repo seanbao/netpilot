@@ -446,7 +446,7 @@ void main() {
 String _routingBoundary(AppStrings t) =>
     t.isZh ? '开启选路不等于授权' : 'Turning routing on does not grant authorization';
 String _sortingBoundary(AppStrings t) =>
-    t.isZh ? '排序偏好不是授权' : 'A sorting preference is not authorization';
+    t.isZh ? '此设置不会扩大换线范围' : 'This setting does not expand routing permissions';
 
 Future<void> _previewPolicy(WidgetTester tester, String name) async {
   final path = Platform.environment['NETPILOT_VISUAL_REVIEW_DIR'];

@@ -84,6 +84,9 @@ func (c *UnprivilegedConn) ReadMsg(b []byte, oob []byte) (n, oobn int, addr neti
 }
 
 func (c *UnprivilegedConn) Write(b []byte) (n int, err error) {
+	if !c.destination.Is6() && len(b) < header.ICMPv4MinimumSize || c.destination.Is6() && len(b) < header.ICMPv6MinimumSize {
+		return 0, os.ErrInvalid
+	}
 	var identifier uint16
 	if !c.destination.Is6() {
 		icmpHdr := header.ICMPv4(b)
@@ -132,6 +135,11 @@ func (c *UnprivilegedConn) fetchResponse(conn *net.UDPConn, identifier uint16) {
 			buffer.Release()
 			cmsgBuffer.Release()
 			return
+		}
+		if !c.destination.Is6() && n < header.ICMPv4MinimumSize || c.destination.Is6() && n < header.ICMPv6MinimumSize {
+			buffer.Release()
+			cmsgBuffer.Release()
+			continue
 		}
 		buffer.Truncate(n)
 		cmsgBuffer.Truncate(oobN)

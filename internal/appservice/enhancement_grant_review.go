@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
@@ -26,6 +27,7 @@ type EnhancementGrantPermissionIntent struct {
 	ProxyToDirect       *bool    `json:"proxy_to_direct"`
 	ActiveProbe         *bool    `json:"active_probe"`
 	Hedge               *bool    `json:"hedge"`
+	BackgroundHandshake bool     `json:"background_handshake,omitempty"`
 }
 
 // Only a current, Core-admitted catalog can supply the group reference.
@@ -210,7 +212,7 @@ func (s *Service) previewEnhancementGrant(ctx context.Context, req enhancementGr
 	if store.versionLocked() != req.ExpectedStateVersion {
 		return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "review.state_version")
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "review.configuration")
 	}
@@ -324,7 +326,8 @@ func (s *Service) previewEnhancementGrant(ctx context.Context, req enhancementGr
 	}
 	permissions := model.EnhancementGrantPermissions{WithinOriginalGroup: copyEnhancementBool(req.Permissions.WithinOriginalGroup),
 		OtherGroups: []model.EnhancementGrantGroupBinding{}, DirectToProxy: copyEnhancementBool(req.Permissions.DirectToProxy),
-		ProxyToDirect: copyEnhancementBool(req.Permissions.ProxyToDirect), ActiveProbe: copyEnhancementBool(req.Permissions.ActiveProbe), Hedge: copyEnhancementBool(req.Permissions.Hedge)}
+		ProxyToDirect: copyEnhancementBool(req.Permissions.ProxyToDirect), ActiveProbe: copyEnhancementBool(req.Permissions.ActiveProbe),
+		Hedge: copyEnhancementBool(req.Permissions.Hedge), BackgroundHandshake: req.Permissions.BackgroundHandshake}
 	for _, name := range req.Permissions.OtherGroupNames {
 		if name == originalGroupName {
 			return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "review.group_binding")
@@ -334,6 +337,22 @@ func (s *Service) previewEnhancementGrant(ctx context.Context, req enhancementGr
 			return zero, withEnhancementGrantReadRejection(err, "review.group_binding")
 		}
 		permissions.OtherGroups = append(permissions.OtherGroups, enhancementGroupBinding(name, other))
+	}
+	if permissions.BackgroundHandshake {
+		matched := false
+		for _, rule := range accepted.NativeRules {
+			if rule.ResolutionKind != routing.RuleResolutionProfileFallback || rule.Disabled || rule.Disposition != routing.RouteCatalogRoute ||
+				!rule.RuleDescriptorKnown || rule.RuleSpace != "main" || !strings.EqualFold(rule.RuleKind, "MATCH") || rule.RuleValue != "" {
+				continue
+			}
+			if nativeRule != nil && nativeRule.BindingOrdinal == rule.BindingOrdinal || scope.Group != nil && rule.AdapterIsGroup && rule.OriginalAdapter == scope.Group.Name {
+				matched = true
+				break
+			}
+		}
+		if !matched || !backgroundGrantMatches(scope, permissions) {
+			return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "review.background_scope")
+		}
 	}
 	scopeSHA := enhancementGrantScopeSHA256(scope)
 	var nonce [16]byte
@@ -372,7 +391,8 @@ func (s *Service) previewEnhancementGrant(ctx context.Context, req enhancementGr
 
 func validEnhancementGrantIntent(p EnhancementGrantPermissionIntent) bool {
 	if p.WithinOriginalGroup == nil || p.DirectToProxy == nil || p.ProxyToDirect == nil || p.ActiveProbe == nil || p.Hedge == nil ||
-		p.OtherGroupNames == nil || len(p.OtherGroupNames) > maxEnhancementGrantGroups {
+		p.OtherGroupNames == nil || len(p.OtherGroupNames) > maxEnhancementGrantGroups ||
+		p.BackgroundHandshake && (!*p.ActiveProbe || !*p.ProxyToDirect && !(*p.DirectToProxy && len(p.OtherGroupNames) == 1)) {
 		return false
 	}
 	seen := map[string]bool{}

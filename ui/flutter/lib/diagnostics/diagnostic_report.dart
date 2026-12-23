@@ -1572,6 +1572,34 @@ List<String> _runtimeObservationLines(
   final prefix = 'runtime_connection_${index + 1}';
   return [
     '${prefix}_state=${diagnosticValue(observation.state)}',
+    if (observation.routeSource != RuntimeRouteSource.unknown)
+      '${prefix}_route_source=${observation.routeSource == RuntimeRouteSource.yaml ? 'yaml' : 'netpilot'}',
+    if (observation.routeDecision case final decision?) ...[
+      if (decision.originalAdapter.isNotEmpty)
+        '${prefix}_original_adapter=${routeLabel(decision.originalAdapter)}',
+      if (decision.originalLeaf.isNotEmpty)
+        '${prefix}_original_leaf=${routeLabel(decision.originalLeaf)}',
+      if (decision.reason != RuntimeRouteChangeReason.unknown)
+        '${prefix}_route_change=${decision.reason.name}',
+      if (decision.review case final review?) ...[
+        '${prefix}_selection_basis=${review.basis.wire}',
+        '${prefix}_candidate_count=${review.count}',
+        '${prefix}_direct_candidate=${review.directCandidate}',
+        if (review.directMissingIpVersion != 0)
+          '${prefix}_direct_missing_ip_version=${review.directMissingIpVersion}',
+        if (review.detail case final detail?)
+          '${prefix}_selection_detail=${detail.wire}',
+        if (review.priorDeliveryGapMs > 0)
+          '${prefix}_prior_delivery_gap_ms=${review.priorDeliveryGapMs}',
+        if (review.tlsRaceSkip case final skip?)
+          '${prefix}_tls_race_skip=${skip.wire}',
+        if (review.basis == RuntimeSelectionBasis.tlsRace) ...[
+          '${prefix}_direct_raced=${review.directRaced}',
+          if (review.serverHelloUs > 0)
+            '${prefix}_server_hello_us=${review.serverHelloUs}',
+        ],
+      ],
+    ],
     if (observation.network.isNotEmpty)
       '${prefix}_network=${diagnosticValue(observation.network)}',
     if (observation.host.isNotEmpty)

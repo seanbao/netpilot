@@ -510,7 +510,7 @@ func (d *scopedE4EDriver) connect(t *testing.T, host, id, resource string, deadl
 func (d *scopedE4EDriver) download(t *testing.T, host, id, path, lane string) measuredTransferReceipt {
 	t.Helper()
 	l := d.scope
-	l.ensureSource(t)
+	l.ensureSourceForDownload(t)
 	started, traceStart := time.Now(), len(l.traces)
 	type bodyResult struct {
 		conn     *tls.Conn

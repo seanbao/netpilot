@@ -7,11 +7,15 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
 	"github.com/metacubex/mihomo/component/dialer"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	"github.com/metacubex/sing-quic/hysteria2"
+	"github.com/metacubex/sing/common/buf"
 	"github.com/metacubex/sing/common/logger"
 	M "github.com/metacubex/sing/common/metadata"
 	N "github.com/metacubex/sing/common/network"
@@ -83,17 +87,32 @@ func (p scopedHysteriaPeer) NewConnection(_ context.Context, c net.Conn, m M.Met
 	return err
 }
 
-func (scopedHysteriaPeer) NewPacketConnection(context.Context, N.PacketConn, M.Metadata) error {
-	return errors.New("unexpected UDP stream")
+func (p scopedHysteriaPeer) NewPacketConnection(_ context.Context, c N.PacketConn, m M.Metadata) error {
+	// The test server owns its UDP associations until its context is canceled.
+	// sing-quic's per-association Close callback captures the first packet,
+	// which ReadPacket has already returned to the process-wide message pool.
+	b := buf.NewPacket()
+	destination, err := c.ReadPacket(b)
+	if err != nil {
+		b.Release()
+		return err
+	}
+	p.streams <- m
+	return c.WritePacket(b, destination)
 }
 
-func TestHysteria2DeadlineAndCloseAffectOnlyOneQUICStream(t *testing.T) {
+func newLoopbackHysteria2(t *testing.T) (*Hysteria2, scopedHysteriaPeer) {
+	t.Helper()
 	certServer := httptest.NewTLSServer(nil)
 	cert := certServer.TLS.Certificates[0]
 	certServer.Close()
-	peer := scopedHysteriaPeer{streams: make(chan M.Metadata, 2)}
-	service, err := hysteria2.NewService[string](hysteria2.ServiceOptions{Context: context.Background(), Logger: logger.NOP(), Handler: peer, UDPDisabled: true,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: cert.Certificate, PrivateKey: cert.PrivateKey}}}})
+	peer := scopedHysteriaPeer{streams: make(chan M.Metadata, 8)}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	service, err := hysteria2.NewService[string](hysteria2.ServiceOptions{
+		Context: ctx, Logger: logger.NOP(), Handler: peer, UDPTimeout: 10 * time.Second, UdpMTU: 1197,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: cert.Certificate, PrivateKey: cert.PrivateKey}}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,17 +120,22 @@ func TestHysteria2DeadlineAndCloseAffectOnlyOneQUICStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer udp.Close()
+	t.Cleanup(func() { _ = udp.Close() })
 	service.UpdateUsers([]string{"test"}, []string{"stream-test"})
 	if err := service.Start(udp); err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(func() { _ = service.Close() })
 	h, err := NewHysteria2(Hysteria2Option{Name: "test", Server: "127.0.0.1", Port: udp.LocalAddr().(*net.UDPAddr).Port, Password: "stream-test", SkipCertVerify: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.Close()
+	t.Cleanup(func() { _ = h.Close() })
+	return h, peer
+}
+
+func TestHysteria2DeadlineAndCloseAffectOnlyOneQUICStream(t *testing.T) {
+	h, peer := newLoopbackHysteria2(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	open := func(port uint16) net.Conn {
@@ -175,11 +199,167 @@ func TestHysteria2DeadlineAndCloseAffectOnlyOneQUICStream(t *testing.T) {
 }
 
 func TestHysteria2CancelledAllocationDoesNotWaitForSharedAuthentication(t *testing.T) {
-	h := &Hysteria2{openStream: make(chan struct{}, 1)}
-	h.openStream <- struct{}{}
+	h, err := NewHysteria2(Hysteria2Option{Server: "127.0.0.1", Port: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	s, _, err := h.acquire(context.Background(), statistic.UnderlayGeneration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.release(s, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if conn, err := h.DialContext(ctx, stageMetadata()); conn != nil || !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled waiter entered or disturbed the ongoing handshake", conn, err)
+	}
+}
+
+func TestHysteria2UnderlaySwitchPreservesOnlyFreshTCPAndUDP(t *testing.T) {
+	oldGeneration := statistic.AdvanceUnderlayGeneration()
+	h, peer := newLoopbackHysteria2(t)
+	proxy := NewAutoCloseProxyAdapter(h)
+	defer proxy.Close()
+	idle := proxy.(interface{ CloseIdleConnections() })
+	retire := proxy.(interface{ RetireUnderlayBefore(uint64) })
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	nextSource := func() M.Socksaddr {
+		t.Helper()
+		select {
+		case m := <-peer.streams:
+			return m.Source
+		case <-ctx.Done():
+			t.Fatal("loopback server did not receive the data")
+			return M.Socksaddr{}
+		}
+	}
+	echo := func(c net.Conn) {
+		t.Helper()
+		var b [1]byte
+		if _, err := c.Write([]byte{42}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, b[:]); err != nil || b[0] != 42 {
+			t.Fatalf("TCP echo: %v %v", b, err)
+		}
+	}
+	tcp := func() (net.Conn, M.Socksaddr) {
+		t.Helper()
+		c, err := proxy.DialContext(ctx, stageMetadata())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(deadline)
+		echo(c)
+		return c, nextSource()
+	}
+	addr := netip.MustParseAddr("192.0.2.1")
+	target := net.UDPAddrFromAddrPort(netip.AddrPortFrom(addr, 443))
+	udp := func() (net.PacketConn, M.Socksaddr) {
+		t.Helper()
+		c, err := proxy.ListenPacketContext(ctx, &C.Metadata{NetWork: C.UDP, DstIP: addr, DstPort: 443})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetReadDeadline(deadline)
+		if _, err := c.WriteTo([]byte{37}, target); err != nil {
+			t.Fatal(err)
+		}
+		var b [1]byte
+		if _, _, err := c.ReadFrom(b[:]); err != nil || b[0] != 37 {
+			t.Fatalf("UDP echo: %v %v", b, err)
+		}
+		return c, nextSource()
+	}
+	oldTCP, before := tcp()
+	idle.CloseIdleConnections()
+	echo(oldTCP)
+	oldUDP, same := udp()
+	if same != before {
+		t.Fatal("idle refresh lost the shared QUIC tunnel")
+	}
+	cutoff := statistic.AdvanceUnderlayGeneration()
+	// UDP must create the new tunnel before the delayed worker runs.
+	_, after := udp()
+	if after == before {
+		t.Fatal("new network reused the old QUIC tunnel")
+	}
+	if _, err := oldUDP.WriteTo([]byte{1}, target); err == nil {
+		t.Fatal("old UDP association survived underlay retirement")
+	}
+	retire.RetireUnderlayBefore(cutoff)
+	stale := stageMetadata()
+	stale.UnderlayGeneration = oldGeneration
+	if c, err := proxy.DialContext(ctx, stale); c != nil || !errors.Is(err, statistic.ErrUnderlayChanged) {
+		t.Fatalf("late old request used fresh tunnel: %v", err)
+	}
+	freshTCP, reused := tcp()
+	if after != reused {
+		t.Fatal("delayed worker evicted the new UDP tunnel")
+	}
+	retire.RetireUnderlayBefore(cutoff)
+	echo(freshTCP)
+	retire.RetireUnderlayBefore(statistic.AdvanceUnderlayGeneration())
+	if h.session != nil {
+		t.Fatal("worker left old session alive with no new dial")
+	}
+	if err := proxy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	statistic.AdvanceUnderlayGeneration()
+	if c, err := proxy.DialContext(ctx, stageMetadata()); c != nil || !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closed adapter reopened: %v", err)
+	}
+}
+
+type hysteriaWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (c hysteriaWaitContext) Done() <-chan struct{} {
+	close(c.waiting)
+	return c.Context.Done()
+}
+
+func TestHysteria2UnderlaySwitchReleasesWaitersWithoutWaitingForOldAuthentication(t *testing.T) {
+	h, _ := newLoopbackHysteria2(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	old, opening, err := h.acquire(ctx, statistic.UnderlayGeneration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter := hysteriaWaitContext{ctx, make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.DialContext(waiter, stageMetadata())
+		done <- err
+	}()
+	select {
+	case <-waiter.waiting:
+	case <-ctx.Done():
+		t.Fatal("second dial did not queue")
+	}
+	statistic.AdvanceUnderlayGeneration()
+	fresh, err := h.DialContext(ctx, stageMetadata())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if !errors.Is(opening.Err(), context.Canceled) {
+		t.Fatal("old authentication was not cancelled")
+	}
+	if err := <-done; !errors.Is(err, statistic.ErrUnderlayChanged) {
+		t.Fatalf("old waiter: %v", err)
+	}
+	current := h.session
+	if err := h.release(old, nil); !errors.Is(err, statistic.ErrUnderlayChanged) || h.session != current {
+		t.Fatalf("late old authentication disturbed replacement: %v", err)
 	}
 }

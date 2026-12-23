@@ -53,6 +53,7 @@ internal data class AndroidPlatformPreferences(
     val generation: Long,
     val quickSettingsHintAcknowledged: Boolean = false,
     val profileIntroductionSha256: String = "",
+    val startupSelfTestDisabled: Boolean = false,
 ) {
     init {
         require(languageTag.isNotBlank()) { "platform language tag is blank" }

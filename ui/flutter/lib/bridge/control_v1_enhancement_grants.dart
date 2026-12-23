@@ -80,6 +80,10 @@ void validateEnhancementGrantPermissions(pb.EnhancementGrantPermissions p) {
       p.hasProxyToDirect() &&
       p.hasActiveProbe() &&
       p.hasHedge() &&
+      (!p.backgroundHandshake ||
+          p.activeProbe &&
+              (p.proxyToDirect ||
+                  p.directToProxy && p.otherGroups.length == 1)) &&
       p.otherGroups.length <= 16 &&
       p.otherGroups.map((g) => g.name).toSet().length == p.otherGroups.length);
   for (final g in p.otherGroups) {
@@ -316,6 +320,10 @@ class ControlV1EnhancementGrantClient implements EnhancementGrantClientPort {
         p.hasHedge() &&
         [r.hasGroup(), r.hasRule(), r.hasTarget()].where((v) => v).length ==
             1 &&
+        (!p.backgroundHandshake ||
+            p.activeProbe &&
+                (p.proxyToDirect ||
+                    p.directToProxy && p.otherGroupNames.length == 1)) &&
         p.otherGroupNames.length <= 16 &&
         p.otherGroupNames.toSet().length == p.otherGroupNames.length &&
         p.otherGroupNames.every(_grantText));
@@ -348,6 +356,7 @@ class ControlV1EnhancementGrantClient implements EnhancementGrantClientPort {
         a.directToProxy == p.directToProxy &&
         a.proxyToDirect == p.proxyToDirect &&
         a.activeProbe == p.activeProbe &&
+        a.backgroundHandshake == p.backgroundHandshake &&
         a.hedge == p.hedge &&
         a.otherGroups.map((g) => g.name).join('\n') ==
             p.otherGroupNames.join('\n') &&

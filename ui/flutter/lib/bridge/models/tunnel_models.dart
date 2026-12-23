@@ -251,6 +251,7 @@ class TunnelArtifactApplyView {
 }
 
 final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
+final RegExp _routingPolicyPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
 
 /// Exact durable cursor for one platform-owned tunnel session.
 ///
@@ -365,14 +366,20 @@ final class TunnelArtifactIdentityView {
     required String configSha256,
     required CoreStateVersionView sourceStateVersion,
     required bool? smartRouting,
+    String routingPolicySha256 = '',
   }) {
     if (!_sha256Pattern.hasMatch(configSha256)) {
       throw const FormatException('tunnel artifact hash is invalid');
+    }
+    if (routingPolicySha256.isNotEmpty &&
+        !_routingPolicyPattern.hasMatch(routingPolicySha256)) {
+      throw const FormatException('tunnel routing policy hash is invalid');
     }
     return TunnelArtifactIdentityView._(
       configSha256,
       sourceStateVersion,
       smartRouting,
+      routingPolicySha256,
     );
   }
 
@@ -380,11 +387,13 @@ final class TunnelArtifactIdentityView {
     this.configSha256,
     this.sourceStateVersion,
     this.smartRouting,
+    this.routingPolicySha256,
   );
 
   final String configSha256;
   final CoreStateVersionView sourceStateVersion;
   final bool? smartRouting;
+  final String routingPolicySha256;
 
   factory TunnelArtifactIdentityView.fromJson(Object? value) {
     if (value is! Map) {
@@ -397,13 +406,16 @@ final class TunnelArtifactIdentityView {
           (key) =>
               key != 'config_sha256' &&
               key != 'source_state_version' &&
+              key != 'routing_policy_sha256' &&
               key != 'smart_routing',
         )) {
       throw const FormatException('tunnel artifact identity is malformed');
     }
     final configSha256 = json['config_sha256'];
     final smartRouting = json['smart_routing'];
+    final policy = json['routing_policy_sha256'];
     if (configSha256 is! String ||
+        (json.containsKey('routing_policy_sha256') && policy is! String) ||
         (smartRouting != null && smartRouting is! bool)) {
       throw const FormatException('tunnel artifact identity is malformed');
     }
@@ -413,6 +425,7 @@ final class TunnelArtifactIdentityView {
         json['source_state_version'],
       ),
       smartRouting: smartRouting as bool?,
+      routingPolicySha256: policy as String? ?? '',
     );
   }
 
@@ -420,6 +433,8 @@ final class TunnelArtifactIdentityView {
         'config_sha256': configSha256,
         'source_state_version': sourceStateVersion.toJson(),
         if (smartRouting case final value?) 'smart_routing': value,
+        if (routingPolicySha256.isNotEmpty)
+          'routing_policy_sha256': routingPolicySha256,
       };
 
   @override
@@ -428,11 +443,12 @@ final class TunnelArtifactIdentityView {
       other is TunnelArtifactIdentityView &&
           configSha256 == other.configSha256 &&
           sourceStateVersion == other.sourceStateVersion &&
+          routingPolicySha256 == other.routingPolicySha256 &&
           smartRouting == other.smartRouting;
 
   @override
-  int get hashCode =>
-      Object.hash(configSha256, sourceStateVersion, smartRouting);
+  int get hashCode => Object.hash(
+      configSha256, sourceStateVersion, smartRouting, routingPolicySha256);
 }
 
 final class CorruptTunnelSnapshotView {
@@ -1019,7 +1035,32 @@ final class TunnelStatusView {
     required this.lifecycle,
     required this.runtime,
     this.preparingStart,
-  });
+  }) : applyPredatesCatalog = false;
+
+  TunnelStatusView._forCatalog(
+      TunnelStatusView source, this.applyPredatesCatalog)
+      : lifecycle = source.lifecycle,
+        runtime = source.runtime,
+        preparingStart = source.preparingStart;
+
+  // A stopped Android session deliberately carries no active profile ID.
+  // Retain the entire original observation for diagnostics and commands.
+  // Only its applicability to the visible catalog changes.
+  final bool applyPredatesCatalog;
+
+  TunnelStatusView forCatalog(CoreStateVersionView? catalog) {
+    final apply = lifecycle.artifactApply;
+    final attempted = apply.targetCoreStateVersion;
+    final superseded = catalog != null &&
+        attempted != null &&
+        lifecycle.state == TunnelLifecycleStateView.stopped &&
+        apply.state == TunnelArtifactApplyStateView.failed &&
+        !apply.recoveryRequired &&
+        !attempted.covers(catalog);
+    return superseded == applyPredatesCatalog
+        ? this
+        : TunnelStatusView._forCatalog(this, superseded);
+  }
 
   factory TunnelStatusView.stopped() => const TunnelStatusView(
         lifecycle: TunnelLifecycleView(

@@ -317,6 +317,12 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	case 204:
 		q := e.GetUpdateUiPreferences()
 		h.state.Prefs.LanguageTag = q.GetLanguageTag()
+		if q.StartupSelfTestDisabled != nil {
+			h.state.Prefs.StartupSelfTestDisabled = proto.Bool(q.GetStartupSelfTestDisabled())
+			if q.GetStartupSelfTestDisabled() && h.engine.probeStartup && h.engine.probeCancel != nil {
+				h.engine.probeCancel()
+			}
+		}
 		if q.ProfileIntroductionSha256 != nil {
 			h.state.Prefs.ProfileIntroductionSha256 = q.ProfileIntroductionSha256
 		}

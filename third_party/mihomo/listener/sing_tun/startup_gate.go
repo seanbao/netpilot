@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	tun "github.com/metacubex/sing-tun"
 )
@@ -15,20 +16,27 @@ var ErrStartupDispatchAborted = errors.New("TUN startup dispatch aborted")
 // original context is bound and its operations lock is no longer held.
 // A nil gate preserves the ordinary constructor's immediately-ready behavior.
 type StartupDispatchGate struct {
-	mu       sync.Mutex
+	state    atomic.Uint32
+	initWake sync.Once
 	wake     chan struct{}
-	released bool
-	aborted  bool
+	handoff  atomic.Pointer[UnderlayHandoff]
+	waiters  atomic.Int32
 }
+
+const (
+	dispatchPending uint32 = iota
+	dispatchReleased
+	dispatchAborted
+)
 
 func NewStartupDispatchGate() *StartupDispatchGate {
-	return &StartupDispatchGate{wake: make(chan struct{})}
+	return new(StartupDispatchGate)
 }
 
-func (g *StartupDispatchGate) wakeLocked() chan struct{} {
-	if g.wake == nil {
-		g.wake = make(chan struct{})
-	}
+// Only startup waiters and the first transition out of pending need a
+// channel. Keep the zero value valid and the per-packet path read-only.
+func (g *StartupDispatchGate) signal() chan struct{} {
+	g.initWake.Do(func() { g.wake = make(chan struct{}) })
 	return g.wake
 }
 
@@ -38,30 +46,23 @@ func (g *StartupDispatchGate) Release() bool {
 	if g == nil {
 		return true
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.aborted || g.released {
+	if !g.state.CompareAndSwap(dispatchPending, dispatchReleased) {
 		return false
 	}
-	g.released = true
-	close(g.wakeLocked())
+	close(g.signal())
 	return true
 }
 
-// Abort also withdraws a previously released gate for every future dispatch.
-// It does not migrate/replay payloads or attempt to close established streams.
+// Exactly one transition owns the wake. Abort can still retire a released
+// listener without ever closing the same channel twice.
 func (g *StartupDispatchGate) Abort() {
 	if g == nil {
 		return
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.aborted {
-		g.aborted = true
-		if !g.released {
-			close(g.wakeLocked())
-		}
+	if g.state.Swap(dispatchAborted) == dispatchPending {
+		close(g.signal())
 	}
+	g.handoff.Load().Finish(false)
 }
 
 func (g *StartupDispatchGate) Wait(ctx context.Context) error {
@@ -71,25 +72,16 @@ func (g *StartupDispatchGate) Wait(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("TUN startup dispatch context is missing")
 	}
-	g.mu.Lock()
-	if g.aborted {
-		g.mu.Unlock()
-		return ErrStartupDispatchAborted
-	}
-	wake := g.wakeLocked()
-	released := g.released
-	g.mu.Unlock()
-	if !released {
+	state := g.state.Load()
+	if state == dispatchPending {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-wake:
+		case <-g.signal():
+			state = g.state.Load()
 		}
 	}
-	g.mu.Lock()
-	aborted := g.aborted
-	g.mu.Unlock()
-	if aborted {
+	if state == dispatchAborted {
 		return ErrStartupDispatchAborted
 	}
 	return ctx.Err()

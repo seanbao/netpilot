@@ -605,6 +605,18 @@ internal object AndroidTunnelStatusProjector {
             .setOrigin(ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST)
             .setMessage(message)
             .setRetryable(retryable)
+            .apply {
+                if (!retryable) {
+                    AndroidBootstrapNetworkTimeout.storedReason(message)?.let {
+                        putMetadata("vpn_start_network", it.name)
+                    }
+                    // Exact message from the native candidate preparation stage.
+                    // Never infer a provider failure from user text or a URL.
+                    if (message == "native operation failed after dispatch: configuration provider unavailable") {
+                        putMetadata("vpn_start_config", "PROVIDERS_UNAVAILABLE")
+                    }
+                }
+            }
             .build()
 }
 

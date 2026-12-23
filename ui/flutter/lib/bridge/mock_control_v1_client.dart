@@ -532,6 +532,9 @@ final class _MockControlV1Host {
               value.hasQuickSettingsHintAcknowledged()
                   ? value.quickSettingsHintAcknowledged
                   : null,
+          startupSelfTestDisabled: value.hasStartupSelfTestDisabled()
+              ? value.startupSelfTestDisabled
+              : null,
           profileIntroductionSha256: value.hasProfileIntroductionSha256()
               ? value.profileIntroductionSha256
               : null,
@@ -2117,6 +2120,7 @@ reads.UiPreferences _preferencesProto(UiPreferencesView value) =>
       smartRouting: value.smartRouting,
       generation: Int64(value.generation),
       quickSettingsHintAcknowledged: value.quickSettingsHintAcknowledged,
+      startupSelfTestDisabled: value.startupSelfTestDisabled,
       profileIntroductionSha256: value.profileIntroductionSha256.isEmpty
           ? null
           : value.profileIntroductionSha256,
@@ -2162,6 +2166,7 @@ RuntimeEvidenceOwner _runtimeEvidenceOwnerView(
         generation: value.tunnelArtifact.sourceStateVersion.generation.toInt(),
       ),
       smartRouting: value.tunnelArtifact.smartRouting,
+      routingPolicySha256: value.tunnelArtifact.routingPolicySha256,
     ),
   );
 }
@@ -2275,6 +2280,8 @@ reads.TunnelArtifactIdentity _artifactIdentityProto(
 ) =>
     reads.TunnelArtifactIdentity(
       configSha256: value.configSha256,
+      routingPolicySha256:
+          value.routingPolicySha256.isEmpty ? null : value.routingPolicySha256,
       sourceStateVersion: common.StateVersion(
         lineage: value.sourceStateVersion.lineage,
         generation: Int64(value.sourceStateVersion.generation),
@@ -4309,11 +4316,14 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
     final quickSettingsHintAcknowledged =
         data['quick_settings_hint_acknowledged'] as bool? ??
             _preferences.quickSettingsHintAcknowledged;
+    final startupSelfTestDisabled =
+        data['startup_self_test_disabled'] as bool? ?? false;
     final introduction = data['profile_introduction_sha256'] as String? ?? '';
     if (language != _preferences.language ||
         smartRouting != _preferences.smartRouting ||
         quickSettingsHintAcknowledged !=
             _preferences.quickSettingsHintAcknowledged ||
+        startupSelfTestDisabled != _preferences.startupSelfTestDisabled ||
         introduction != _preferences.profileIntroductionSha256) {
       _preferencesGeneration += 1;
       MockBridge.advanceHostState();
@@ -4323,6 +4333,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
         generation: _preferencesGeneration,
         quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
         profileIntroductionSha256: introduction,
+        startupSelfTestDisabled: startupSelfTestDisabled,
       );
     }
     return _preferences;
@@ -4334,6 +4345,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
@@ -4342,6 +4354,8 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       'language': languageTag,
       if (quickSettingsHintAcknowledged != null)
         'quick_settings_hint_acknowledged': quickSettingsHintAcknowledged,
+      if (startupSelfTestDisabled != null)
+        'startup_self_test_disabled': startupSelfTestDisabled,
       if (profileIntroductionSha256 != null)
         'profile_introduction_sha256': profileIntroductionSha256,
     });
@@ -4351,6 +4365,8 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       language: languageTag,
       smartRouting: _preferences.smartRouting,
       generation: _preferencesGeneration,
+      startupSelfTestDisabled:
+          startupSelfTestDisabled ?? _preferences.startupSelfTestDisabled,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           _preferences.quickSettingsHintAcknowledged,
       profileIntroductionSha256:
@@ -4389,6 +4405,7 @@ class _MockControlV1Service extends NetPilotControlV1ClientPortStub {
       smartRouting: smartRouting,
       generation: _preferencesGeneration,
       quickSettingsHintAcknowledged: _preferences.quickSettingsHintAcknowledged,
+      startupSelfTestDisabled: _preferences.startupSelfTestDisabled,
       profileIntroductionSha256: _preferences.profileIntroductionSha256,
     );
     final tunnel = _observeTunnel(MockBridge.readTunnelStatusSnapshot());

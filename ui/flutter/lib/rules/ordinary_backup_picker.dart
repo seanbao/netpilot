@@ -29,9 +29,13 @@ class _OrdinaryBackupButton extends StatelessWidget {
 
 /// Dismissing the picker returns null. Keeping YAML is an explicit choice.
 class _DefaultRouteChoice {
-  const _DefaultRouteChoice.useGroup(String name) : group = name;
-  const _DefaultRouteChoice.keepYaml() : group = null;
+  const _DefaultRouteChoice.useGroup(String name, {this.race = false})
+      : group = name;
+  const _DefaultRouteChoice.keepYaml()
+      : group = null,
+        race = false;
   final String? group;
+  final bool race;
 }
 
 Future<_DefaultRouteChoice?> _pickOrdinaryBackup(
@@ -39,6 +43,7 @@ Future<_DefaultRouteChoice?> _pickOrdinaryBackup(
   required List<String> groups,
   required String? selected,
   DailyRuleChanges? saveChanges,
+  Map<String, int> memberCounts = const {},
 }) =>
     showModalBottomSheet<_DefaultRouteChoice>(
       context: context,
@@ -47,13 +52,20 @@ Future<_DefaultRouteChoice?> _pickOrdinaryBackup(
       showDragHandle: true,
       constraints: const BoxConstraints(maxWidth: 640),
       builder: (_) => _OrdinaryBackupPicker(
-          groups: groups, initial: selected, saveChanges: saveChanges),
+          groups: groups,
+          initial: selected,
+          saveChanges: saveChanges,
+          memberCounts: memberCounts),
     );
 
 class _OrdinaryBackupPicker extends StatefulWidget {
   const _OrdinaryBackupPicker(
-      {required this.groups, required this.initial, required this.saveChanges});
+      {required this.groups,
+      required this.initial,
+      required this.memberCounts,
+      required this.saveChanges});
   final List<String> groups;
+  final Map<String, int> memberCounts;
   final String? initial;
   final DailyRuleChanges? saveChanges;
 
@@ -132,8 +144,8 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                     ),
                     subtitle: Text(
                         zh
-                            ? '其余流量直连表现不佳时可使用此组。代理可见连接目标。'
-                            : 'Remaining traffic may use this group when direct access performs poorly. The proxy can see the destination.',
+                            ? '在直连和组内所有可用节点中按目标择优。组内默认选择不变，参与握手的代理可见连接目标。'
+                            : 'Compare direct access with all eligible nodes in the group for each destination. The group default stays unchanged. A proxy can see the destination during a handshake.',
                         style: theme.textTheme.bodySmall?.copyWith(
                             color: NetPilotTheme.graphMuted, height: 1.4)),
                     trailing: IconButton(
@@ -202,7 +214,7 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                   itemBuilder: (context, index) {
                     final group = names[index];
                     final groupSelected = group == selected;
-                    return Padding(
+                    final row = Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: ListTile(
                         key: ValueKey('backup-group-$group'),
@@ -215,10 +227,30 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16)),
                         title: Text(group),
-                        onTap: () =>
-                            choose(_DefaultRouteChoice.useGroup(group)),
+                        subtitle: switch (widget.memberCounts[group]) {
+                          final int count => Text(zh
+                              ? '$count 个成员'
+                              : count == 1
+                                  ? '1 member'
+                                  : '$count members'),
+                          _ => null
+                        },
+                        onTap: () => choose(_DefaultRouteChoice.useGroup(group,
+                            race: groupSelected && choice!.race)),
                       ),
                     );
+                    if (!groupSelected || changes == null) return row;
+                    return Column(children: [
+                      row,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: _DirectRaceSwitch(
+                          value: choice!.race,
+                          onChanged: (v) => choose(
+                              _DefaultRouteChoice.useGroup(group, race: v)),
+                        ),
+                      ),
+                    ]);
                   },
                 ),
               ],
@@ -241,8 +273,8 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                                 padding: const EdgeInsets.only(bottom: 4),
                                 child: Text(
                                   zh
-                                      ? '已选备用组 · $selected'
-                                      : 'Selected backup · $selected',
+                                      ? '${choice!.race ? "TLS 握手竞速" : "按顺序尝试"} · $selected'
+                                      : '${choice!.race ? "TLS racing" : "Sequential attempts"} · $selected',
                                   style: theme.textTheme.labelLarge,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,

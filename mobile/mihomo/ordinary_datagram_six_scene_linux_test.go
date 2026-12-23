@@ -74,6 +74,7 @@ exec "$@"`, "ordinary-six-scene", executable, "-test.run=^TestOrdinaryDirectData
 type ordinarySixSceneLab struct {
 	f       enhancementGrantNativeFixture
 	buffer  *routeAttemptObservationBuffer
+	settled <-chan *tunnel.RouteAttemptObservationWitness
 	bridge  ordinaryObservationBridge
 	dir     string
 	nonce   uint64
@@ -185,8 +186,12 @@ func (l *ordinarySixSceneLab) read(t *testing.T, label string, target *pb.Runtim
 	return read
 }
 
-func (l *ordinarySixSceneLab) persist(t *testing.T, label, host string, peer netip.AddrPort, exactBytes uint64) *pb.RuntimeTargetIdentity {
+func (l *ordinarySixSceneLab) persist(t *testing.T, label, host string, peer netip.AddrPort, exactBytes uint64, began, deadline time.Time) *pb.RuntimeTargetIdentity {
 	t.Helper()
+	// Echo receipt can precede the sender's WriteTo return. Wait for its
+	// actual settled offer before freezing the first batch, under the
+	// original socket deadline. The callback cannot replace a missing row.
+	awaitOrdinaryTestSettled(t, l.settled, l.buffer, host, peer, int(exactBytes), began.UnixNano(), deadline, label)
 	w, err := l.buffer.readWitness(128)
 	if err != nil || w == nil || !w.Authentic() || !w.NativeCurrent() {
 		t.Fatal("actual retained original pending custody", label, err)
@@ -289,7 +294,7 @@ func (l *ordinarySixSceneLab) persist(t *testing.T, label, host string, peer net
 	}
 	ordinarySixWrite(t, l.dir, label+".persist-replay.json", []byte(replay))
 	l.buffer.mu.Lock()
-	stillPending := l.buffer.pending == w.pending
+	stillPending := l.buffer.pending.Load() == w.pending
 	l.buffer.mu.Unlock()
 	if !stillPending {
 		t.Fatal("persistence swallowed Host ACK ownership")
@@ -380,13 +385,17 @@ func runOrdinaryDatagramSixScenes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := tunnel.SetRouteAttemptWitnessObserver(buffer.offerWitness); err != nil {
+	completed := make(chan *tunnel.RouteAttemptObservationWitness, routeAttemptBatchLimit)
+	if err := tunnel.SetRouteAttemptWitnessObserver(func(w *tunnel.RouteAttemptObservationWitness) {
+		buffer.offerWitness(w)
+		notifyOrdinaryTestSettled(completed, w)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tunnel.SetRouteAttemptWitnessObserver(routeAttemptObservations.offerWitness) })
 	prior := currentOrdinaryCoreObservationBinding.Load()
 	t.Cleanup(func() { currentOrdinaryCoreObservationBinding.Store(prior) })
-	l := &ordinarySixSceneLab{f: f, buffer: buffer, dir: dir, nonce: 85000, native: map[string]*pb.RuntimeTargetEvent{}, targets: map[string]*pb.RuntimeTargetIdentity{}}
+	l := &ordinarySixSceneLab{f: f, buffer: buffer, settled: completed, dir: dir, nonce: 85000, native: map[string]*pb.RuntimeTargetEvent{}, targets: map[string]*pb.RuntimeTargetIdentity{}}
 	install := ordinaryObservationInstall{Profile: planning.Profile, ConfigurationRevision: config.ConfigurationRevision, ArtifactSHA256: f.catalog.Catalog.Source.ArtifactSHA256,
 		OwnerEpoch: f.catalog.Catalog.Source.OwnerEpoch, MinimumStateVersion: config.StateVersion,
 		Network: model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 7, Revision: 3, Transport: "wifi", IPv4Available: true, IPv6Available: true, DNSEpoch: 2, RouteEpoch: 1}}
@@ -427,8 +436,12 @@ func runOrdinaryDatagramSixScenes(t *testing.T) {
 			}
 			defer client.Close() // reserve both real source ports through all checks
 			payload := []byte(tc.host + ":" + phase)
-			exchange := func() {
-				_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+			exchange := func() (time.Time, time.Time) {
+				began := time.Now()
+				deadline := began.Add(3 * time.Second)
+				if err := client.SetDeadline(deadline); err != nil {
+					t.Fatal(err)
+				}
 				if _, err := client.Write(payload); err != nil {
 					t.Fatal(err)
 				}
@@ -437,9 +450,10 @@ func runOrdinaryDatagramSixScenes(t *testing.T) {
 				if err != nil || !bytes.Equal(data[:n], payload) || <-served != string(payload) {
 					t.Fatal("one original actual echo payload", err)
 				}
+				return began, deadline
 			}
-			exchange()
-			l.persist(t, tc.label+"-"+phase, tc.host, peer, uint64(len(payload)))
+			began, deadline := exchange()
+			l.persist(t, tc.label+"-"+phase, tc.host, peer, uint64(len(payload)), began, deadline)
 			if i == 0 {
 				exchange() // same association: another business packet, not another sample
 				l.noNewAssociation(t, tc.label+"-held-repeat")
@@ -556,8 +570,9 @@ func runOrdinarySixQUIC(t *testing.T, l *ordinarySixSceneLab) {
 		resources = append(resources, map[string]any{"id": id, "protocol": r.Proto, "bytes": len(got), "sha256": fmt.Sprintf("%x", sha256.Sum256(got)),
 			"certificate_sha256": fmt.Sprintf("%x", sha256.Sum256(r.TLS.PeerCertificates[0].Raw)), "verified_tls": true})
 	}
+	began := time.Now()
 	complete("quic-cold-complete", get("quic-cold-complete"), nil)
-	l.persist(t, "quic", "quic.example", peer, 0)
+	l.persist(t, "quic", "quic.example", peer, 0, began, began.Add(client.Timeout))
 	held := get("quic-held-complete")
 	defer held.Body.Close()
 	<-started
@@ -576,6 +591,7 @@ func runOrdinarySixQUIC(t *testing.T, l *ordinarySixSceneLab) {
 	}}
 	t.Cleanup(func() { _ = badTransport.Close() })
 	badClient := &http.Client{Transport: badTransport, Timeout: 5 * time.Second}
+	began = time.Now()
 	response, err := badClient.Get("https://quic-invalid.example/complete")
 	if response != nil {
 		_ = response.Body.Close()
@@ -583,7 +599,7 @@ func runOrdinarySixQUIC(t *testing.T, l *ordinarySixSceneLab) {
 	if err == nil || !strings.Contains(err.Error(), "certificate") || !strings.Contains(err.Error(), "quic-invalid.example") || requests.Load() != 2 {
 		t.Fatal("wrong-name certificate must fail before another HTTP request", err, requests.Load())
 	}
-	l.persist(t, "quic-certificate-mismatch", "quic-invalid.example", peer, 0)
+	l.persist(t, "quic-certificate-mismatch", "quic-invalid.example", peer, 0, began, began.Add(badClient.Timeout))
 	proof, err := json.MarshalIndent(map[string]any{"complete_resources": resources, "server_request_count": requests.Load(), "negative_tls_error": err.Error(),
 		"business_requests_replayed": false, "held_connection_survived_history_clear": true, "core_passive_layer": "ordinary_matched_datagram_only",
 		"core_tls_or_http_success": false, "scope": "isolated actual UDP/QUIC/HTTP3; application TLS proof stays outside passive Core history"}, "", "  ")

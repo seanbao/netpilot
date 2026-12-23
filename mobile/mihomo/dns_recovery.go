@@ -67,6 +67,7 @@ type dnsRecoveryRecord struct {
 type dnsCaptureState struct {
 	source   resolver.DNSObservationSource
 	resolver *dns.Resolver
+	direct   *dns.Resolver
 	// Readers retain this immutable capture without taking operations. Teardown
 	// and successful replacement revoke it before publishing its successor.
 	revoked atomic.Bool
@@ -208,7 +209,8 @@ func installDNSCaptureContextLocked(request dnsCaptureInstall) (string, error) {
 	if dnsCapture != nil {
 		dnsCapture.revoked.Store(true)
 	}
-	dnsCapture = &dnsCaptureState{source: source, resolver: configured}
+	direct, _ := resolver.DirectHostResolver.(*dns.Resolver)
+	dnsCapture = &dnsCaptureState{source: source, resolver: configured, direct: direct}
 	return encodeDNSRecovery(dnsCaptureStatusLocked())
 }
 

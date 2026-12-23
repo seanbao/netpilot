@@ -48,6 +48,9 @@ import (
 // by excluding NetPilot's whole UID from the VPN.
 type Platform interface {
 	ProtectSocket(fd int32) bool
+	// Confirms the current physical network and device state for a
+	// separately reviewed synthetic TLS pair. Never grants a route.
+	BackgroundHandshakeAllowed(networkGeneration, revision int64) bool
 	ResolveConnectionOwner(protocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) *ConnectionOwner
 }
 
@@ -74,7 +77,10 @@ type runtimeState struct {
 }
 
 var (
-	operations       sync.Mutex
+	// Lifecycle, source publication and retention changes are exclusive.
+	// Identity checks only take a shared, non-blocking read. They release it
+	// before entering Core or validating an external capability.
+	operations       sync.RWMutex
 	retiringTrackers *statistic.TrackerCloseBatch // guarded by operations
 	socketHookOnce   sync.Once
 	state            runtimeState
@@ -905,7 +911,7 @@ func protectSocket(_ string, _ string, conn syscall.RawConn) error {
 		return err
 	}
 	if !protected {
-		return errors.New("VpnService.protect rejected socket")
+		return C.ErrSocketProtection
 	}
 	return nil
 }
@@ -987,7 +993,7 @@ func TrafficJSON() (string, error) {
 	upload, download := statistic.DefaultManager.Now()
 	uploadTotal, downloadTotal := statistic.DefaultManager.Total()
 	session := statistic.DefaultManager.SessionTraffic()
-	payload, err := json.Marshal(map[string]int64{
+	stats := map[string]int64{
 		"upload":          upload,
 		"download":        download,
 		"activeCount":     int64(statistic.DefaultManager.ActiveCount()),
@@ -995,7 +1001,9 @@ func TrafficJSON() (string, error) {
 		"downloadTotal":   downloadTotal,
 		"sessionUpload":   session.Upload,
 		"sessionDownload": session.Download,
-	})
+	}
+	observedRoutes.addTo(stats)
+	payload, err := json.Marshal(stats)
 	return string(payload), err
 }
 

@@ -1,12 +1,12 @@
 {
   "deadlineUnixMs": "0",
   "negotiate": {
-    "schemaFingerprint": "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08",
+    "schemaFingerprint": "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1",
     "supportedProtocolVersions": [
       1
     ]
   },
   "protocolVersion": 1,
   "requestId": "req-negotiate-minimal",
-  "schemaFingerprint": "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+  "schemaFingerprint": "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
 }

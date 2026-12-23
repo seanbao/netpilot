@@ -2,6 +2,8 @@ package appservice
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/netip"
@@ -72,7 +74,12 @@ func rememberSpeedWitness(e runtimeEnhancementTargetLearningEntry, id string, wi
 
 func speedPriorHash(value any) string {
 	raw, _ := json.Marshal(value)
-	return "sha256:" + sha256Hex(raw)
+	const prefix = "sha256:"
+	sum := sha256.Sum256(raw)
+	var out [len(prefix) + sha256.Size*2]byte
+	copy(out[:], prefix)
+	hex.Encode(out[len(prefix):], sum[:])
+	return string(out[:])
 }
 func speedPriorTargetHash(t routing.TargetIdentity) string { return speedPriorHash(t) }
 
@@ -128,6 +135,35 @@ func speedRegistrableDomain(name string) string {
 	return registrable
 }
 
+// Domain evidence is shared with short interactions. Resolve the suffix
+// once, without building the complete throughput lookup on a cold opening.
+func speedDomainNames(t routing.TargetIdentity, d RuntimeSpeedPriorDestination, dnsUntil, now int64) (registrable, cname string) {
+	if t.Kind == routing.TargetDomain {
+		registrable = speedRegistrableDomain(t.Value)
+		if d.TerminalCNAME != "" && !d.FakeIP && dnsUntil > now {
+			alias := t
+			alias.Value = d.TerminalCNAME
+			if routing.ValidateTargetIdentity(alias) == nil && alias.Value != t.Value {
+				cname = alias.Value
+				// A vanity name on a shared hosting suffix does not identify
+				// the tenant serving another vanity name on the same domain.
+				if _, icann := publicsuffix.PublicSuffix(alias.Value); !icann && speedRegistrableDomain(alias.Value) != registrable {
+					registrable = ""
+				}
+			}
+		}
+	}
+	return registrable, cname
+}
+
+func speedTierHash(tier routing.SpeedPriorTier, value string, t routing.TargetIdentity, family string) string {
+	// Old priors lack timing information to distinguish simultaneous TCP
+	// streams or UDP associations from independent observations. Let them
+	// expire in place without touching grants, DNS or other learned state.
+	protocol := string(t.Protocol) + "/independent-v2"
+	return speedPriorHash([5]string{string(tier), value, strconv.Itoa(int(t.Port)), protocol, family})
+}
+
 func speedLookupKeys(k runtimeEnhancementLearningKey, scope speedPriorScope, d RuntimeSpeedPriorDestination, dnsUntil, now int64, path string, stableExit bool) map[routing.SpeedPriorTier]speedPriorLookup {
 	family := speedPriorFamily(k, d)
 	if family == "" {
@@ -137,26 +173,13 @@ func speedLookupKeys(k runtimeEnhancementLearningKey, scope speedPriorScope, d R
 	keys := make(map[routing.SpeedPriorTier]speedPriorLookup, 5)
 	add := func(tier routing.SpeedPriorTier, value string) {
 		if value != "" {
-			keys[tier] = speedPriorLookup{scope, tier, speedPriorHash([]string{string(tier), value, strconv.Itoa(int(t.Port)), string(t.Protocol), family})}
+			keys[tier] = speedPriorLookup{scope, tier, speedTierHash(tier, value, t, family)}
 		}
 	}
 	add(routing.SpeedPriorTarget, string(t.Kind)+"/"+t.Value)
-	if t.Kind == routing.TargetDomain {
-		registrable := speedRegistrableDomain(t.Value)
-		if d.TerminalCNAME != "" && !d.FakeIP && dnsUntil > now {
-			alias := t
-			alias.Value = d.TerminalCNAME
-			if routing.ValidateTargetIdentity(alias) == nil && alias.Value != t.Value {
-				add(routing.SpeedPriorCNAME, alias.Value)
-				// A vanity name on a shared hosting suffix does not identify
-				// the tenant serving another vanity name on the same domain.
-				if _, icann := publicsuffix.PublicSuffix(alias.Value); !icann && speedRegistrableDomain(alias.Value) != registrable {
-					registrable = ""
-				}
-			}
-		}
-		add(routing.SpeedPriorRegistrable, registrable)
-	}
+	registrable, alias := speedDomainNames(t, d, dnsUntil, now)
+	add(routing.SpeedPriorCNAME, alias)
+	add(routing.SpeedPriorRegistrable, registrable)
 	if addr, ok := routing.PublicTargetAddress(d.OriginAddress); ok && !d.FakeIP && (addr.Is4() == (family == "ipv4")) {
 		bits := 48
 		if addr.Is4() {
@@ -235,14 +258,17 @@ func (p *runtimeEnhancementTargetLearner) lookupSpeedPriors(lease *RuntimeEnhanc
 	}
 	pending := map[source]side{}
 	out := speedPriorMatch{view: view}
+	var deferred datagramExclusions
+	if k.Target.Protocol == routing.TargetUDP {
+		v := p.cache.view.Load()
+		if v != nil && !scopedComparisonWriteCurrent(v.entries[k]) {
+			return speedPriorMatch{}
+		}
+		deferred = datagramCooldowns(v, k, q.Candidates, now)
+	}
 	for _, c := range q.Candidates {
-		if v := p.cache.view.Load(); k.Target.Protocol == routing.TargetUDP && v != nil {
-			if !scopedComparisonWriteCurrent(v.entries[k]) {
-				continue
-			}
-			if path := datagramBranchGuard(v, k, c); now < path.quarantineUntil() {
-				continue
-			}
+		if deferred.has(c.Identity) {
+			continue
 		}
 		path, err := routing.ScopedNativeCandidatePath(p.profile, p.generation, c)
 		capture := captures[c.Identity]
@@ -350,7 +376,9 @@ func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context
 	}
 	var groups runtimeTransferComparedSamples
 	comparison := scopedEntryComparison(e, k, now, &groups)
-	if comparison == nil || len(e.candidates) != len(e.paths) {
+	// A shared download burst is useful for the live comparison, but is
+	// not three independent confirmations for reuse on other connections.
+	if comparison == nil || groups.concurrent || len(e.candidates) != len(e.paths) {
 		return nil
 	}
 	cohort := sealedSpeedPriorCohort(groups)
@@ -381,7 +409,7 @@ func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context
 	if !routing.TransferRateDecisive(candidate.row.lower, base.row.upper, policy, comparison.RequestedDestinationRelation) {
 		return nil
 	}
-	ranker, err := routing.PrepareScopedNativeRank(p.profile, p.generation, policy, e.candidates)
+	ranker, err := p.candidateRanker(e.candidates, false)
 	if err != nil {
 		return nil
 	}
@@ -434,10 +462,11 @@ func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context
 	return result
 }
 
-func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx context.Context, v *runtimeEnhancementTargetLearningView, changed map[runtimeEnhancementLearningKey]struct{}) (bool, error) {
+func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(writer *learningWriter, v *runtimeEnhancementTargetLearningView, changed map[runtimeEnhancementLearningKey]struct{}) (bool, error) {
 	if p.core == nil || !validConfigurationRevision(p.network.StableUnderlaySHA256) || len(changed) == 0 {
 		return false, nil
 	}
+	ctx := writer.ctx
 	store := p.collection.private.store
 	now := p.clock().UnixMilli()
 	var result []speedPriorRow
@@ -478,8 +507,8 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 	if len(result) == 0 {
 		return false, nil
 	}
-	if !store.mu.TryLock() {
-		return false, context.DeadlineExceeded
+	if err := writer.lock(store); err != nil {
+		return false, err
 	}
 	defer store.mu.Unlock()
 	if ctx.Err() != nil || store.lifecycle != stateLifecycleOpen || store.durabilityUncertain || store.coreState != p.core || store.state.EnhancementGrants == nil {
@@ -488,27 +517,11 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 	// A control mutation can win the gap between receipt validation and this
 	// lock. Join every contribution to the still-committed source record.
 	for i, row := range result {
-		found := false
-		for _, slot := range store.state.EnhancementGrants.Slots {
-			if slot.State != model.EnhancementGrantActive || slot.Record == nil || slot.Record.IdentitySHA256 != row.grant || slot.ProfileID != row.profile {
-				continue
-			}
-			anchor, ok := store.enhancementGrantCommitted[slot.Record.ID]
-			if !ok || anchor.RecordSHA256 != row.grant || anchor.Lineage != row.lineage || anchor.ConfigurationRevision != row.revision {
-				break
-			}
-			if expiry := slot.Record.ExpiresAtUnixMS; expiry > 0 {
-				if expiry <= now {
-					break
-				}
-				result[i].expires = min(result[i].expires, expiry)
-			}
-			found = true
-			break
-		}
-		if !found {
+		expiry, ok := store.committedPriorExpiry(row.profile, row.grant, row.lineage, row.revision, row.expires, now)
+		if !ok {
 			return false, ErrRuntimeEnhancementTargetLearning
 		}
+		result[i].expires = expiry
 	}
 	current := func() bool {
 		at := p.clock().UnixMilli()
@@ -529,4 +542,25 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 		return ctx.Err() == nil
 	}
 	return true, p.core.writeSpeedPriors(result, p.clock, current)
+}
+
+// Caller holds the state writer. Training is not a new authorization or a
+// renewal. Join both kinds of priors to the same still-installed source.
+func (store *stateStore) committedPriorExpiry(profile, grant, lineage, revision string, expiry, now int64) (int64, bool) {
+	if store.state.EnhancementGrants != nil {
+		for _, slot := range store.state.EnhancementGrants.Slots {
+			if slot.State != model.EnhancementGrantActive || slot.Record == nil || slot.Record.IdentitySHA256 != grant || slot.ProfileID != profile {
+				continue
+			}
+			anchor, ok := store.enhancementGrantCommitted[slot.Record.ID]
+			if !ok || anchor.RecordSHA256 != grant || anchor.Lineage != lineage || anchor.ConfigurationRevision != revision {
+				break
+			}
+			if limit := slot.Record.ExpiresAtUnixMS; limit > 0 {
+				expiry = min(expiry, limit)
+			}
+			return expiry, expiry > now
+		}
+	}
+	return 0, false
 }

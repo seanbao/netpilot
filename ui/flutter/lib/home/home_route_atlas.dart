@@ -1,5 +1,195 @@
 part of 'home_live_connections.dart';
 
+/// A live, edge-to-edge view of the same paths. Actions stay within reach
+/// while paging the map or scrolling an expanded connection on a small screen.
+class HomeExpandedRouteMap extends StatelessWidget {
+  const HomeExpandedRouteMap(
+      {super.key, required this.child, this.onBrowseNodes, this.onBrowseLines});
+
+  final Widget child;
+  final VoidCallback? onBrowseNodes, onBrowseLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final action = AtlasSessionAction.maybeOf(context);
+    final controls = ConnectionControlsScope.maybeOf(context);
+    const sky = Color(0xffeef7ff);
+    final tools = [
+      if (onBrowseNodes != null)
+        (
+          Icons.hub_outlined,
+          zh ? '节点' : 'Nodes',
+          zh ? '查看节点列表' : 'Browse nodes',
+          onBrowseNodes!
+        ),
+      if (onBrowseLines != null)
+        (
+          Icons.format_list_bulleted_rounded,
+          zh ? '连接列表' : 'Connections',
+          zh ? '查看连接列表' : 'Browse connections',
+          onBrowseLines!
+        ),
+    ];
+    final screen = Scaffold(
+        key: const Key('atlas-fullscreen'),
+        backgroundColor: sky,
+        appBar: AppBar(
+            automaticallyImplyLeading: false,
+            shape: const Border(),
+            toolbarHeight: 54,
+            titleSpacing: 0,
+            backgroundColor: sky,
+            scrolledUnderElevation: 0,
+            title: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
+              child: Row(children: [
+                Semantics(
+                    identifier: homeNetworkInspectionCloseSemanticsIdentifier,
+                    child: IconButton(
+                        tooltip: zh ? '关闭完整图' : 'Close full map',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back_rounded,
+                            color: NetPilotTheme.ink, size: 22))),
+                Expanded(child: LayoutBuilder(builder: (context, box) {
+                  final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                  final compact = box.maxWidth < (zh ? 256 : 348) * scale;
+                  final narrow = box.maxWidth < (zh ? 190 : 230) * scale;
+                  final title = zh
+                      ? '线路图'
+                      : compact
+                          ? 'Map'
+                          : 'Route map';
+                  // A very narrow split window or large system text can
+                  // leave less space than the two action hit targets and title.
+                  final menu = tools.length > 1 &&
+                      box.maxWidth < 2 * 48 + 10 + (zh ? 62 : 48) * scale;
+                  return Row(children: [
+                    Expanded(
+                        child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(title,
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                        color: NetPilotTheme.ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 20))))),
+                    if (menu)
+                      PopupMenuButton<int>(
+                          tooltip: zh ? '线路图工具' : 'Map tools',
+                          icon: const Icon(Icons.more_horiz_rounded,
+                              color: NetPilotTheme.brand),
+                          onSelected: (index) => tools[index].$4(),
+                          itemBuilder: (_) => [
+                                for (final (index, tool) in tools.indexed)
+                                  PopupMenuItem<int>(
+                                    value: index,
+                                    child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(tool.$1,
+                                              color: NetPilotTheme.brand,
+                                              size: 19),
+                                          const SizedBox(width: 12),
+                                          Flexible(child: Text(tool.$2)),
+                                        ]),
+                                  ),
+                              ])
+                    else if (tools.isNotEmpty)
+                      Stack(children: [
+                        const Positioned.fill(
+                          top: 2,
+                          bottom: 2,
+                          child: DecoratedBox(
+                              decoration: ShapeDecoration(
+                            color: Color(0xeaffffff),
+                            shape: StadiumBorder(),
+                          )),
+                        ),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            for (final (i, tool) in tools.indexed) ...[
+                              if (i > 0)
+                                const SizedBox(
+                                    height: 16,
+                                    child: VerticalDivider(
+                                        width: 1, color: Color(0xffdce7f4))),
+                              Tooltip(
+                                  message: tool.$3,
+                                  child: TextButton(
+                                    onPressed: tool.$4,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: NetPilotTheme.brand,
+                                      minimumSize: const Size(48, 44),
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: compact ? 6 : 12),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.padded,
+                                      textStyle: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700),
+                                    ),
+                                    child: narrow
+                                        ? Icon(tool.$1,
+                                            semanticLabel: tool.$2, size: 19)
+                                        : Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                                if (!compact) ...[
+                                                  Icon(tool.$1, size: 17),
+                                                  const SizedBox(width: 6)
+                                                ],
+                                                Text(tool.$2, maxLines: 1),
+                                              ]),
+                                  )),
+                            ],
+                          ]),
+                        ),
+                      ]),
+                  ]);
+                })),
+                if (action != null) ...[
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 130),
+                    child: action,
+                  ),
+                ],
+              ]),
+            )),
+        body: SafeArea(
+            child: Column(children: [
+          Expanded(
+              child: LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                        child:
+                            AtlasViewport(height: box.maxHeight, child: child),
+                      ))),
+          if (controls != null && action == null)
+            controls(context, localOperationInProgress: false, compact: true),
+        ])));
+    if (!context.t.isDesktop) return screen;
+    void close() {
+      Navigator.maybePop(context);
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        for (final key in DesktopNavigationShortcuts.back) key: close,
+      },
+      // The live canvas owns initial focus so paging works before a click.
+      // Back still bubbles here from the canvas and the toolbar.
+      child: screen,
+    );
+  }
+}
+
 /// A viewport onto the retained connections, never a list of policy candidates.
 /// Keep selection bound to the observed session and flow, not the slot on screen.
 class _HomeRouteAtlas extends StatefulWidget {
@@ -10,7 +200,10 @@ class _HomeRouteAtlas extends StatefulWidget {
     required this.projection,
     required this.producer,
     required this.lines,
+    required this.allLines,
     required this.filter,
+    required this.emptySelection,
+    required this.reviewRoutes,
     required this.filters,
     required this.wide,
     required this.book,
@@ -22,11 +215,13 @@ class _HomeRouteAtlas extends StatefulWidget {
   });
   final HomeLiveConnections host;
   final HomeMapFocus? returnedFocus;
-  final ValueChanged<HomeMapFocus>? onExpand;
+  final ValueChanged<HomeMapFocus> onExpand;
   final String? producer;
   final _LiveConnectionProjection projection;
-  final List<HomeNetworkConnection> lines;
+  final List<HomeNetworkConnection> lines, allLines;
   final HomeConnectionFilter filter;
+  final String? emptySelection;
+  final VoidCallback? reviewRoutes;
   final Widget filters;
   final bool wide, book;
   final ValueListenable<LiveConnectionTelemetrySnapshot?> telemetry;
@@ -74,14 +269,10 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
       );
 
   void openMap() {
-    if (widget.onExpand case final callback?) {
-      callback(_focus);
-    } else {
-      widget.host.onOpenMap();
-    }
+    if (!_full) widget.onExpand(_focus);
   }
 
-  void _explain() {
+  Future<void> _explain() async {
     final controls = ConnectionControlsScope.maybeOf(context);
     final title = _text('读懂线路图', 'Reading the map');
     final close = _text('关闭图例', 'Close map guide');
@@ -118,7 +309,8 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
             'Tap an exit for its group, or a target for traffic details. Moving pulses indicate recent transfers. The background does not show geographic locations.')
       )
     ];
-    showModalBottomSheet<void>(
+    final owner = widget.producer;
+    final review = await showModalBottomSheet<bool>(
         context: context,
         useSafeArea: true,
         isScrollControlled: true,
@@ -175,6 +367,15 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                                         ]))
                                   ],
                                   const SizedBox(height: 10),
+                                  if (widget.reviewRoutes != null)
+                                    TextButton.icon(
+                                      key: const Key('atlas-guide-review'),
+                                      onPressed: () =>
+                                          Navigator.pop(sheet, true),
+                                      icon: const Icon(Icons.route_outlined),
+                                      label: Text(_text(
+                                          '查看选路依据', 'Review route choices')),
+                                    ),
                                   FilledButton(
                                       onPressed: () => Navigator.pop(sheet),
                                       style: FilledButton.styleFrom(
@@ -185,6 +386,9 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                                                   BorderRadius.circular(15))),
                                       child: Text(done))
                                 ])))))));
+    if (review == true && mounted && owner == widget.producer && _fresh) {
+      widget.reviewRoutes?.call();
+    }
   }
 
   void _clear() {
@@ -258,8 +462,13 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
   void didUpdateWidget(_HomeRouteAtlas old) {
     super.didUpdateWidget(old);
     if (!identical(widget.returnedFocus, old.returnedFocus)) {
+      // The status action can be several screens below the map. Back is
+      // not a request to scroll past it. Only bring a new choice into view.
+      final before = (old.filter, _lineId, _hub, _comparing);
       _initialSelection(widget.returnedFocus);
-      if (!widget.wide) _revealPanel(reflow: true);
+      if (before != (widget.filter, _lineId, _hub, _comparing)) {
+        _revealPanel(reflow: true);
+      }
     } else if (old.filter != widget.filter ||
         old.host.appFilter != widget.host.appFilter) {
       _initialSelection();
@@ -370,7 +579,7 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
     _exitSlots.addAll(groups.keys.where((key) => !previousExits.contains(key)));
     final order = {for (final (i, k) in _slots.indexed) k: i};
     final pages = <List<HomeNetworkConnection>>[];
-    final remaining = distinct.values.toSet();
+    final remaining = {for (final key in _slots) distinct[key]!};
     while (remaining.isNotEmpty) {
       final exits = <String>{};
       final page = <HomeNetworkConnection>[];
@@ -386,10 +595,13 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
         page.add(line);
       }
 
-      if (pages.isEmpty && !_full) {
-        if (selected != null) take(selected);
-        if (groups[_hub] case final list?) {
-          take(distinct[(list.first.target, _hub)]!);
+      // Keep the same overview on expansion. Make room for the other
+      // exits even if one busy exit owns most of the newest connections.
+      // In full screen, a selected target stays on its existing page.
+      if (pages.isEmpty) {
+        if (!_full && selected != null) take(selected);
+        if (!_full && groups[_hub] != null) {
+          take(distinct[(groups[_hub]!.first.target, _hub)]!);
         }
         for (final line in remaining) {
           if (_priority(line) > 0 &&
@@ -398,18 +610,13 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
           }
           if (page.length >= 2) break;
         }
-        for (final list in groups.values) {
-          if (exits.length >= 3) break;
-          if (!exits.contains(_exit(list.first))) {
-            take(distinct[(list.first.target, _exit(list.first))]!);
-          }
-        }
       }
       for (final line in remaining) {
-        if (page.length >= limit ||
-            (_full && exits.length == 3 && !exits.contains(_exit(line)))) {
-          break;
-        }
+        if (exits.length >= 3 || page.length == limit) break;
+        if (!exits.contains(_exit(line))) take(line);
+      }
+      for (final line in remaining) {
+        if (page.length >= limit) break;
         take(line);
       }
       final names = _exitSlots.where(exits.contains).toList();
@@ -591,10 +798,12 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
       });
 
   Widget _record(HomeNetworkConnection line,
-      {bool grouped = false, double? height}) {
+      {bool grouped = false, double? height, bool outsideMap = false}) {
     final matches = grouped ? _matching(line) : [line];
     return InkWell(
-        onTap: () => _pick(line),
+        onTap: outsideMap
+            ? () => widget.host.onInspectLine(line)
+            : () => _pick(line),
         borderRadius: BorderRadius.circular(12),
         child: Container(
             height: height ?? (widget.wide || widget.book ? 62 : 54),
@@ -638,7 +847,9 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
             ])));
   }
 
-  Widget _heading(String title, String action, {int? total}) => Row(children: [
+  Widget _heading(String title, String action,
+          {int? total, VoidCallback? review}) =>
+      Row(children: [
         Expanded(
             child: total == null
                 ? Text(title,
@@ -652,7 +863,8 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis)),
         TextButton(
-            onPressed: widget.onBrowse,
+            key: review == null ? null : const Key('atlas-choice-summary'),
+            onPressed: review ?? widget.onBrowse,
             style: TextButton.styleFrom(
                 foregroundColor: _blue,
                 padding: EdgeInsets.zero,
@@ -668,6 +880,16 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
 
   Widget _metrics({bool dense = false}) {
     final history = widget.host.throughput;
+    // The list control on the map already opens every connection.
+    // Put the decision review next to the live sample it explains.
+    final review = !_full &&
+            _fresh &&
+            widget.filter == HomeConnectionFilter.all &&
+            widget.lines.any((line) =>
+                line.observation.routeSource != RuntimeRouteSource.unknown &&
+                line.observation.routeDecision?.review != null)
+        ? widget.reviewRoutes
+        : null;
     final compact = dense || MediaQuery.sizeOf(context).width < 380;
     Widget volumes() => ValueListenableBuilder(
         valueListenable: widget.telemetry,
@@ -686,9 +908,12 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _heading(
           _text('实时流量', 'Traffic'),
-          widget.wide || widget.book
-              ? _text('连接列表', 'Connections')
-              : _count(widget.lines.length)),
+          review != null
+              ? _text('选路依据', 'Route choices')
+              : widget.wide || widget.book
+                  ? _text('连接列表', 'Connections')
+                  : _count(widget.lines.length),
+          review: review),
       SizedBox(
           height: widget.book
               ? 10
@@ -770,7 +995,11 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
     final changed = _rerouted(line);
     final comparison = homeNetworkRouteComparison(context, line);
     final alert = _needsCheck(line);
-    final reason = changed ? homeRouteReason(context, line) : null;
+    final selectionNote =
+        homeSelectionEvidence(context, line, compact: !widget.wide);
+    final reason = changed && selectionNote == null
+        ? homeRouteReason(context, line)
+        : null;
     // YAML identifies the observed exit, even when the original candidate
     // won. It carries neither the authorization snapshot nor a failed dial.
     final keptProxy = line.observation.routeSource == RuntimeRouteSource.yaml &&
@@ -779,12 +1008,33 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
         !line.direct &&
         line.observation.routeDecision?.originalAdapter != 'DIRECT';
     final proxyNote = keptProxy
-        ? _text('即使允许直连，也可能沿用原代理。',
-            'The proxy can be kept even if direct is allowed.')
+        ? _text('沿用原代理，未记录与直连的比较结果。',
+            'Original proxy kept. No direct comparison recorded.')
         : null;
-    final note = proxyNote == null
-        ? null
-        : Text(proxyNote, key: const Key('route-kept-proxy'), style: _meta);
+    final choiceColor = HomeRouteOutcome.of(line.observation).color;
+    final note = selectionNote != null
+        ? Padding(
+            key: const Key('route-selection-evidence'),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(
+                  line.observation.routeDecision?.review?.basis ==
+                          RuntimeSelectionBasis.tlsRace
+                      ? Icons.bolt_rounded
+                      : Icons.alt_route_rounded,
+                  size: 17,
+                  color: choiceColor),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text(selectionNote,
+                      style: _meta.copyWith(
+                          color: choiceColor,
+                          fontWeight: FontWeight.w600,
+                          height: 1.35))),
+            ]))
+        : proxyNote == null
+            ? null
+            : Text(proxyNote, key: const Key('route-kept-proxy'), style: _meta);
     final status = alert
         ? _alertStatus(line)
         : line.quality == HomeNetworkConnectionQuality.twoWay
@@ -1026,11 +1276,9 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                 (_text('实际出口', 'Exit'), _exit(line)),
                 if (line.observation.rule.isNotEmpty)
                   (_text('匹配规则', 'Rule'), line.observation.rule),
-                if (line.observation.lastEventAt > 0)
-                  (
-                    _text('观测时间', 'Observed'),
-                    formatUnixTimestampMinute(line.observation.lastEventAt)
-                  )
+                if (homeConnectionTime(context, line.observation)
+                    case final time?)
+                  time,
               ])
                 Padding(
                     padding: EdgeInsets.symmetric(vertical: dense ? 4 : 9),
@@ -1078,9 +1326,21 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
             ]);
       });
     }
-    final evidence = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [title, info, const SizedBox(height: 12), totals]);
+    final evidence =
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      title,
+      info,
+      const SizedBox(height: 6),
+      totals,
+      if (homeConnectionTime(context, line.observation)
+          case (final label, final stamp))
+        Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(spacing: 8, children: [
+              Text(label, style: _meta),
+              Text(stamp, style: _meta)
+            ])),
+    ]);
     if (widget.book) {
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(child: evidence),
@@ -1100,11 +1360,21 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
         ]))
       ]);
     }
+    // Keep actions reachable when a long decision wraps on a phone.
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      evidence,
-      if (note != null) ...[const SizedBox(height: 4), note],
-      SizedBox(height: note == null ? 13 : 6),
-      actions
+      Expanded(
+          child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  evidence,
+                  if (note != null) ...[const SizedBox(height: 4), note]
+                ],
+              ))),
+      const SizedBox(height: 4),
+      actions,
+      const SizedBox(height: 11),
     ]);
   }
 
@@ -1136,18 +1406,33 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
     }
     if (!_fresh) return Text(host.observationNotice!, style: _meta);
     if (!widget.wide && !widget.book) return _metrics();
+    // The empty map still explains the selected filter. Use the same
+    // app scope as the list for the explicitly labelled recent preview.
+    final outsideMap = widget.lines.isEmpty && widget.allLines.isNotEmpty;
+    final preview = outsideMap ? widget.allLines : widget.lines;
     final distinct = <(TargetIdentityView, String)>{};
     final recent = <HomeNetworkConnection>[];
     for (final priority in [2, 1, 0]) {
-      for (final l in widget.lines) {
+      for (final l in preview) {
         if (recent.length >= (widget.wide ? 6 : 2)) break;
         if (_priority(l) == priority && distinct.add((l.target, _exit(l)))) {
           recent.add(l);
         }
       }
     }
-    final heading = _heading(_text('近期连接', 'Recent'), _text('查看全部', 'View all'),
-        total: widget.lines.length);
+    final heading = _heading(
+        outsideMap
+            ? _text('全部连接', 'All connections')
+            : switch (widget.filter) {
+                HomeConnectionFilter.all => _text('近期连接', 'Recent'),
+                HomeConnectionFilter.rerouted => _text('近期改选', 'Rerouted'),
+                HomeConnectionFilter.attention => _text('需关注', 'Check'),
+              },
+        _text('查看全部', 'View all'),
+        total: preview.length);
+    Widget previewRow(HomeNetworkConnection line, {double? height}) =>
+        _record(line,
+            grouped: !outsideMap, outsideMap: outsideMap, height: height);
     if (widget.wide) {
       // This card shares the map's exact height. A complete-row preview
       // avoids a cut-off last record and a second scroll gesture on the home
@@ -1187,7 +1472,7 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                 final row = math.min(72.0, space.maxHeight / count);
                 return Column(children: [
                   for (final l in recent.take(count))
-                    _record(l, grouped: true, height: row),
+                    previewRow(l, height: row),
                 ]);
               })),
             ]);
@@ -1195,7 +1480,7 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
     }
     final records = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [heading, for (final l in recent) _record(l, grouped: true)]);
+        children: [heading, for (final l in recent) previewRow(l)]);
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(child: _metrics()),
       Container(
@@ -1443,11 +1728,12 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                                   : 14,
                           wide ? 18 : inset,
                           wide ? 12 : 1),
-                      child:
-                          group != null || wide && (selected != null || _fresh)
-                              ? child
-                              : SingleChildScrollView(
-                                  primary: false, child: child))),
+                      child: group != null ||
+                              selected != null && !widget.book ||
+                              wide && _fresh
+                          ? child
+                          : SingleChildScrollView(
+                              primary: false, child: child))),
               if (!wide)
                 Align(
                     alignment: Alignment.topCenter,
@@ -1508,15 +1794,18 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
               ? 16.0
               : 20.0;
       final mini = box.maxWidth < 270 || scale > 1.3;
-      final showDock =
-          (lines.isNotEmpty || (host.throughput?.value.length ?? 0) > 1) &&
-              (!_full || focused);
+      final showDock = (widget.allLines.isNotEmpty ||
+              (host.throughput?.value.length ?? 0) > 1) &&
+          (!_full || focused);
       final dockHeight = !showDock || wide
           ? 0.0
           : book
               ? 207.0
               : focused
-                  ? (narrow ? 186.0 : 195.0)
+                  ? (selected != null &&
+                          selected.observation.routeDecision?.review != null
+                      ? 236.0
+                      : (narrow ? 186.0 : 195.0))
                   : (narrow ? 155.0 : 174.0);
       final side =
           !wide || !showDock ? 0.0 : (box.maxWidth * .34).clamp(276.0, 368.0);
@@ -1529,6 +1818,10 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
           available - filterSpace < 268 &&
           box.maxWidth - side >= 410 &&
           lines.isNotEmpty;
+      final inlinePager = _full &&
+          !singleBar &&
+          box.maxWidth - side >=
+              (context.t.isZh ? 520 : 610) * math.max(1, scale);
       final toolHeight = singleBar ? 48.0 : 108.0;
       final room = available - filterSpace - toolHeight;
       // In a short portrait window, give the complete map its own screen
@@ -1542,22 +1835,32 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
           lines.any(
               (line) => _brand(line) == null && line.target.value.length > 8);
       final graphRoom = room - (belowFold ? 0.0 : dockHeight);
-      final limit =
-          box.maxWidth < 328 || scale > 1.15 || (!wide && graphRoom < 240)
-              ? 3
-              : wide
-                  ? ((room - (_full && lines.length > 6 ? 48 : 0)) / 50)
-                      .floor()
-                      .clamp(3, 6)
-                  : longLabels
-                      ? 4
-                      : 6;
+      final limit = box.maxWidth < 328 ||
+              scale > 1.15 ||
+              (!wide && graphRoom < 240)
+          ? 3
+          : wide
+              ? ((room - (_full && !inlinePager && lines.length > 6 ? 48 : 0)) /
+                      50)
+                  .floor()
+                  .clamp(3, 6)
+              : longLabels
+                  ? 4
+                  : 6;
       final pages = _pages(groups, limit, selected);
-      final current =
-          selected == null ? -1 : pages.indexWhere((p) => p.contains(selected));
-      final page = current >= 0
-          ? current
-          : math.min(_page, math.max(0, pages.length - 1));
+      // Looking at a relay on page N must not move a target to page 1.
+      // If the pane is resized, follow the exact selection to its new page.
+      var page = math.min(_page, math.max(0, pages.length - 1));
+      if (focused && pages.isNotEmpty) {
+        bool focusedPage(List<HomeNetworkConnection> group) => selected != null
+            ? group.contains(selected)
+            : group.any((line) => _exit(line) == _hub);
+        if (!focusedPage(pages[page])) {
+          final target = pages.indexWhere(focusedPage);
+          if (target >= 0) page = target;
+        }
+      }
+      if (!_comparing) _page = page;
       final displayed = pages.isEmpty ? <HomeNetworkConnection>[] : pages[page];
       void turn(int delta) {
         if (page + delta < 0 || page + delta >= pages.length) return;
@@ -1575,9 +1878,14 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                   ? math.max(toolHeight + 150, available - filterSpace)
                   : 348.0) +
           filterSpace +
-          (pages.length > 1 ? 48 : 0);
+          (pages.length > 1 && !inlinePager ? 48 : 0);
       final height = lines.isEmpty && !showDock && !_full
-          ? (mini ? 312.0 : 220.0) + filterSpace
+          ? (mini
+                  ? 312.0
+                  : widget.emptySelection != null
+                      ? 268.0
+                      : 220.0) +
+              filterSpace
           : math.max(minHeight, available);
       final mapActions = <Widget>[
         if (focused)
@@ -1597,6 +1905,24 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                   : _text('打开完整线路图', 'Open full path map'),
               _full ? () => Navigator.pop(context) : openMap),
       ];
+      final pager = pages.length < 2
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                  tooltip: _text('上一页', 'Previous paths'),
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  onPressed: page > 0 ? () => turn(-1) : null),
+              Semantics(
+                  liveRegion: true,
+                  label: _text('第 ${page + 1} 页，共 ${pages.length} 页',
+                      'Page ${page + 1} of ${pages.length}'),
+                  excludeSemantics: true,
+                  child: Text('${page + 1} / ${pages.length}', style: _meta)),
+              IconButton(
+                  tooltip: _text('下一页', 'Next paths'),
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  onPressed: page + 1 < pages.length ? () => turn(1) : null),
+            ]);
       final map =
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
@@ -1609,8 +1935,10 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                           primary: false,
                           child: widget.filters)
                       : widget.filters),
-              _circle(Icons.format_list_bulleted_rounded,
-                  _text('查看连接列表', 'Browse connections'), widget.onBrowse),
+              if (pager != null && inlinePager) pager,
+              if (!_full)
+                _circle(Icons.format_list_bulleted_rounded,
+                    _text('查看连接列表', 'Browse connections'), widget.onBrowse),
               if (singleBar) ...[
                 IconButton(
                     key: const Key('route-legend'),
@@ -1624,23 +1952,13 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
           Align(
               alignment: AlignmentDirectional.centerStart,
               child: host.appFilter!.chip(context, host.onClearAppFilter!)),
-        if (pages.length > 1)
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            IconButton(
-                tooltip: _text('上一页', 'Previous paths'),
-                icon: const Icon(Icons.chevron_left_rounded),
-                onPressed: page > 0 ? () => turn(-1) : null),
-            Text('${page + 1} / ${pages.length}', style: _meta),
-            IconButton(
-                tooltip: _text('下一页', 'Next paths'),
-                icon: const Icon(Icons.chevron_right_rounded),
-                onPressed: page + 1 < pages.length ? () => turn(1) : null),
-          ]),
+        if (pager != null && !inlinePager) Center(child: pager),
         Expanded(child: LayoutBuilder(builder: (context, graphBox) {
           if (lines.isEmpty) {
             final all = widget.filter == HomeConnectionFilter.all;
             final waiting = all && host.appFilter == null;
             final attention = widget.filter == HomeConnectionFilter.attention;
+            final explanation = widget.emptySelection;
             return Center(
                 child: SingleChildScrollView(
                     primary: false,
@@ -1665,32 +1983,69 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
                                   : attention
                                       ? Icons.visibility_outlined
                                       : Icons.alt_route_rounded,
-                              color: _blue,
+                              color: explanation == null
+                                  ? _blue
+                                  : NetPilotTheme.selectedRoute,
                               size: 25)),
                       const SizedBox(height: 10),
                       Text(
                           waiting
-                              ? _full
-                                  ? _text('等待本次连接的访问记录',
-                                      'Waiting for access records')
-                                  : _text('使用 VPN 范围内的应用联网，即可查看线路。',
-                                      'Use an app included in the VPN to see its connections here.')
+                              ? context.t.isDesktop
+                                  ? _text('等待应用通过本地代理或 TUN 联网',
+                                      'Waiting for traffic through the local proxy or TUN')
+                                  : _full
+                                      ? _text('等待本次连接的访问记录',
+                                          'Waiting for access records')
+                                      : _text('使用 VPN 范围内的应用联网，即可查看线路。',
+                                          'Use an app included in the VPN to see its connections here.')
                               : !all && host.appFilter == null
                                   ? attention
                                       ? _text('近期没有需要关注的连接',
                                           'No recent connections need attention')
-                                      : _text('近期没有由 NetPilot 改选线路的连接',
-                                          'No recent reroutes')
+                                      : _text(
+                                          '近期没有改选出口的连接', 'No recent reroutes')
                                   : _text(
                                       '此筛选暂无记录', 'No matching observations'),
                           textAlign: TextAlign.center,
                           style: _title.copyWith(fontSize: 15)),
+                      if (explanation != null) ...[
+                        const SizedBox(height: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 360),
+                          child: Text(explanation,
+                              key: const Key('atlas-empty-selection-evidence'),
+                              textAlign: TextAlign.center,
+                              style: _meta),
+                        ),
+                      ],
                       if (!all)
-                        TextButton.icon(
-                            onPressed: widget.onResetFilter,
-                            icon:
-                                const Icon(Icons.arrow_back_rounded, size: 16),
-                            label: Text(_text('查看全部线路', 'Show all paths'))),
+                        Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (explanation != null &&
+                                      widget.reviewRoutes != null)
+                                    FilledButton.icon(
+                                      key: const Key('atlas-review-routes'),
+                                      onPressed: widget.reviewRoutes,
+                                      style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              NetPilotTheme.navigation),
+                                      icon: const Icon(Icons.route_outlined,
+                                          size: 17),
+                                      label: Text(_text(
+                                          '查看选路依据', 'Review route choices')),
+                                    ),
+                                  TextButton.icon(
+                                      onPressed: widget.onResetFilter,
+                                      icon: const Icon(Icons.arrow_back_rounded,
+                                          size: 16),
+                                      label: Text(
+                                          _text('查看全部线路', 'Show all paths'))),
+                                ])),
                     ])));
           }
           if (mini) {
@@ -1773,7 +2128,17 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
             _returnToMap();
           }
         },
-        child: surface,
+        child: _full && context.t.isDesktop
+            ? CallbackShortcuts(
+                bindings: {
+                    if (page > 0)
+                      DesktopNavigationShortcuts.previous: () => turn(-1),
+                    if (page + 1 < pages.length)
+                      DesktopNavigationShortcuts.next: () => turn(1),
+                  },
+                child:
+                    Focus(autofocus: true, skipTraversal: true, child: surface))
+            : surface,
       );
     });
   }

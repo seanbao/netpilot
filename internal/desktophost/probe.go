@@ -84,6 +84,9 @@ func expectedProbeStatus(expected string, u *url.URL) string {
 func (h *Coordinator) probe(ctx context.Context, q *pb.ProbePathsRequest) (*pb.ProbePathsResponse, error) {
 	e := &h.engine
 	record := q.RecordSamples == nil || q.GetRecordSamples()
+	if !record && (h.state.Prefs == nil || h.state.Prefs.GetStartupSelfTestDisabled()) {
+		return nil, conflict("automatic startup checks are disabled")
+	}
 	target := q.GetUrl()
 	if q.Url == nil {
 		target = "https://cp.cloudflare.com/generate_204"
@@ -141,6 +144,7 @@ func (h *Coordinator) probe(ctx context.Context, q *pb.ProbePathsRequest) (*pb.P
 	proxies := tunnel.Proxies()
 	probeCtx, cancel := context.WithCancel(ctx)
 	e.probeCancel = cancel
+	e.probeStartup = !record
 	e.monitor.status.ProbeRun++
 	h.mu.Unlock()
 	var workers errgroup.Group
@@ -160,8 +164,13 @@ func (h *Coordinator) probe(ctx context.Context, q *pb.ProbePathsRequest) (*pb.P
 	}
 	_ = workers.Wait()
 	h.mu.Lock()
+	interrupted := probeCtx.Err() != nil && ctx.Err() == nil
 	cancel()
 	e.probeCancel = nil
+	e.probeStartup = false
+	if !record && (h.state.Prefs.GetStartupSelfTestDisabled() || interrupted) {
+		return nil, conflict("startup check interrupted")
+	}
 	if ctx.Err() != nil {
 		return nil, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "probe deadline elapsed")
 	}

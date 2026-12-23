@@ -153,7 +153,7 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 			case "retained-31":
 				schema = 31
 			case "future":
-				schema = 33
+				schema = coreStateSQLiteStorageSchema + 1
 			}
 			// interrupted-7 models an already split store written by the older upgrader.
 			if phase != "retained-31" && phase != "interrupted-7" {
@@ -238,14 +238,14 @@ func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 			if err := db.QueryRow("SELECT user_version,storage_schema FROM pragma_user_version,runtime_history_meta").Scan(&physical, &history); err != nil {
 				t.Fatal(err)
 			}
-			if gotSchema != 32 || physical != 7 || history != 1 || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) ||
+			if gotSchema != coreStateSQLiteStorageSchema || physical != runtimeHistoryDatabaseSchemaVersion || history != 1 || !bytes.Equal(current, gotCurrent) || !bytes.Equal(recovery, gotRecovery) ||
 				loaded.version != receipt.StateVersion || !reflect.DeepEqual(loaded.state.MutationJournal, before.MutationJournal) ||
 				!reflect.DeepEqual(loaded.state.EnhancementGrants, before.EnhancementGrants) || granted.EnhancementGrant == nil ||
 				len(loaded.enhancementGrantCommitted) != 0 || loaded.state.Profiles[profile.ID].Content != selectorProfileYAML {
 				t.Fatal("migration changed the journal, current/recovery business state, blob or desired grants")
 			}
 			after, err := inspectCoreStateTombstone(dir)
-			if err != nil || after.DatabaseID != witness.DatabaseID || after.SchemaVersion != 32 {
+			if err != nil || after.DatabaseID != witness.DatabaseID || after.SchemaVersion != coreStateSQLiteStorageSchema {
 				t.Fatal("installation witness", after, err)
 			}
 			previous, err := loaded.coreState.LoadRecovery()

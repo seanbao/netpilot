@@ -1206,6 +1206,7 @@ const PlanRuntimePathsRequest$json = {
       '10': 'context',
       '17': true
     },
+    {'1': 'additional_hosts', '3': 4, '4': 3, '5': 9, '10': 'additionalHosts'},
   ],
   '8': [
     {'1': '_snapshot'},
@@ -1218,7 +1219,8 @@ final $typed_data.Uint8List planRuntimePathsRequestDescriptor = $convert.base64D
     'ChdQbGFuUnVudGltZVBhdGhzUmVxdWVzdBJNCghzbmFwc2hvdBgBIAEoCzIoLm5ldHBpbG90Ln'
     'YxLlJ1bnRpbWVQYXRoUGxhbm5pbmdTbmFwc2hvdEICGAFIAFIIc25hcHNob3SIAQESEgoEaG9z'
     'dBgCIAEoCVIEaG9zdBJGCgdjb250ZXh0GAMgASgLMicubmV0cGlsb3QudjEuUnVudGltZVBhdG'
-    'hQbGFubmluZ0NvbnRleHRIAVIHY29udGV4dIgBAUILCglfc25hcHNob3RCCgoIX2NvbnRleHQ=');
+    'hQbGFubmluZ0NvbnRleHRIAVIHY29udGV4dIgBARIpChBhZGRpdGlvbmFsX2hvc3RzGAQgAygJ'
+    'Ug9hZGRpdGlvbmFsSG9zdHNCCwoJX3NuYXBzaG90QgoKCF9jb250ZXh0');
 
 @$core.Deprecated('Use runtimePathMatchKeyDescriptor instead')
 const RuntimePathMatchKey$json = {
@@ -1386,6 +1388,14 @@ const PlanRuntimePathsResponse$json = {
       '5': 9,
       '10': 'networkContextId'
     },
+    {
+      '1': 'additional_plans',
+      '3': 19,
+      '4': 3,
+      '5': 11,
+      '6': '.netpilot.v1.RuntimeHostPlan',
+      '10': 'additionalPlans'
+    },
   ],
   '8': [
     {'1': '_profile_id'},
@@ -1412,7 +1422,29 @@ final $typed_data.Uint8List planRuntimePathsResponseDescriptor = $convert.base64
     'Z3JhcGhfc2hhMjU2GA8gASgJUgtncmFwaFNoYTI1NhIjCg1wb2xpY3lfc2hhMjU2GBAgASgJUg'
     'xwb2xpY3lTaGEyNTYSOAoYZWxpZ2libGVfY2FuZGlkYXRlX2NvdW50GBEgASgNUhZlbGlnaWJs'
     'ZUNhbmRpZGF0ZUNvdW50EiwKEm5ldHdvcmtfY29udGV4dF9pZBgSIAEoCVIQbmV0d29ya0Nvbn'
-    'RleHRJZEINCgtfcHJvZmlsZV9pZEIMCgpfc2Vjb25kYXJ5');
+    'RleHRJZBJHChBhZGRpdGlvbmFsX3BsYW5zGBMgAygLMhwubmV0cGlsb3QudjEuUnVudGltZUhv'
+    'c3RQbGFuUg9hZGRpdGlvbmFsUGxhbnNCDQoLX3Byb2ZpbGVfaWRCDAoKX3NlY29uZGFyeQ==');
+
+@$core.Deprecated('Use runtimeHostPlanDescriptor instead')
+const RuntimeHostPlan$json = {
+  '1': 'RuntimeHostPlan',
+  '2': [
+    {'1': 'host', '3': 1, '4': 1, '5': 9, '10': 'host'},
+    {
+      '1': 'plan',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.PlanRuntimePathsResponse',
+      '10': 'plan'
+    },
+  ],
+};
+
+/// Descriptor for `RuntimeHostPlan`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List runtimeHostPlanDescriptor = $convert.base64Decode(
+    'Cg9SdW50aW1lSG9zdFBsYW4SEgoEaG9zdBgBIAEoCVIEaG9zdBI5CgRwbGFuGAIgASgLMiUubm'
+    'V0cGlsb3QudjEuUGxhblJ1bnRpbWVQYXRoc1Jlc3BvbnNlUgRwbGFu');
 
 @$core.Deprecated('Use buildRoutePlanSnapshotRequestDescriptor instead')
 const BuildRoutePlanSnapshotRequest$json = {
@@ -9154,6 +9186,13 @@ const EnhancementGrantPermissionIntent$json = {
       '17': true
     },
     {'1': 'hedge', '3': 6, '4': 1, '5': 8, '9': 4, '10': 'hedge', '17': true},
+    {
+      '1': 'background_handshake',
+      '3': 7,
+      '4': 1,
+      '5': 8,
+      '10': 'backgroundHandshake'
+    },
   ],
   '8': [
     {'1': '_within_original_group'},
@@ -9171,8 +9210,9 @@ final $typed_data.Uint8List enhancementGrantPermissionIntentDescriptor = $conver
     'cxgCIAMoCVIPb3RoZXJHcm91cE5hbWVzEisKD2RpcmVjdF90b19wcm94eRgDIAEoCEgBUg1kaX'
     'JlY3RUb1Byb3h5iAEBEisKD3Byb3h5X3RvX2RpcmVjdBgEIAEoCEgCUg1wcm94eVRvRGlyZWN0'
     'iAEBEiYKDGFjdGl2ZV9wcm9iZRgFIAEoCEgDUgthY3RpdmVQcm9iZYgBARIZCgVoZWRnZRgGIA'
-    'EoCEgEUgVoZWRnZYgBAUIYChZfd2l0aGluX29yaWdpbmFsX2dyb3VwQhIKEF9kaXJlY3RfdG9f'
-    'cHJveHlCEgoQX3Byb3h5X3RvX2RpcmVjdEIPCg1fYWN0aXZlX3Byb2JlQggKBl9oZWRnZQ==');
+    'EoCEgEUgVoZWRnZYgBARIxChRiYWNrZ3JvdW5kX2hhbmRzaGFrZRgHIAEoCFITYmFja2dyb3Vu'
+    'ZEhhbmRzaGFrZUIYChZfd2l0aGluX29yaWdpbmFsX2dyb3VwQhIKEF9kaXJlY3RfdG9fcHJveH'
+    'lCEgoQX3Byb3h5X3RvX2RpcmVjdEIPCg1fYWN0aXZlX3Byb2JlQggKBl9oZWRnZQ==');
 
 @$core.Deprecated('Use enhancementGrantGroupBindingDescriptor instead')
 const EnhancementGrantGroupBinding$json = {
@@ -9366,6 +9406,13 @@ const EnhancementGrantPermissions$json = {
       '17': true
     },
     {'1': 'hedge', '3': 6, '4': 1, '5': 8, '9': 4, '10': 'hedge', '17': true},
+    {
+      '1': 'background_handshake',
+      '3': 7,
+      '4': 1,
+      '5': 8,
+      '10': 'backgroundHandshake'
+    },
   ],
   '8': [
     {'1': '_within_original_group'},
@@ -9383,9 +9430,10 @@ final $typed_data.Uint8List enhancementGrantPermissionsDescriptor = $convert.bas
     'bmV0cGlsb3QudjEuRW5oYW5jZW1lbnRHcmFudEdyb3VwQmluZGluZ1ILb3RoZXJHcm91cHMSKw'
     'oPZGlyZWN0X3RvX3Byb3h5GAMgASgISAFSDWRpcmVjdFRvUHJveHmIAQESKwoPcHJveHlfdG9f'
     'ZGlyZWN0GAQgASgISAJSDXByb3h5VG9EaXJlY3SIAQESJgoMYWN0aXZlX3Byb2JlGAUgASgISA'
-    'NSC2FjdGl2ZVByb2JliAEBEhkKBWhlZGdlGAYgASgISARSBWhlZGdliAEBQhgKFl93aXRoaW5f'
-    'b3JpZ2luYWxfZ3JvdXBCEgoQX2RpcmVjdF90b19wcm94eUISChBfcHJveHlfdG9fZGlyZWN0Qg'
-    '8KDV9hY3RpdmVfcHJvYmVCCAoGX2hlZGdl');
+    'NSC2FjdGl2ZVByb2JliAEBEhkKBWhlZGdlGAYgASgISARSBWhlZGdliAEBEjEKFGJhY2tncm91'
+    'bmRfaGFuZHNoYWtlGAcgASgIUhNiYWNrZ3JvdW5kSGFuZHNoYWtlQhgKFl93aXRoaW5fb3JpZ2'
+    'luYWxfZ3JvdXBCEgoQX2RpcmVjdF90b19wcm94eUISChBfcHJveHlfdG9fZGlyZWN0Qg8KDV9h'
+    'Y3RpdmVfcHJvYmVCCAoGX2hlZGdl');
 
 @$core.Deprecated('Use enhancementGrantGroupChoiceDescriptor instead')
 const EnhancementGrantGroupChoice$json = {

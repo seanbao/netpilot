@@ -271,6 +271,9 @@ message PlanRuntimePathsRequest {
   optional RuntimePathPlanningSnapshot snapshot = 1 [deprecated = true];
   string host = 2;
   optional RuntimePathPlanningContext context = 3;
+  // Only with an empty host and exact context. Up to 16 distinct nonempty
+  // hosts from one monitor drain share the policy-only read's snapshot.
+  repeated string additional_hosts = 4;
 }
 
 enum RuntimePathPlanSource {
@@ -323,6 +326,13 @@ message PlanRuntimePathsResponse {
   string policy_sha256 = 16;
   uint32 eligible_candidate_count = 17;
   string network_context_id = 18;
+  // Same order and authority as additional_hosts. Each result is a leaf.
+  repeated RuntimeHostPlan additional_plans = 19;
+}
+
+message RuntimeHostPlan {
+  string host = 1;
+  PlanRuntimePathsResponse plan = 2;
 }
 
 message BuildRoutePlanSnapshotRequest {
@@ -897,7 +907,7 @@ message ReportRuntimeDNSEvidenceRequest {
   RuntimeEvidenceProvenance provenance = 2;
   string evidence_batch_id = 3;
   RuntimeDNSBufferSnapshot buffer_snapshot = 4;
-  repeated RuntimeDNSBufferedEvent entries = 5; // 1..8 rows per Core envelope.
+  repeated RuntimeDNSBufferedEvent entries = 5; // 1..32 rows per Core envelope, or zero for a loss-only snapshot.
 }
 message ReportRuntimeDNSEvidenceResponse {
   RuntimeDNSReportScope report_scope = 1;
@@ -1927,6 +1937,9 @@ message EnhancementGrantPermissionIntent {
   optional bool proxy_to_direct = 4;
   optional bool active_probe = 5;
   optional bool hedge = 6;
+  // Explicit permission to contact a recently visited endpoint. The
+  // older active_probe preference alone never authorizes a background dial.
+  bool background_handshake = 7;
 }
 message EnhancementGrantGroupBinding {
   string name = 1;
@@ -1970,6 +1983,9 @@ message EnhancementGrantPermissions {
   optional bool proxy_to_direct = 4;
   optional bool active_probe = 5;
   optional bool hedge = 6;
+  // Explicit permission to contact a recently visited endpoint. The
+  // older active_probe preference alone never authorizes a background dial.
+  bool background_handshake = 7;
 }
 message EnhancementGrantGroupChoice {
   string name = 1;

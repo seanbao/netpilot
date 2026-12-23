@@ -161,7 +161,7 @@ func temporaryScopedCollectionCoreCurrentWithFloorLocked(p *runtimeTemporaryTarg
 		s.state.EnhancementGrants.Epoch != p.grantEpoch || temporaryScopedCollectionEpochLocked(s) != p.binding.CollectionEpoch ||
 		s.runtimeCatalogAccepted != p.catalog || p.catalog == nil || p.catalog.Publication != p.binding.Publication ||
 		p.catalog.CaptureID != p.binding.CatalogCaptureID || p.catalog.Catalog.IdentitySHA256 != p.binding.CatalogIdentitySHA256 ||
-		now.Before(p.issued) || now.UnixMilli() >= p.binding.ValidUntilUnixMS || now.UnixMilli() < s.runtimeTemporaryTargetClockUnixMS ||
+		now.Before(p.issued) || now.UnixMilli() >= p.binding.ValidUntilUnixMS || now.UnixMilli() < s.runtimeTemporaryTargetClockUnixMS.Load() ||
 		now.UnixMilli() < observedClockFloor || now.UnixMilli() < s.state.EnhancementGrants.ClockUnixMS {
 		return false
 	}
@@ -319,7 +319,7 @@ func (s *Service) prepareRuntimeTemporaryTargetScopedCollectionWithPending(ctx c
 		store.state.EnhancementGrants == nil || store.durabilityUncertain {
 		return nil, ErrRuntimeTemporaryTargetRouteConflict
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return nil, ErrRuntimeTemporaryTargetRouteSource
 	}

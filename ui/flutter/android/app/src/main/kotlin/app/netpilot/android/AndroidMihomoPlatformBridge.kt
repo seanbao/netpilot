@@ -3,6 +3,9 @@ package app.netpilot.android
 import io.nekohasekai.mihomo.Platform
 import io.nekohasekai.mihomo.ConnectionOwner
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 internal data class AndroidMihomoSocketProtectionSnapshot(
     val attached: Boolean,
@@ -24,6 +27,7 @@ internal object AndroidMihomoPlatformBridge : Platform {
         val token: Any,
         val protect: (Int) -> Boolean,
         val resolveOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)?,
+        val backgroundAllowed: ((Long, Long) -> Boolean)?,
         val generation: Long,
     )
 
@@ -32,14 +36,10 @@ internal object AndroidMihomoPlatformBridge : Platform {
         val lastGeneration: Long,
     )
 
-    /*
-     * Attach, detach, and a complete route callback share this lock. Consequently detach cannot
-     * return while an old Service callback is still protecting/binding a socket, and a successor
-     * Service cannot attach until that callback has settled.
-     */
-    private val stateLock = Any()
-    private var state = State(active = null, lastGeneration = 0)
-    private val generation = AtomicLong()
+    // Service changes drain admitted socket callbacks. Independent descriptors
+    // may protect and bind in parallel, and a queued detach cannot starve.
+    private val stateLock = ReentrantReadWriteLock(true)
+    @Volatile private var state = State(active = null, lastGeneration = 0)
     /*
      * Protection counters are process-cumulative instead of Owner-local. A callback may retain an
      * old Owner across detach and a later attach; its terminal result must remain observable
@@ -77,8 +77,9 @@ internal object AndroidMihomoPlatformBridge : Platform {
         token: Any,
         protect: (Int) -> Boolean,
         resolveOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)?,
+        backgroundAllowed: ((Long, Long) -> Boolean)? = null,
     ) {
-        synchronized(stateLock) {
+        stateLock.write {
             val current = state
             check(current.active == null || current.active.token === token) {
                 "Mihomo socket protector is already owned by another VpnService generation"
@@ -88,14 +89,15 @@ internal object AndroidMihomoPlatformBridge : Platform {
                     token = token,
                     protect = protect,
                     resolveOwner = resolveOwner,
-                    generation = generation.incrementAndGet(),
+                    backgroundAllowed = backgroundAllowed,
+                    generation = Math.addExact(current.active?.generation ?: current.lastGeneration, 1L),
                 ),
             )
         }
     }
 
     fun detach(token: Any) {
-        synchronized(stateLock) {
+        stateLock.write {
             val current = state
             val active = current.active ?: return
             if (active.token !== token) return
@@ -103,12 +105,23 @@ internal object AndroidMihomoPlatformBridge : Platform {
         }
     }
 
+    override fun backgroundHandshakeAllowed(networkGeneration: Long, revision: Long): Boolean {
+        val current = state.active ?: return false
+        // Do not hold the socket protection or lifecycle lock across Binder.
+        return try {
+            current.backgroundAllowed?.invoke(networkGeneration, revision) == true && state.active === current
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
     override fun protectSocket(fd: Int): Boolean {
-        return synchronized(stateLock) {
-            val current = state.active
-            if (current == null) {
+        // A caller queued behind detach must not invoke a replacement owner.
+        val current = state.active
+        return stateLock.read {
+            if (current == null || current !== state.active) {
                 withoutOwnerCount.incrementAndGet()
-                return@synchronized false
+                return@read false
             }
             attemptCount.incrementAndGet()
             try {
@@ -133,7 +146,7 @@ internal object AndroidMihomoPlatformBridge : Platform {
         destinationAddress: String,
         destinationPort: Int,
     ): ConnectionOwner? {
-        val owner = synchronized(stateLock) { state.active } ?: return null
+        val owner = state.active ?: return null
         val resolve = owner.resolveOwner ?: return null
         // Binder lookup must not hold the socket-protection lock. An old
         // Service may finish after detach, but its answer cannot cross owners.
@@ -144,17 +157,13 @@ internal object AndroidMihomoPlatformBridge : Platform {
             setUID(result.uid)
             setPackageName(result.userName)
         }
-        return synchronized(stateLock) {
-            candidate.takeIf { state.active === owner }
-        }
+        return candidate.takeIf { state.active === owner }
     }
 
-    internal fun hasOwnerForTests(): Boolean = synchronized(stateLock) {
-        state.active != null
-    }
+    internal fun hasOwnerForTests(): Boolean = state.active != null
 
     internal fun telemetrySnapshot(): AndroidMihomoSocketProtectionSnapshot {
-        return synchronized(stateLock) {
+        return stateLock.read {
             // Read terminal counts before attempts so a concurrent settlement cannot make the
             // resulting snapshot report more terminal outcomes than admitted attempts.
             val successes = successCount.get()

@@ -35,6 +35,7 @@ class DailyHost extends OrdinaryHost {
   String activeCatalog = h();
   pb.EnhancementGrantGroupChoice? catalogGroup, reviewedGroup;
   bool? reviewedHedge;
+  void Function(pb.EnhancementGrantReview)? alterPreview;
 
   @override
   Future<pb.ReadEnhancementGrantChoicesResponse> choices(
@@ -95,6 +96,7 @@ class DailyHost extends OrdinaryHost {
           name: group.name, semanticSha256: h(), memberSetSha256: h());
     }
     if (reviewedHedge != null) r.permissions.hedge = reviewedHedge!;
+    alterPreview?.call(r);
     prepared[r.reviewId] = r.deepCopy();
     inspected.add(r.deepCopy());
     if (prepared.length > peakLiveReviews) peakLiveReviews = prepared.length;
@@ -364,6 +366,152 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('DIRECT racing requires consent and affects only the MATCH rule',
+      (t) async {
+    final host = DailyHost(rows: [
+      rule(0)..value = 'work.example',
+      rule(1, kind: 'Match', exit: 'DIRECT'),
+    ]);
+    await show(t, host, ordinaryTraffic: true);
+    final fallback = find.byKey(const Key('daily-rule-1'));
+    final race = find.byKey(const Key('ordinary-direct-race'));
+    final save = find.byKey(const Key('daily-save'));
+    Future<void> tap(Finder widget) async {
+      await t.ensureVisible(widget);
+      await t.pumpAndSettle();
+      await t.tap(widget.hitTestable());
+      await t.pumpAndSettle();
+    }
+
+    await tap(fallback);
+    expect(t.widget<SwitchListTile>(race).value, isFalse);
+    await tap(race);
+    expect(t.widget<SwitchListTile>(race).value, isTrue);
+    await tap(fallback);
+    await tap(fallback);
+    expect(t.widget<SwitchListTile>(race).value, isFalse);
+    await tap(race);
+    await tap(find.byKey(const Key('daily-rule-0')));
+    expect(
+        find.byKey(const Key('daily-direct-race-disclosure')), findsOneWidget);
+    expect(host.sends, 0);
+    await tap(save);
+    expect(host.committed, [0, 1]);
+    expect(host.records[0]!.record.permissions.hedge, isFalse);
+    final p = host.records[1]!.record.permissions;
+    expect(p.hedge, isTrue);
+    expect(p.directToProxy, isTrue);
+    expect(p.otherGroups.single.name, 'Proxy');
+    expect(p.withinOriginalGroup || p.proxyToDirect || p.activeProbe, isFalse);
+    expect(t.widget<CheckboxListTile>(fallback).value, isTrue);
+    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
+    expect(t.widget<SwitchListTile>(race).value, isTrue);
+    final other = host.records[0]!.deepCopy();
+    final current = host.records[1]!.deepCopy();
+    await tap(race);
+    expect(host.records[1], current);
+    expect(host.sends, 2);
+    await tap(save);
+    expect(host.sends, 3);
+    expect(host.lastPreparedCommand!.hasConfirmEnhancementGrant(), isTrue);
+    expect(host.records[1]!.record.permissions, p.deepCopy()..hedge = false);
+    expect(host.records[0], other);
+    expect(find.text('仅按顺序尝试'), findsOneWidget);
+    await tap(fallback);
+    await tap(save);
+    expect(host.records[1]!.desiredState, 'revoked');
+    expect(host.records[0]!.desiredState, 'active');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final drift in ['none', 'record', 'slot', 'group', 'scope', 'limited']) {
+    testWidgets('existing DIRECT mode changes on exact confirmation ($drift)',
+        (t) async {
+      final host = DailyHost(rows: [rule(0, kind: 'Match', exit: 'DIRECT')]);
+      await show(t, host, ordinaryTraffic: true);
+      await t.tap(find.byKey(const Key('ordinary-routing-enable')));
+      await t.pumpAndSettle();
+      expect(host.records[0]!.record.permissions.hedge, isFalse);
+      final race = find.byKey(const Key('ordinary-direct-race'));
+      final save = find.byKey(const Key('daily-save'));
+      if (drift == 'limited') {
+        host.records[0]!.record.expiresAtUnixMs =
+            Int64(DateTime.now().millisecondsSinceEpoch + 600000);
+        await t.tap(find.byKey(const Key('daily-actions')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('读取当前范围'));
+        await t.pumpAndSettle();
+        expect(race, findsNothing);
+        expect(host.sends, 1);
+        await t.pumpWidget(const SizedBox());
+        return;
+      }
+      final before = host.records[0]!.deepCopy();
+      host.alterPreview = (review) {
+        switch (drift) {
+          case 'record':
+            review.replacesRecordRevision += Int64.ONE;
+          case 'slot':
+            review.slotRevision = hashOf(4567);
+          case 'group':
+            review.permissions.otherGroups.single.memberSetSha256 =
+                hashOf(5678);
+          case 'scope':
+            review.scopeSha256 = hashOf(6789);
+        }
+      };
+      expect(t.widget<SwitchListTile>(race).value, isFalse);
+      await t.ensureVisible(race);
+      await t.pumpAndSettle();
+      await t.tap(race);
+      await t.pumpAndSettle();
+      expect(host.records[0], before);
+      expect(host.sends, 1);
+      await t.tap(save);
+      await t.pumpAndSettle();
+      if (drift == 'none') {
+        expect(host.sends, 2);
+        expect(host.lastPreparedCommand!.hasConfirmEnhancementGrant(), isTrue);
+        expect(host.inspected.last.replacesRecordId, before.record.recordId);
+        expect(host.records[0]!.record.permissions,
+            before.record.permissions.deepCopy()..hedge = true);
+        expect(t.widget<SwitchListTile>(race).value, isTrue);
+      } else {
+        expect(host.sends, 1);
+        expect(host.records[0], before);
+        expect(
+            find.byKey(const Key('daily-read-current-scope')), findsOneWidget);
+      }
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final consent in [false, true]) {
+    testWidgets('DIRECT preview cannot change consent for racing ($consent)',
+        (t) async {
+      final host = DailyHost(rows: [
+        rule(0)..value = 'work.example',
+        rule(1, kind: 'Match', exit: 'DIRECT'),
+      ])
+        ..reviewedHedge = !consent;
+      await show(t, host, ordinaryTraffic: true);
+      await t.tap(find.byKey(const Key('daily-rule-1')));
+      await t.pumpAndSettle();
+      if (consent) {
+        final race = find.byKey(const Key('ordinary-direct-race'));
+        await t.ensureVisible(race);
+        await t.pumpAndSettle();
+        await t.tap(race);
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.byKey(const Key('daily-save')));
+      await t.pumpAndSettle();
+      expect(host.lastPreview!.permissions.hedge, consent);
+      expect(host.sends, 0);
+      expect(find.byKey(const Key('daily-read-current-scope')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
   for (final changed in ['group', 'permissions']) {
     testWidgets('guided $changed drift requires rereading before confirm',
         (t) async {
@@ -502,7 +650,13 @@ void main() {
         ..adapterIsGroup = true,
       rule(9, kind: 'Match', exit: 'DIRECT'),
     ])
-      ..additionalGroupNames.addAll(['AI 服务', '视频', '办公', '游戏', '下载', '日常代理']);
+      ..catalogGroup = pb.EnhancementGrantGroupChoice(
+          name: '日常代理',
+          kind: 'Selector',
+          selectionMode: 'selector',
+          rawSelected: 'first',
+          effectiveMemberCount: 5)
+      ..additionalGroupNames.addAll(['AI 服务', '视频', '办公', '游戏', '下载']);
     const size = Size(360, 600);
     var finished = 0;
     await show(t, host,
@@ -569,7 +723,7 @@ void main() {
     await t.tap(selectedOnly);
     await t.pumpAndSettle();
     expect(t.widget<TextField>(search).controller?.text, 'site0');
-    await t.tap(find.byKey(const Key('daily-clear-search')));
+    await t.tap(find.byKey(const Key('daily-clear-search')).hitTestable());
     await t.pumpAndSettle();
     expect(t.widget<TextField>(search).controller?.text, isEmpty);
 
@@ -587,6 +741,13 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('backup-group-日常代理')));
     await t.pumpAndSettle();
+    final race = find.byKey(const Key('ordinary-direct-race'));
+    await t.ensureVisible(race);
+    await t.pumpAndSettle();
+    expect(t.widget<SwitchListTile>(race).value, isFalse);
+    await t.tap(race.hitTestable());
+    await t.pumpAndSettle();
+    expect(find.text('TLS 握手竞速 · 日常代理'), findsOneWidget);
     expect(host.sends, 0);
     await t.tap(confirm);
     await t.pumpAndSettle();
@@ -594,12 +755,16 @@ void main() {
     expect(finished, 1);
     expect(host.committed, [8, 9]);
     expect(host.records[8]!.record.permissions.proxyToDirect, isTrue);
+    expect(host.records[8]!.record.permissions.withinOriginalGroup, isTrue);
     expect(host.records[8]!.record.permissions.otherGroups, isEmpty);
     expect(host.records[9]!.record.permissions.directToProxy, isTrue);
+    expect(host.records[9]!.record.permissions.hedge, isTrue);
+    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
     expect(host.records[9]!.record.permissions.otherGroups.single.name, '日常代理');
     expect(find.text('已授权规则 · 2'), findsOneWidget);
     expect(find.text('原出口 直连'), findsOneWidget);
     expect(find.text('备选 日常代理'), findsOneWidget);
+    expect(find.text('组内所有可用节点'), findsOneWidget);
     expect(find.text('备选 直连'), findsOneWidget);
 
     await t.pumpWidget(const SizedBox());

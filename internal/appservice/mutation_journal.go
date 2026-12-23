@@ -1935,15 +1935,11 @@ func dedupeUntil(createdUnixMS int64) int64 {
 }
 
 func validSHA256(value string) bool {
-	if len(value) != sha256.Size*2 || strings.ToLower(value) != value {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
+	return model.ValidSHA256Hex(value)
 }
 
 func validPayloadFingerprint(value string) bool {
-	return strings.HasPrefix(value, "sha256:") && validSHA256(strings.TrimPrefix(value, "sha256:"))
+	return model.ValidSHA256(value)
 }
 
 func sha256Hex(value []byte) string {

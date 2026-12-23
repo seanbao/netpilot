@@ -430,12 +430,20 @@ func validateRuntimeEvidenceState(
 	version model.StateVersion,
 ) error {
 	for profileID, observations := range state.Observations {
-		for index, observation := range observations {
+		// Reports usually contain runs from one producer. Within this exact
+		// profile/version and producer kind, validate a repeated owner once.
+		// Never reuse a pointer, digest alone or a check from a prior commit.
+		var last model.RuntimeEvidenceProvenance
+		for index := range observations {
+			observation := &observations[index]
 			if observation.ProfileID != profileID || !validRuntimeEvidenceID(observation.ID) {
 				return fmt.Errorf("state: observation %s[%d] identity is invalid", profileID, index)
 			}
-			if err := model.ValidateRuntimeTransfer(observation); err != nil {
+			if err := model.ValidateRuntimeTransfer(*observation); err != nil {
 				return fmt.Errorf("state: observation %s[%d] transfer: %w", profileID, index, err)
+			}
+			if index > 0 && observation.Provenance != nil && *observation.Provenance == last {
+				continue
 			}
 			if err := validateRuntimeEvidenceProvenance(
 				observation.Provenance,
@@ -445,12 +453,17 @@ func validateRuntimeEvidenceState(
 			); err != nil {
 				return fmt.Errorf("state: observation %s[%d]: %w", profileID, index, err)
 			}
+			last = *observation.Provenance
 		}
 	}
 	validateSamples := func(field string, profileID string, samples []model.MetricSample) error {
+		var last model.RuntimeEvidenceProvenance
 		for index, sample := range samples {
 			if sample.ProfileID != profileID || !validRuntimeEvidenceID(sample.ID) {
 				return fmt.Errorf("state: %s %s[%d] identity is invalid", field, profileID, index)
+			}
+			if index > 0 && sample.Provenance != nil && *sample.Provenance == last {
+				continue
 			}
 			if err := validateRuntimeEvidenceProvenance(
 				sample.Provenance,
@@ -462,6 +475,7 @@ func validateRuntimeEvidenceState(
 			); err != nil {
 				return fmt.Errorf("state: %s %s[%d]: %w", field, profileID, index, err)
 			}
+			last = *sample.Provenance
 		}
 		return nil
 	}
@@ -1120,13 +1134,13 @@ func (s *stateStore) writeLocked() error {
 	return s.writeLockedFrom(nil)
 }
 
-func (s *stateStore) writeLockedFrom(before *stateFile) error {
+func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRow) error {
 	// Publish only the resulting committed generation/certainty. An enclosing
 	// authority mutation keeps the head unavailable until its rollback/terminal
 	// anchor boundary has completed; this adds no persistence operation.
 	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.coreState != nil {
-		return s.writeCoreStateLockedFrom(before)
+		return s.writeCoreStateLockedFrom(before, updates)
 	}
 	if s.backend == nil {
 		return nil
@@ -1310,7 +1324,7 @@ func (s *stateStore) writeLockedFrom(before *stateFile) error {
 	return errors.Join(commitErr, promoteErr)
 }
 
-func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {
+func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates []interactionRow) error {
 	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.coreState == nil {
 		return errors.New("state: Core SQLite store is missing")
@@ -1322,12 +1336,8 @@ func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {
 	if err != nil {
 		return err
 	}
-	if err := validateRuntimeEvidenceState(&s.state, nextVersion); err != nil {
-		return err
-	}
-	if err := validateRuntimePaginationState(&s.state); err != nil {
-		return err
-	}
+	// SQLite Commit validates pagination and every observation and sample
+	// on the materialized candidate before it starts the transaction.
 	if err := validateProfileSourceNameAuthorityState(&s.state); err != nil {
 		return err
 	}
@@ -1360,6 +1370,7 @@ func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {
 		s.state,
 		expectedVersion,
 		nextVersion,
+		updates...,
 	)
 	if err != nil {
 		if !coreStateTransactionMayHaveCommitted(err) {

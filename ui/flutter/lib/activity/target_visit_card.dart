@@ -23,11 +23,14 @@ class _VisitRoute extends StatelessWidget {
     final configured = original == null || original.isEmpty
         ? null
         : targetRouteName(context, original);
-    final direct = decision != null
-        ? decision.chain.isNotEmpty
-            ? decision.chain.first == 'DIRECT'
-            : decision.direct == true
-        : event?.actualAdapter == 'DIRECT';
+    final sharedExit = ownedVisit ? visit.sharedExit : null;
+    final direct = sharedExit != null
+        ? sharedExit.first == 'DIRECT'
+        : decision != null
+            ? decision.chain.isNotEmpty
+                ? decision.chain.first == 'DIRECT'
+                : decision.direct == true
+            : event?.actualAdapter == 'DIRECT';
     final handshake = decision?.stage == 'tls_hello_race';
     final mode = decision != null &&
             decision.attempt.isNotEmpty &&
@@ -42,6 +45,10 @@ class _VisitRoute extends StatelessWidget {
             'original_rule_preferred' =>
               text('原规则优先', 'Original rule preferred'),
             'short_connection_exploration' => context.t.connectionSampling,
+            'interaction_history_preferred' =>
+              text('近期响应更快', 'Faster recent responses'),
+            'post_hello_reply_preferred' =>
+              text('握手后回包优先', 'Post-handshake response'),
             'transfer_consistency_preferred' =>
               text('稳定性优选', 'Consistent downloads'),
             'target_transfer_preferred' =>
@@ -68,22 +75,26 @@ class _VisitRoute extends StatelessWidget {
         assisted ? NetPilotTheme.selectedRoute : NetPilotTheme.graphMuted;
     final faded = visit.entry != null && !ownedVisit;
     final stamp = targetTimestamp(context, visit.at);
-    final label = mode != null
-        ? 'NetPilot · $mode'
-        : faded
-            ? text('历史记录', 'Past record')
-            : event?.ordinaryObservation != null
-                ? path != null
-                    ? text('按原配置连接', 'Configured route')
-                    : text('原配置观察', 'Route observation')
-                : text('连接路径', 'Connection path');
+    final label = sharedExit != null
+        ? text('同一时刻的连接', 'Concurrent connections')
+        : mode != null
+            ? 'NetPilot · $mode'
+            : faded
+                ? text('历史记录', 'Past record')
+                : event?.ordinaryObservation != null
+                    ? path != null
+                        ? text('按原配置连接', 'Configured route')
+                        : text('原配置观察', 'Route observation')
+                    : text('连接路径', 'Connection path');
     final route = _RouteEnd(
       key: const ValueKey('target-evidence-hop-4'),
-      label: handshake && decision?.confirmed != true
-          ? text('握手胜出', 'Handshake winner')
-          : decision != null && !decision.confirmed && path != null
-              ? text('尝试线路', 'Attempted path')
-              : text('实际出口', 'Actual exit'),
+      label: sharedExit != null
+          ? text('共同出口', 'Shared exit')
+          : handshake && decision?.confirmed != true
+              ? text('握手胜出', 'Handshake winner')
+              : decision != null && !decision.confirmed && path != null
+                  ? text('尝试线路', 'Attempted path')
+                  : text('实际出口', 'Actual exit'),
       name: path ?? unknown,
       icon: path == null
           ? failed
@@ -210,7 +221,10 @@ class _VisitRoute extends StatelessWidget {
             ),
           ),
           if (elapsedUs > 0 ||
-              mode != null && decision?.lane == 'short_connection_exploration')
+              mode != null &&
+                  (decision?.lane == 'short_connection_exploration' ||
+                      decision?.lane == 'interaction_history_preferred' ||
+                      decision?.lane == 'post_hello_reply_preferred'))
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: Row(
@@ -228,8 +242,7 @@ class _VisitRoute extends StatelessWidget {
                           ? text(
                               '握手响应 ${(elapsedUs / 1000).toStringAsFixed(1)} ms',
                               'TLS response ${(elapsedUs / 1000).toStringAsFixed(1)} ms')
-                          : context.t
-                              .cacheReason('short_connection_exploration'),
+                          : context.t.cacheReason(decision!.lane),
                       style: theme.labelMedium
                           ?.copyWith(color: NetPilotTheme.graphMuted),
                     ),

@@ -54,7 +54,7 @@ public interface ReportRuntimeDNSEvidenceRequestOrBuilder extends
 
   /**
    * <pre>
-   * 1..8 rows per Core envelope.
+   * 1..32 rows per Core envelope, or zero for a loss-only snapshot.
    * </pre>
    *
    * <code>repeated .netpilot.v1.RuntimeDNSBufferedEvent entries = 5;</code>
@@ -63,7 +63,7 @@ public interface ReportRuntimeDNSEvidenceRequestOrBuilder extends
       getEntriesList();
   /**
    * <pre>
-   * 1..8 rows per Core envelope.
+   * 1..32 rows per Core envelope, or zero for a loss-only snapshot.
    * </pre>
    *
    * <code>repeated .netpilot.v1.RuntimeDNSBufferedEvent entries = 5;</code>
@@ -71,7 +71,7 @@ public interface ReportRuntimeDNSEvidenceRequestOrBuilder extends
   app.netpilot.contract.v1.RuntimeDNSBufferedEvent getEntries(int index);
   /**
    * <pre>
-   * 1..8 rows per Core envelope.
+   * 1..32 rows per Core envelope, or zero for a loss-only snapshot.
    * </pre>
    *
    * <code>repeated .netpilot.v1.RuntimeDNSBufferedEvent entries = 5;</code>

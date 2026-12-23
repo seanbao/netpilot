@@ -67,6 +67,16 @@ type RuntimeEnhancementTransferChainGuardMetadata struct {
 	Paths                                         []RuntimeEnhancementTransferChainGuardPath
 }
 
+// ValidUntilUnixMS lets a same-source publication discard expired guards
+// without cloning and sorting every retained chain under a lock. A deadline
+// alone cannot validate a branch or grant permission.
+func (g *RuntimeEnhancementTransferChainGuard) ValidUntilUnixMS() int64 {
+	if g == nil || g.private == nil {
+		return 0
+	}
+	return g.private.validUntil
+}
+
 func (RuntimeEnhancementTransferChainGuard) MarshalJSON() ([]byte, error) {
 	return nil, ErrRuntimeEnhancementTargetLearning
 }
@@ -379,7 +389,7 @@ func (l *RuntimeEnhancementTargetLearner) RetireTransferChains(ctx context.Conte
 	result.Settled = make([]bool, len(witnesses))
 	p := l.private
 	if !p.cache.mu.TryLock() {
-		return result, context.DeadlineExceeded
+		return result, scopedWriterContention(ctx)
 	}
 	defer p.cache.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, runtimeEnhancementCollectionBudget)
@@ -389,11 +399,7 @@ func (l *RuntimeEnhancementTargetLearner) RetireTransferChains(ctx context.Conte
 	if previous == nil || now < previous.observedAt {
 		return result, ErrRuntimeEnhancementTargetLearning
 	}
-	next := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: previous.observedAt,
-		discardThrough: previous.discardThrough, barriers: slices.Clone(previous.barriers)}
-	for key, entry := range previous.entries {
-		next.entries[key] = entry
-	}
+	next := previous.successor(previous.observedAt)
 	accepted := map[int]runtimeScopedChainRetirementAccepted{}
 	changed := false
 	for i, witness := range witnesses {

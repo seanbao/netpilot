@@ -370,3 +370,44 @@ func BenchmarkConnectionsMonitorJSON100Steady(b *testing.B) {
 		})
 	}
 }
+
+func TestEmbeddedMonitorSeparatesEngineSocketsWithoutErasingUnclassifiedTraffic(t *testing.T) {
+	m := testManager()
+	now := time.Now()
+	next := func(kind C.Type, net C.NetWork) *tcpTracker {
+		f := monitorTestTracker(m, now, &C.Metadata{Type: kind, NetWork: net, DstPort: 443, Host: "same.test"})
+		f.Rule, f.RulePayload = "", ""
+		f.UploadTotal.Store(44)
+		f.DownloadTotal.Store(202)
+		return f
+	}
+	dns := next(C.INNER, C.TCP)
+	probe := next(C.INNER, C.UDP)
+	// Same address, no recorded decision. It must remain an application row.
+	app := next(C.TUNNEL, C.TCP)
+	if got := len(m.ActiveTrackers()); got != 3 {
+		t.Fatalf("lifecycle lost engine sockets: %d", got)
+	}
+	first := m.snapshotConnectionMonitor("", now.Add(time.Second))
+	if len(first.Connections) != 1 || first.Connections[0].UUID != app.UUID {
+		t.Fatal("internal sockets mixed with user request")
+	}
+	m.Leave(dns)
+	m.Leave(probe)
+	if delta := m.snapshotConnectionMonitor(first.Cursor, now.Add(2*time.Second)); delta != nil && len(delta.Connections) != 0 {
+		t.Fatal("internal terminals leaked")
+	}
+	if raw := m.SnapshotWithRecentlyClosed(5 * time.Second); len(raw.Connections) != 3 {
+		t.Fatal("native diagnostics no longer contain all sockets")
+	}
+	m.Leave(app)
+	reset := m.snapshotConnectionMonitor("", now.Add(3*time.Second))
+	if len(reset.Connections) != 1 || reset.Connections[0].UUID != app.UUID || reset.Connections[0].ClosedAt == nil {
+		t.Fatal("full reset attributed an engine closure to an app")
+	}
+	counts := make(map[string]int64)
+	m.AppendEngineConnectionCounts(counts)
+	if counts["tcpEngineConnections"] != 1 || counts["udpEngineConnections"] != 1 {
+		t.Fatal("missing separate transport counts", counts)
+	}
+}

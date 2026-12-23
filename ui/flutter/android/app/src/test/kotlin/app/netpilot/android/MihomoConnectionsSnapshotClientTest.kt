@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import app.netpilot.contract.v1.RuntimeRouteSource
 import app.netpilot.contract.v1.RuntimeRouteChangeReason
+import app.netpilot.contract.v1.RuntimeTLSRaceSkip
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -494,6 +495,49 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
+    fun `late delivery of an active poll cannot make the actual close regress`() {
+        var now = 2_940L
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { now }, parseTimestamp = { value, _ -> value.toLong() })
+        fun response(closed: Boolean): String {
+            val row = JSONObject().put("id", "fast").put("start", "2860")
+                .put("upload", 117).put("download", if (closed) 642 else 0)
+                .put("chains", JSONArray().put("DIRECT"))
+                .put("metadata", JSONObject().put("network", "tcp").put("host", "site.example"))
+            if (closed) row.put("closedAt", "2992")
+            return JSONObject().put("connections", JSONArray().put(row)).toString()
+        }
+        val active = cursor.accept(mihomoTestFrame(1, response(false))).snapshots.single()
+        // The monitor queue only drains after this short connection closed.
+        now = 3_106L
+        val open = RuntimeConnectionEventMapper.lifecycleObservation("p", active, false, now)
+        val done = cursor.accept(mihomoTestFrame(2, response(true))).snapshots.single()
+        val close = RuntimeConnectionEventMapper.lifecycleObservation("p", done, false, 4_100L)
+        assertEquals(open.id, close.id)
+        assertEquals(0L, open.downloadBytes)
+        assertEquals(642L, close.downloadBytes)
+        assertTrue("Core rejects an older terminal receipt", open.observedUnixSeconds <= close.observedUnixSeconds)
+        assertEquals(2L, open.observedUnixSeconds)
+        assertEquals(2L, close.observedUnixSeconds)
+        assertEquals(2L, close.closedUnixSeconds)
+    }
+
+    @Test
+    fun `poll time precedes decoding but never precedes this socket or a sampled window`() {
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { 4_130L }, parseTimestamp = { s, _ -> s.toLong() })
+        val sample = """{"connections":[{"id":"one","start":"2731","metadata":{"network":"tcp"},"upload":9}]}"""
+        val live = cursor.accept(mihomoTestFrame(1, sample), 2_990L).snapshots.single()
+        fun at(value: RuntimeConnectionSnapshot) =
+            RuntimeConnectionEventMapper.lifecycleObservation("p", value, false, 5_400L).observedUnixSeconds
+        assertEquals(2L, at(live))
+        assertEquals(3L, at(live.copy(createdAt = 3_022L)))
+        assertEquals(5L, at(live.copy(sampledAt = 9_000L)))
+        assertEquals(5L, at(live.copy(sampledAt = 0L)))
+        assertEquals(4L, at(live.copy(transferWindows = listOf(
+            RuntimeTransferWindow(1, 2_750_000_000L, 4_120_000_000L, 1_370_000_000L, 0, 9, 0, 0, false),
+        ))))
+    }
+
+    @Test
     fun `full catchup settles missing known connections and publishes new connections`() {
         val cursor = MihomoConnectionDeltaCursor(nowMs = { 2_000L })
         val first = """{"connections":[{"id":"gone","metadata":{"host":"example.com","routeSource":"netpilot"},"upload":7,"download":11,"chains":["node","GROUP"]},{"id":"known"}]}"""
@@ -518,6 +562,7 @@ class MihomoConnectionsSnapshotClientTest {
         val grant = "sha256:" + "c".repeat(64)
         val cursor = MihomoConnectionDeltaCursor(nowMs = { 2_000L })
         val snapshot = """{"connections":[{"id":"granted","metadata":{"host":"fallback.example","routeSource":"netpilot",
+            "network":"tcp","routeTLSRaceSkip":"non_tls","routeCandidateCount":2,"routeSelectionBasis":"fallback",
             "routeOriginalAdapter":"Gateway","routeMatchedAdapter":"Gateway","routeChangeReason":"fallback",
             "routeGrantSha256":"$grant"},"rule":"Domain","chains":["DIRECT"],"upload":70,"download":150}]}"""
         val first = cursor.accept(mihomoTestFrame(1, snapshot)).snapshots.single()
@@ -529,6 +574,7 @@ class MihomoConnectionsSnapshotClientTest {
             assertEquals(RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT, observed.routeSource)
             assertEquals("Gateway", observed.routeDecision.originalAdapter)
             assertEquals(RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_FALLBACK, observed.routeDecision.reason)
+            assertEquals(RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_NON_TLS, observed.routeDecision.tlsRaceSkip)
             assertEquals(grant, observed.routeDecision.grantSha256)
         }
     }

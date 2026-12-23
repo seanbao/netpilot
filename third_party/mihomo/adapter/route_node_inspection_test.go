@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/netip"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,6 +190,39 @@ func TestRouteNativeNodeInspectionOpaqueCallbacksAreNeverInvoked(t *testing.T) {
 	facts, err := proxy.RouteNativeNodeInspection()
 	if err == nil || facts.Complete {
 		t.Fatal("replacement of the wrapped adapter retained frozen authority")
+	}
+}
+
+// Keep the fast constructor comparison equivalent to a full inspection,
+// including any future BaseOption fields. Never accept another instance.
+func TestRouteNativeBaseComparisonCoversEveryOption(t *testing.T) {
+	opts := outbound.BaseOption{Name: "a", Addr: "localhost:443", Type: C.Vless, ProviderName: "p", UDP: true, XUDP: true, TFO: true, MPTCP: true, Interface: "lo", RoutingMark: 7, Prefer: 1}
+	b := outbound.NewBase(opts)
+	id := b.RouteNativeBaseIdentity()
+	if got, ok := b.RouteNativeBaseInspection(); !ok || got != opts || !b.MatchesRouteNativeBase(&got, id) {
+		t.Fatal("original constructor rejected")
+	}
+	if (*outbound.Base)(nil).MatchesRouteNativeBase(&opts, id) || b.MatchesRouteNativeBase(nil, id) || outbound.NewBase(opts).MatchesRouteNativeBase(&opts, id) {
+		t.Fatal("nil or replacement Base accepted")
+	}
+	for i := 0; i < reflect.TypeOf(opts).NumField(); i++ {
+		changed := opts
+		v := reflect.ValueOf(&changed).Elem()
+		f := v.Field(i)
+		name := v.Type().Field(i).Name
+		switch f.Kind() {
+		case reflect.Bool:
+			f.SetBool(!f.Bool())
+		case reflect.String:
+			f.SetString(f.String() + "-other")
+		case reflect.Int:
+			f.SetInt(f.Int() + 1)
+		default:
+			t.Fatalf("add coverage for %s", name)
+		}
+		if b.MatchesRouteNativeBase(&changed, id) {
+			t.Errorf("accepted changed %s", name)
+		}
 	}
 }
 

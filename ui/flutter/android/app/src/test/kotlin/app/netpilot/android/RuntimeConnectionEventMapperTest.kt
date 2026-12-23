@@ -1,5 +1,8 @@
 package app.netpilot.android
 import app.netpilot.contract.v1.RuntimeRouteSource
+import app.netpilot.contract.v1.RuntimeRouteSelectionBasis
+import app.netpilot.contract.v1.RuntimeTLSRaceSkip
+import app.netpilot.contract.v1.RuntimeSelectionDetail
 import app.netpilot.contract.v1.RuntimeRouteChangeReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +11,117 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeConnectionEventMapperTest {
+    @Test
+    fun `historical delay belongs only to the actual eligible primary`() {
+        val row = snapshot().copy(
+            routeSource = "yaml", routeOriginalAdapter = "group", network = "tcp", routeSelectionBasis = "ranked",
+            routeCandidateCount = 3, routeSelectionDetail = "recent", routePriorDeliveryGapMs = 529,
+        )
+        fun read(s: RuntimeConnectionSnapshot) =
+            RuntimeConnectionEventMapper.lifecycleObservation("profile-1", s, false, 3_000).routeDecision
+        assertEquals(RuntimeSelectionDetail.RUNTIME_SELECTION_DETAIL_RECENT, read(row).selectionDetail)
+        assertEquals(529, read(row).priorDeliveryGapMs)
+        assertEquals(0, read(row.copy(routePriorDeliveryGapMs = 30_001)).priorDeliveryGapMs)
+        assertEquals(0, read(row.copy(routeSelectionDetail = "waiting")).priorDeliveryGapMs)
+        for (invalid in listOf(
+            row.copy(routeCandidateCount = 1), row.copy(routeSelectionBasis = "fallback"),
+            row.copy(routeSelectionBasis = "tls_race"), row.copy(network = "udp"),
+            row.copy(routeSelectionDetail = "arbitrary diagnostic"), row.copy(routeSelectionDetail = ""),
+        )) {
+            assertEquals(RuntimeSelectionDetail.RUNTIME_SELECTION_DETAIL_UNSPECIFIED, read(invalid).selectionDetail)
+            assertEquals(0, read(invalid).priorDeliveryGapMs)
+        }
+    }
+
+    @Test
+    fun `TCP skip facts survive only on a valid serial selection`() {
+        val flow = snapshot().copy(
+            network = "tcp", routeSource = "yaml", routeOriginalAdapter = "Gateway",
+            routeSelectionBasis = "original", routeDirectCandidate = true, routeCandidateCount = 3,
+            routeTLSRaceSkip = "non_tls",
+        )
+        fun skip(s: RuntimeConnectionSnapshot) = RuntimeConnectionEventMapper
+            .lifecycleObservation("profile-1", s, false, 3_000).routeDecision.tlsRaceSkip
+        assertEquals(RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_NON_TLS, skip(flow))
+        for (unknown in listOf(
+            flow.copy(routeTLSRaceSkip = "arbitrary payload"),
+            flow.copy(routeSelectionBasis = "tls_race"), flow.copy(network = "udp"),
+            flow.copy(routeCandidateCount = 0), flow.copy(routeTLSRaceSkip = ""),
+        )) {
+            assertEquals(RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_UNSPECIFIED, skip(unknown))
+        }
+    }
+
+    @Test
+    fun `retain filtered direct family separately from a proxy race`() {
+        val flow = snapshot().copy(
+            routeSource = "yaml",
+            routeOriginalAdapter = "Gateway",
+            routeSelectionBasis = "tls_race",
+            routeCandidateCount = 5,
+            routeDirectMissingIpVersion = 6,
+        )
+        val decision = RuntimeConnectionEventMapper.lifecycleObservation(
+            "profile-1", flow, false, 3_000,
+        ).routeDecision
+        assertEquals(5, decision.candidateCount)
+        assertFalse(decision.directCandidate)
+        assertFalse(decision.directRaced)
+        assertEquals(6, decision.directMissingIpVersion)
+    }
+
+    @Test
+    fun `download decisions remain distinct from a race and a stable prior`() {
+        val base = snapshot().copy(
+            routeSource = "yaml",
+            routeOriginalAdapter = "Gateway",
+            routeCandidateCount = 6,
+            routeDirectCandidate = true,
+        )
+        for ((name, expected) in mapOf(
+            "collecting" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING,
+            "trial_ended" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED,
+            "transfer_retained" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED,
+        )) {
+            val message = RuntimeConnectionEventMapper.lifecycleObservation(
+                "profile-1", base.copy(routeSelectionBasis = name), false, 3_000,
+            )
+            assertEquals(expected, message.routeDecision.selectionBasis)
+            assertEquals(6, message.routeDecision.candidateCount)
+            assertTrue(message.routeDecision.directCandidate)
+            assertFalse(message.routeDecision.directRaced)
+            assertEquals(0L, message.routeDecision.serverHelloUs)
+        }
+    }
+
+    @Test
+    fun `a retained original can win a real handshake without becoming a changed path`() {
+        val flow = snapshot().copy(
+            routeSource = "yaml",
+            routeOriginalAdapter = "Gateway",
+            routeOriginalLeaf = "node-a",
+            routeSelectionBasis = "tls_race",
+            routeCandidateCount = 5,
+            routeDirectCandidate = true,
+            routeDirectRaced = true,
+            routeServerHelloUs = 8_456L,
+        )
+        val message = RuntimeConnectionEventMapper.lifecycleObservation("profile-1", flow, false, 3_000)
+        assertEquals(RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML, message.routeSource)
+        val decision = message.routeDecision
+        assertEquals(RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE, decision.selectionBasis)
+        assertEquals(5, decision.candidateCount)
+        assertTrue(decision.directCandidate)
+        assertTrue(decision.directRaced)
+        assertEquals(8_456L, decision.serverHelloUs)
+        assertEquals("", decision.grantSha256)
+        val unknown = RuntimeConnectionEventMapper.lifecycleObservation(
+            "profile-1", flow.copy(routeSelectionBasis = "future"), false, 3_000,
+        )
+        assertEquals(0, unknown.routeDecision.candidateCount)
+        assertFalse(unknown.routeDecision.directRaced)
+    }
+
     @Test
     fun `the original route and actual fallback permission travel together`() {
         val digest = "sha256:" + "a".repeat(64)

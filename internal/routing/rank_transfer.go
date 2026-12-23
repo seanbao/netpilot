@@ -111,14 +111,14 @@ func transferChallengerEligible(input RankInput, validated rankValidation, candi
 	if _, ok := findRankCandidate(candidates, c.Candidate); !ok {
 		return false
 	}
-	baseline := validated.healthByPath[pathIdentityOf(c.Baseline)]
-	candidate := validated.healthByPath[pathIdentityOf(c.Candidate)]
+	baseline := validated.healthByPath.get(pathIdentityOf(c.Baseline))
+	candidate := validated.healthByPath.get(pathIdentityOf(c.Candidate))
 	for _, health := range []PathHealth{baseline, candidate} {
 		if !transferPathHasNoAvailabilityLoss(health, validated, input.NowUnixMS) {
 			return false
 		}
 	}
-	if transferAvailabilityLower(candidate, baseline) || transferAvailabilityLower(candidate, validated.healthByPath[pathIdentityOf(candidates[0].path)]) {
+	if transferAvailabilityLower(candidate, baseline) || transferAvailabilityLower(candidate, validated.healthByPath.get(pathIdentityOf(candidates[0].path))) {
 		return false
 	}
 	return true
@@ -174,8 +174,8 @@ func retainUnimprovedTransferBaseline(input RankInput, validated rankValidation,
 	if _, eligible := findRankCandidate(candidates, c.RetentionBaseline); !eligible {
 		return false, 0
 	}
-	baseline := validated.healthByPath[pathIdentityOf(c.RetentionBaseline)]
-	winner := validated.healthByPath[pathIdentityOf(candidates[0].path)]
+	baseline := validated.healthByPath.get(pathIdentityOf(c.RetentionBaseline))
+	winner := validated.healthByPath.get(pathIdentityOf(candidates[0].path))
 	if !transferPathHasNoAvailabilityLoss(baseline, validated, input.NowUnixMS) || transferAvailabilityLower(baseline, winner) {
 		return false, 0
 	}
@@ -192,7 +192,7 @@ func transferComparisonCompetitive(input RankInput, validated rankValidation, ca
 		if transferPairCompetitive(validated, candidates[i:], c.Baseline, c.Candidate) {
 			return true, until
 		}
-		if !validated.prepared.scopedNative || transferAvailabilityLower(validated.healthByPath[pathIdentityOf(preferred)], validated.healthByPath[pathIdentityOf(contender.path)]) {
+		if !validated.prepared.scopedNative || transferAvailabilityLower(validated.healthByPath.get(pathIdentityOf(preferred)), validated.healthByPath.get(pathIdentityOf(contender.path))) {
 			return false, 0
 		}
 		dominated := false

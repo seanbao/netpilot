@@ -386,3 +386,57 @@ func cloneProtoPathsForTest(paths []*contractv1.PathRef) []*contractv1.PathRef {
 	}
 	return cloned
 }
+
+func TestMonitorPlansAllHostsFromOneExactRead(t *testing.T) {
+	svc, id, base, executor := runtimeHostExecutorForTest(t)
+	ctx := t.Context()
+	data, err := svc.RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := stateVersionMessage(data.StateVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := &contractv1.RuntimePathPlanningContext{ProfileId: id, ExpectedStateVersion: version}
+	var hosts []string
+	for i := 0; i < appservice.MaxRuntimePlanAdditionalHosts; i++ {
+		hosts = append(hosts, fmt.Sprintf("app%d.example%d.net", i, i))
+	}
+	read := func(host string, others []string, owner *contractv1.RuntimePathPlanningContext) *contractv1.ResponseEnvelope {
+		t.Helper()
+		request := &contractv1.PlanRuntimePathsRequest{Context: owner, Host: host, AdditionalHosts: others}
+		return executeEnvelopeForTest(t, executor, coreReadEnvelopeForTest(base, "batch-monitor-plan", &contractv1.ExecuteRequest{
+			Operation: &contractv1.ExecuteRequest_PlanRuntimePaths{PlanRuntimePaths: request},
+		}))
+	}
+	batch := read("", hosts, authority).GetExecute().GetPlanRuntimePaths()
+	if len(batch.GetAdditionalPlans()) != len(hosts) {
+		t.Fatalf("incomplete batch: %d", len(batch.GetAdditionalPlans()))
+	}
+	for i, x := range batch.AdditionalPlans {
+		single := read(hosts[i], nil, authority).GetExecute().GetPlanRuntimePaths()
+		if x.Host != hosts[i] || x.Plan == nil || len(x.Plan.GetAdditionalPlans()) != 0 || !proto.Equal(x.Plan, single) || !proto.Equal(x.Plan.GetSourceStateVersion(), version) {
+			t.Fatalf("companion %d not equal to its own authoritative plan", i)
+		}
+	}
+	batch.AdditionalPlans = nil
+	if !proto.Equal(batch, read("", nil, authority).GetExecute().GetPlanRuntimePaths()) {
+		t.Fatal("different policy result")
+	}
+	for _, bad := range [][]string{append(hosts, "too-many.test"), {"a.test", "a.test"}, {""}, {" a.example"}, {"a\n.b"}, {strings.Repeat("x", 2049)}} {
+		if got := read("", bad, authority).GetError().GetCode(); got != contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+			t.Errorf("invalid planning batch returned %v", got)
+		}
+	}
+	for _, r := range []*contractv1.ResponseEnvelope{read("non-empty.example", hosts, authority), read("", hosts, nil)} {
+		if r.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+			t.Fatal("accepted extra hosts outside an exact policy read")
+		}
+	}
+	version.Generation++
+	conflict := read("", hosts, authority)
+	if conflict.GetExecute() != nil || conflict.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_CONFLICT || !conflict.GetError().GetRetryable() {
+		t.Fatal("stale version produced a partial batch")
+	}
+}

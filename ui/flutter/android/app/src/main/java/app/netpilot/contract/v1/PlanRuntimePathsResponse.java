@@ -17,6 +17,7 @@ public  final class PlanRuntimePathsResponse extends
     graphSha256_ = "";
     policySha256_ = "";
     networkContextId_ = "";
+    additionalPlans_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int PROFILE_ID_FIELD_NUMBER = 1;
@@ -777,6 +778,144 @@ public  final class PlanRuntimePathsResponse extends
     checkByteStringIsUtf8(value);
     networkContextId_ = value.toStringUtf8();
     
+  }
+
+  public static final int ADDITIONAL_PLANS_FIELD_NUMBER = 19;
+  private com.google.protobuf.Internal.ProtobufList<app.netpilot.contract.v1.RuntimeHostPlan> additionalPlans_;
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  @java.lang.Override
+  public java.util.List<app.netpilot.contract.v1.RuntimeHostPlan> getAdditionalPlansList() {
+    return additionalPlans_;
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  public java.util.List<? extends app.netpilot.contract.v1.RuntimeHostPlanOrBuilder> 
+      getAdditionalPlansOrBuilderList() {
+    return additionalPlans_;
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  @java.lang.Override
+  public int getAdditionalPlansCount() {
+    return additionalPlans_.size();
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeHostPlan getAdditionalPlans(int index) {
+    return additionalPlans_.get(index);
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  public app.netpilot.contract.v1.RuntimeHostPlanOrBuilder getAdditionalPlansOrBuilder(
+      int index) {
+    return additionalPlans_.get(index);
+  }
+  private void ensureAdditionalPlansIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<app.netpilot.contract.v1.RuntimeHostPlan> tmp = additionalPlans_;
+    if (!tmp.isModifiable()) {
+      additionalPlans_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void setAdditionalPlans(
+      int index, app.netpilot.contract.v1.RuntimeHostPlan value) {
+    value.getClass();
+  ensureAdditionalPlansIsMutable();
+    additionalPlans_.set(index, value);
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void addAdditionalPlans(app.netpilot.contract.v1.RuntimeHostPlan value) {
+    value.getClass();
+  ensureAdditionalPlansIsMutable();
+    additionalPlans_.add(value);
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void addAdditionalPlans(
+      int index, app.netpilot.contract.v1.RuntimeHostPlan value) {
+    value.getClass();
+  ensureAdditionalPlansIsMutable();
+    additionalPlans_.add(index, value);
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void addAllAdditionalPlans(
+      java.lang.Iterable<? extends app.netpilot.contract.v1.RuntimeHostPlan> values) {
+    ensureAdditionalPlansIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, additionalPlans_);
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void clearAdditionalPlans() {
+    additionalPlans_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  private void removeAdditionalPlans(int index) {
+    ensureAdditionalPlansIsMutable();
+    additionalPlans_.remove(index);
   }
 
   public static app.netpilot.contract.v1.PlanRuntimePathsResponse parseFrom(
@@ -1675,6 +1814,156 @@ public  final class PlanRuntimePathsResponse extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    @java.lang.Override
+    public java.util.List<app.netpilot.contract.v1.RuntimeHostPlan> getAdditionalPlansList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getAdditionalPlansList());
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    @java.lang.Override
+    public int getAdditionalPlansCount() {
+      return instance.getAdditionalPlansCount();
+    }/**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeHostPlan getAdditionalPlans(int index) {
+      return instance.getAdditionalPlans(index);
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder setAdditionalPlans(
+        int index, app.netpilot.contract.v1.RuntimeHostPlan value) {
+      copyOnWrite();
+      instance.setAdditionalPlans(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder setAdditionalPlans(
+        int index, app.netpilot.contract.v1.RuntimeHostPlan.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAdditionalPlans(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder addAdditionalPlans(app.netpilot.contract.v1.RuntimeHostPlan value) {
+      copyOnWrite();
+      instance.addAdditionalPlans(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder addAdditionalPlans(
+        int index, app.netpilot.contract.v1.RuntimeHostPlan value) {
+      copyOnWrite();
+      instance.addAdditionalPlans(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder addAdditionalPlans(
+        app.netpilot.contract.v1.RuntimeHostPlan.Builder builderForValue) {
+      copyOnWrite();
+      instance.addAdditionalPlans(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder addAdditionalPlans(
+        int index, app.netpilot.contract.v1.RuntimeHostPlan.Builder builderForValue) {
+      copyOnWrite();
+      instance.addAdditionalPlans(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder addAllAdditionalPlans(
+        java.lang.Iterable<? extends app.netpilot.contract.v1.RuntimeHostPlan> values) {
+      copyOnWrite();
+      instance.addAllAdditionalPlans(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder clearAdditionalPlans() {
+      copyOnWrite();
+      instance.clearAdditionalPlans();
+      return this;
+    }
+    /**
+     * <pre>
+     * Same order and authority as additional_hosts. Each result is a leaf.
+     * </pre>
+     *
+     * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+     */
+    public Builder removeAdditionalPlans(int index) {
+      copyOnWrite();
+      instance.removeAdditionalPlans(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.PlanRuntimePathsResponse)
   }
   @java.lang.Override
@@ -1711,11 +2000,14 @@ public  final class PlanRuntimePathsResponse extends
             "policySha256_",
             "eligibleCandidateCount_",
             "networkContextId_",
+            "additionalPlans_",
+            app.netpilot.contract.v1.RuntimeHostPlan.class,
           };
           java.lang.String info =
-              "\u0000\u0012\u0000\u0001\u0001\u0012\u0012\u0000\u0001\u0000\u0001\u1208\u0000\u0002" +
+              "\u0000\u0013\u0000\u0001\u0001\u0013\u0013\u0000\u0002\u0000\u0001\u1208\u0000\u0002" +
               "\t\u0003\u001b\u0004\f\u0005\t\u0006\t\u0007\t\b\u1009\u0001\t\u000b\n\u000b\u000b" +
-              "\f\f\u0002\r\u0003\u000e\u0003\u000f\u0208\u0010\u0208\u0011\u000b\u0012\u0208";
+              "\f\f\u0002\r\u0003\u000e\u0003\u000f\u0208\u0010\u0208\u0011\u000b\u0012\u0208\u0013" +
+              "\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

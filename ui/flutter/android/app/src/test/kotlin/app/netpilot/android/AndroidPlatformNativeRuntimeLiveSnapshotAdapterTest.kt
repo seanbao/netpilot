@@ -10,6 +10,28 @@ import org.junit.Test
 
 class AndroidPlatformNativeRuntimeLiveSnapshotAdapterTest {
     @Test
+    fun topologyPreservesTheSameRegisteredOwnerAcrossLossButRejectsMissingRegistration() {
+        val state = state(AndroidPlatformNativeRuntimeDurableLifecycle.ForegroundReady, 8, OWNER)
+        for (retained in listOf(false, true)) {
+            val evidence = fullEvidence().copy(
+                tunGeneration = 1L,
+                networkReady = false,
+                networkHandoffPending = retained,
+            )
+            val result = adapter(
+                states = listOf(state, state),
+                evidence = listOf(evidence, evidence),
+            ).snapshot() as AndroidPlatformNativeRuntimeLiveSnapshotResult.Available
+            val live = AndroidPlatformNativeRuntimeStableLiveStatePolicy.classify(result.snapshot)
+            if (retained) {
+                assertEquals(OWNER, live.ownerOrNull())
+            } else {
+                assertTrue(live is AndroidPlatformNativeRuntimeStableLiveState.Unusable)
+            }
+        }
+    }
+
+    @Test
     fun `foreground Service snapshot binds complete resources to one durable revision`() {
         val state = state(
             lifecycle = AndroidPlatformNativeRuntimeDurableLifecycle.ForegroundReady,

@@ -185,7 +185,7 @@ class _Screen {
     final actions = descendants(owner)
         .where((n) =>
             !n.isMergedIntoParent &&
-            (label == null || n.label.contains(label)) &&
+            (label == null || n.getSemanticsData().label.contains(label)) &&
             (enabled
                 ? n.getSemanticsData().hasAction(SemanticsAction.tap)
                 : n.flagsCollection.isEnabled == Tristate.isFalse))
@@ -735,9 +735,17 @@ Future<void> _configuration(_Screen m) async {
   m.whole(find.text(m.strings.languageSetting));
   final settingsDiagnostics =
       _id(appSettingsOpenDiagnosticsSemanticsIdentifier);
+  // Audit the sheet at rest. Centering Diagnostics first can leave a thin
+  // slice of the language controls at the scroll edge. Android checks the
+  // visible semantics rect, not the size of the underlying button.
+  await m.audit('Settings sheet');
+  for (final language in ['中文', 'English']) {
+    final button = find.widgetWithText(TextButton, language);
+    m.action(find.ancestor(of: button, matching: find.byType(MergeSemantics)),
+        label: language);
+  }
   await m.reveal(settingsDiagnostics);
   m.action(settingsDiagnostics, label: m.s('系统诊断', 'System diagnostics'));
-  await m.audit('Settings sheet');
   await m.tap(settingsDiagnostics);
   Future<void> diagnostics(String location) async {
     expect(find.byType(DiagnosticsPage), findsOneWidget);

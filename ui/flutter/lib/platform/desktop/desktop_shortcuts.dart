@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../bridge/control_v1_transport.dart' show desktopControlKey;
+import '../../bridge/control_v1_transport.dart'
+    show DesktopNavigationShortcuts, desktopControlKey;
 
 import '../../app_route.dart';
 
@@ -9,6 +10,7 @@ class DesktopShortcuts extends StatelessWidget {
       required this.onRoute,
       required this.onSettings,
       required this.onRefresh,
+      this.onBack,
       this.onImport,
       this.onQuit,
       required this.child});
@@ -16,6 +18,7 @@ class DesktopShortcuts extends StatelessWidget {
   final ValueChanged<HomeRoute> onRoute;
   final VoidCallback onSettings;
   final VoidCallback onRefresh;
+  final VoidCallback? onBack;
   final VoidCallback? onImport;
   final VoidCallback? onQuit;
   final Widget child;
@@ -37,6 +40,10 @@ class DesktopShortcuts extends StatelessWidget {
           if (focus?.widget is EditableText ||
               focus?.findAncestorStateOfType<EditableTextState>() != null) {
             return KeyEventResult.ignored;
+          }
+          if (onBack != null && DesktopNavigationShortcuts.isBack(event)) {
+            onBack!();
+            return KeyEventResult.handled;
           }
           switch (key) {
             case '1':

@@ -82,8 +82,15 @@ func (l *RuntimeTemporaryTargetScopedExecutionLease) CurrentReadStatus() Runtime
 	if !l.private.store.mu.TryLock() {
 		return RuntimeScopedCurrentStoreBusy
 	}
+	defer l.private.store.mu.Unlock()
+	return l.currentReadStatusLocked()
+}
+
+func (l *RuntimeTemporaryTargetScopedExecutionLease) currentReadStatusLocked() RuntimeScopedCurrentStatus {
 	p := l.private
-	defer p.store.mu.Unlock()
+	if p.retired.Load() {
+		return RuntimeScopedCurrentUnavailable
+	}
 	clockSample := sampleRuntimeEnhancementControlClockLocked(p.store, p.clock)
 	now := clockSample.at
 	if now.Before(p.issued) || now.UnixMilli() >= p.validUntil || p.store.version.Lineage != p.lineage ||
@@ -93,7 +100,7 @@ func (l *RuntimeTemporaryTargetScopedExecutionLease) CurrentReadStatus() Runtime
 		return RuntimeScopedCurrentUnavailable
 	}
 	after := p.clock()
-	if after.Before(now) || after.UnixMilli() >= p.validUntil || after.UnixMilli() < p.store.runtimeTemporaryTargetClockUnixMS {
+	if after.Before(now) || after.UnixMilli() >= p.validUntil || after.UnixMilli() < p.store.runtimeTemporaryTargetClockUnixMS.Load() {
 		p.retired.Store(true)
 		return RuntimeScopedCurrentUnavailable
 	}
@@ -102,7 +109,7 @@ func (l *RuntimeTemporaryTargetScopedExecutionLease) CurrentReadStatus() Runtime
 
 func temporaryScopedRecordStillCurrentLocked(store *stateStore, expected RuntimeTemporaryTargetRouteStoredRecord, slot string, now int64) bool {
 	if expected.Scoped == nil || store.lifecycle != stateLifecycleOpen || store.durabilityUncertain || store.state.RuntimeTemporaryTargetRoutes == nil ||
-		now < store.runtimeTemporaryTargetClockUnixMS || now >= expected.Scoped.ExpiresAtUnixMS {
+		now < store.runtimeTemporaryTargetClockUnixMS.Load() || now >= expected.Scoped.ExpiresAtUnixMS {
 		return false
 	}
 	for _, stored := range store.state.RuntimeTemporaryTargetRoutes.Records {

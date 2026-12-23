@@ -94,6 +94,28 @@ func (p *preparationPlatform) ProtectSocket(fd int32) bool {
 	return fd >= 0
 }
 
+func TestProviderFailureHasClosedHostMessage(t *testing.T) {
+	home, previous := C.Path.HomeDir(), inner.GetTunnel()
+	if err := Init(t.TempDir(), t.TempDir(), new(preparationPlatform)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown(); inner.New(previous); C.SetHomeDir(home) })
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	conf := testConfigWithController("127.0.0.1:19090", "info")
+	conf += fmt.Sprintf("rule-providers:\n  private-name: {type: http, behavior: domain, format: text, url: %q, path: ./rules/private-name}\n", server.URL+"/secret?token=not-a-real-token")
+	p := NewConfigPreparation()
+	defer p.CancelConfigPreparation()
+	var failure candidateProviderError
+	if err := p.PrepareCandidateConfig(conf); !errors.As(err, &failure) ||
+		err.Error() != "configuration provider unavailable" || errors.Unwrap(err) == nil {
+		t.Fatalf("provider failure was not classified at its source: %v", err)
+	}
+	if err := p.PrepareCandidateConfig("rules: ["); err == nil || errors.As(err, &failure) {
+		t.Fatal("parse error confused with provider initialization")
+	}
+}
+
 func TestCancelConfigPreparationAbortsProviderAndGeoHTTP(t *testing.T) {
 	home, previous := C.Path.HomeDir(), inner.GetTunnel()
 	platform := new(preparationPlatform)

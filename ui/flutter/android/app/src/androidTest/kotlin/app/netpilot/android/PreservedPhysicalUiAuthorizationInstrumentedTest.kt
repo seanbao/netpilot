@@ -41,7 +41,8 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
         "netpilot.nav.profiles", "netpilot.nav.home", "netpilot.nav.activity",
         "netpilot.config.sources", "netpilot.config.pick_profile_file",
         "netpilot.import_preview.confirm", "netpilot.import_preview.cancel",
-        "netpilot.advanced.rules", "netpilot.start_tunnel", "netpilot.stop_tunnel",
+        "netpilot.advanced.policy", "netpilot.routing.permissions", "netpilot.permissions.preset.custom",
+        "netpilot.start_tunnel", "netpilot.stop_tunnel",
     )
     private val token get() = InstrumentationRegistry.getArguments().getString("netpilotPreservedUiRun")
         ?.also { require(Regex("[0-9a-f]{32}").matches(it)) } ?: error("run ID required")
@@ -376,6 +377,7 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
         try {
             val deadline = SystemClock.elapsedRealtime() + 15_000
             var sawIdentifier = false
+            var revealRequested = false
             // A page transition may expose readable nodes before its semantics
             // accept actions. Quiet time belongs to this same original budget.
             while (SystemClock.elapsedRealtime() < deadline) {
@@ -410,6 +412,12 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
                                 }
                             } else if (isConfigurationScrollTarget(value)) {
                                 scrollConfigurationTarget(root, value, deadline)
+                            } else if (!revealRequested && value in setOf(
+                                "netpilot.routing.permissions", "netpilot.permissions.preset.custom",
+                            ) && SystemClock.elapsedRealtime() < deadline) {
+                                // Reveal only this exact control; re-read its identity and bounds before tapping.
+                                revealRequested = true
+                                action.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
                             }
                         }
                     }
@@ -428,7 +436,7 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
         }
     }
     private fun isConfigurationScrollTarget(identifier: String) =
-        identifier == "netpilot.config.sources" || identifier == "netpilot.advanced.rules"
+        identifier == "netpilot.config.sources" || identifier == "netpilot.advanced.policy"
     private fun configurationViewport(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val current = nodes(root)
         val destinations = current.filter { it.viewIdResourceName == "netpilot.nav.profiles" }
@@ -448,7 +456,7 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
     private fun scrollConfigurationTarget(root: AccessibilityNodeInfo, identifier: String, deadline: Long) {
         val direction = when (identifier) {
             "netpilot.config.sources" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            "netpilot.advanced.rules" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            "netpilot.advanced.policy" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             else -> return
         }
         val scrollable = configurationViewport(root) ?: return
@@ -546,13 +554,6 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
     private fun ownSemanticLines(node: AccessibilityNodeInfo): Set<String> =
         listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
             .flatMap { it.lineSequence().map(String::trim).filter(String::isNotEmpty).toList() }.toSet()
-    private fun clickEnhancementPermissionsEntry() {
-        val variants = setOf(
-            setOf("增强授权", "按实际规则或策略组预览，确认后保存；原配置默认不变"),
-            setOf("Enhancement permissions", "Preview an actual rule or group, then confirm and save; native defaults stay unchanged"),
-        )
-        click(awaitNode(packageName) { canClick(it) && ownSemanticLines(it) in variants })
-    }
     private fun selectWithinOriginalGroupPermission() {
         val variants = setOf(
             setOf("允许在原组有效候选内自动改善"),
@@ -1596,15 +1597,17 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
             id("netpilot.start_tunnel")
             val running = awaitActualRunningOrVpnConsent(own.id, uiStart, manifest)
             manifest.put("ownedRunningStatus", Base64.encodeToString(running.toByteArray(), Base64.NO_WRAP)); save(manifest)
-            id("netpilot.nav.profiles"); id("netpilot.advanced.rules")
+            id("netpilot.nav.profiles"); id("netpilot.advanced.policy")
             recordPassiveGrantUsage("before_page")
-            clickEnhancementPermissionsEntry()
+            id("netpilot.routing.permissions")
             clickOwnGroupRow(own.id, group, own.contentSha256, running.lifecycle.session.session.ref)
             recordPassiveGrantUsage("after_own_group_row")
+            // Only the custom editor exposes the individual checkbox.
+            id("netpilot.permissions.preset.custom")
             selectWithinOriginalGroupPermission()
             recordPassiveGrantUsage("before_first_preview")
             try {
-                click(text("预览授权范围", "Preview permission scope")); text("审阅并保存授权", "Review and save permission")
+                click(text("预览授权范围", "Preview permission scope")); text("审阅并保存授权", "Review and save permission", "授权预览", "Review")
             } finally {
                 recordPassiveGrantUsage("after_first_preview_review")
             }
@@ -1628,9 +1631,10 @@ class PreservedPhysicalUiAuthorizationInstrumentedTest {
             assertTrue(granted.record.permissions.withinOriginalGroup)
             assertFalse(granted.record.permissions.proxyToDirect); assertFalse(granted.record.permissions.directToProxy)
             assertFalse(granted.record.permissions.activeProbe); assertFalse(granted.record.permissions.hedge)
+            assertFalse(granted.record.permissions.backgroundHandshake)
             assertEquals(0, granted.record.permissions.otherGroupsCount)
             manifest.put("ownedGrant", granted.record.recordId); stage("explicit_ui_grant_saved_not_execution_proof", manifest)
-            text("授权配置已保存。保存不等于正在执行或已改善访问。", "Permission configuration saved. Saving does not prove execution or improved access.")
+            text("换线授权已保存。后续连接是否使用了它，可在「访问」中查看。", "Permission saved. Check Access to see whether a new connection used it.")
             click(text("完成，查看已保存授权", "Done — view saved permissions"))
             revokeOwnedGroupGrant(own.id, own.contentSha256, group, granted)
             awaitFact {

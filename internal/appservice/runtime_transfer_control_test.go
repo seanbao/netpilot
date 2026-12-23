@@ -132,7 +132,7 @@ func TestTargetTransferControlSchema20MigrationRetainsExactPayloadAndRollsBack(t
 		if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 			t.Fatal(err)
 		}
-		if fail && !bytes.Equal(before, after) || !fail && !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) {
+		if fail && !bytes.Equal(before, after) || !fail && !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) {
 			t.Fatal("migration rewrote profile bytes")
 		}
 		if !fail && loaded.version != store.versionLocked() {

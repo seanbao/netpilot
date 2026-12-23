@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -97,6 +98,9 @@ class _HelpCenterState extends State<NetPilotHelpCenterSheet> {
               term: label('原配置与实际出口', 'Original and actual exit'),
               definition: t.helpStatusRuntimeBoundary),
           _HelpDefinition(
+              term: label('选线计数为 0', 'Zero smart routes'),
+              definition: t.helpStatusZeroReroutes),
+          _HelpDefinition(
               term: label('仅见发送', 'Sent only'),
               definition: t.helpStatusEvidenceBoundary),
           _HelpDefinition(
@@ -116,8 +120,15 @@ class _HelpCenterState extends State<NetPilotHelpCenterSheet> {
               term: label('匹配规则', 'Rule matching'),
               definition: t.helpRoutingRules),
           _HelpDefinition(
-              term: label('智能选线', 'Smart routing'),
+              term: label('智能选路', 'Smart routing'),
               definition: t.helpRoutingPlan),
+          _HelpDefinition(
+              term: label('授权优先级', 'Permission priority'),
+              definition: t.helpRoutingPriority),
+          if (defaultTargetPlatform == TargetPlatform.android && !t.isDesktop)
+            _HelpDefinition(
+                term: label('握手竞速与后台比较', 'Racing and background checks'),
+                definition: t.helpRoutingComparisons),
           _HelpDefinition(
               term: label('生效时间', 'When changes apply'),
               definition: t.helpRoutingTiming,

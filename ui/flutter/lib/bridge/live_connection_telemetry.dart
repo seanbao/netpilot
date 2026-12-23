@@ -29,6 +29,7 @@ class LiveConnectionTelemetrySnapshot {
     this.sessionTraffic,
     this.owners = const {},
     this.activeCount,
+    this.observationReports,
     this.connections = const {},
     this.movingConnections = const {},
   });
@@ -40,6 +41,10 @@ class LiveConnectionTelemetrySnapshot {
   int? get sessionUpload => sessionTraffic?.upload;
   int? get sessionDownload => sessionTraffic?.download;
   final int? activeCount;
+
+  /// Acknowledged monitor batches for this producer. Missing on older hosts.
+  /// A short connection may never appear in [connections].
+  final int? observationReports;
   final Map<String, ({int upload, int download})> connections;
   final Set<String> movingConnections;
   final Map<String, AndroidConnectionOwnerView> owners;

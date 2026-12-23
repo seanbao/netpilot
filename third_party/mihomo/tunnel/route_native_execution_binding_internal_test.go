@@ -33,7 +33,7 @@ func TestNativeBindingBoundsAndOpaqueRetainedFactsAreNotAuthority(t *testing.T) 
 	token := ruleauthority.Read()
 	c := &RouteNativeInspection{token: token, source: token.Source(), retained: []C.Proxy{&poisonNativeBindingProxy{}},
 		objects: []RouteNativeObject{{ObjectID: "n0", Complete: true, Kind: "Socks5", RuntimeIdentity: "caller-forged", Direction: "proxy", TCP: true, UDP: true, AddressFamily: "any"}}}
-	v = routeNativeBranchValidator{capture: c, ctx: context.Background(), deadline: time.Now().Add(MaxRouteNativeCaptureDuration), checked: map[string]bool{}}
+	v = routeNativeBranchValidator{capture: c, ctx: context.Background(), deadline: time.Now().Add(MaxRouteNativeCaptureDuration)}
 	if _, _, err := v.node("n0", 0); !errors.Is(err, ErrRouteNativeBranchUnsupported) {
 		t.Fatal("opaque caller proxy attested itself", err)
 	}

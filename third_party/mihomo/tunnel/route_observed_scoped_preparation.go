@@ -17,7 +17,7 @@ func observedScopedOriginalActorSource(m *RouteObservedTargetMatch, actor *route
 	}
 	e := actor.execution
 	if !e.original || e.root != m.root || e.candidateRoot != m.root || e.capture == nil || e.capture.source != m.resolution.AuthoritySource ||
-		e.chain == nil || e.baselineChain == nil || !e.chain.NativeCurrent() || !e.baselineChain.NativeCurrent() ||
+		!e.observationChainsCurrent(context.Background()) ||
 		!slices.Equal(e.chain.branch, e.baselineChain.branch) || !slices.Equal(e.chain.edges, e.baselineChain.edges) || len(e.chain.branch) == 0 || e.chain.branch[0] != m.root {
 		return false
 	}
@@ -41,7 +41,7 @@ func (m *RouteObservedTargetMatch) PrepareScopedExecution(ctx context.Context, p
 		return nil, ErrRouteAuthorityChanged
 	}
 	actual := m.SettledTCPAttempt()
-	if actual == nil || !actual.NativeCurrent() || !actual.NativeChainCurrent() {
+	if !m.SettledTCPChainCurrent(actual) {
 		return nil, ErrRouteAuthorityUnknown
 	}
 	facts := permit.Facts()
@@ -64,7 +64,7 @@ func (m *RouteObservedTargetMatch) PrepareScopedExecution(ctx context.Context, p
 		return nil, err
 	}
 	original, current := actual.NativeChainMetadata(), e.baselineChain.Metadata()
-	if !slices.Equal(original.AdapterChain, current.AdapterChain) || !slices.Equal(original.Generations, current.Generations) || !actual.NativeCurrent() || !actual.NativeChainCurrent() || ctx.Err() != nil {
+	if !slices.Equal(original.AdapterChain, current.AdapterChain) || !slices.Equal(original.Generations, current.Generations) || !m.SettledTCPChainCurrent(actual) || ctx.Err() != nil {
 		return nil, ErrRouteAuthorityChanged
 	}
 	return e, nil
@@ -75,7 +75,7 @@ func (m *RouteObservedTargetMatch) PrepareScopedExecution(ctx context.Context, p
 // permit, refreshes a native choice, touches a provider or mutates a clock.
 func (e *RouteScopedExecution) NativeCurrent() bool {
 	return e != nil && e.capture != nil && !e.retired.Load() && time.Now().UnixMilli() < e.facts.ValidUntilUnixMS &&
-		e.chain != nil && e.baselineChain != nil && e.chain.NativeCurrent() && e.baselineChain.NativeCurrent()
+		e.observationChainsCurrent(context.Background())
 }
 
 // Metadata of the exact retained prepared branch, never a display-name lookup.

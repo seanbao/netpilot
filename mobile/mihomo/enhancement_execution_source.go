@@ -2,6 +2,7 @@ package mihomo
 
 import (
 	"context"
+	"runtime"
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
@@ -9,22 +10,56 @@ import (
 	"github.com/seanbao/netpilot/internal/appservice"
 )
 
-// This fence is solely for already-minted established-flow observation. It
-// does not validate a new dial, renew a read slot or reconstruct old consent.
-// Native flow custody separately revalidates its retained actual branch and
-// DNS/network identity; Core separately checks the original committed grant.
-func ValidateRuntimeEnhancementObservationSource(ctx context.Context, ref appservice.RuntimeEnhancementExecutionSourceReference) error {
-	for {
-		err, busy := validateRuntimeEnhancementObservationSourceOnce(ctx, ref)
-		if !busy || !appservice.RuntimeEnhancementExecutionSourceMayWait(ctx) {
-			return err
+// Only callers already authorized to retry a busy check reach this point.
+// Yield briefly to short-lived owners before paying for a timer. We hold no
+// operations/state lock while yielding. The caller repeats every check under
+// the same context; neither a yield nor a timer counts as validation.
+func yieldForNativeSource(ctx context.Context, attempt int) error {
+	// Only contention needs a delay. Reuse this guard's absolute cutoff
+	// across all nested checks and recheck it after scheduler preemption.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	wait := 100 * time.Microsecond
+	until, limited := appservice.RuntimeEnhancementSourceWaitDeadline(ctx)
+	if limited {
+		wait = min(wait, time.Until(until))
+		if wait <= 0 {
+			return context.DeadlineExceeded
 		}
-		timer := time.NewTimer(100 * time.Microsecond)
+	}
+	if attempt < 3 {
+		runtime.Gosched()
+	} else {
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
 		case <-timer.C:
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if limited && !time.Now().Before(until) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// This fence is solely for already-minted established-flow observation. It
+// does not validate a new dial, renew a read slot or reconstruct old consent.
+// Native flow custody separately revalidates its retained actual branch and
+// DNS/network identity; Core separately checks the original committed grant.
+func ValidateRuntimeEnhancementObservationSource(ctx context.Context, ref appservice.RuntimeEnhancementExecutionSourceReference) error {
+	for attempt := 0; ; attempt++ {
+		err, busy := validateRuntimeEnhancementObservationSourceOnce(ctx, ref)
+		if !busy || !appservice.RuntimeEnhancementExecutionSourceMayWait(ctx) {
+			return err
+		}
+		if err := yieldForNativeSource(ctx, attempt); err != nil {
+			return err
 		}
 	}
 }
@@ -36,10 +71,10 @@ func validateRuntimeEnhancementObservationSourceOnce(ctx context.Context, ref ap
 	if err := ctx.Err(); err != nil {
 		return err, false
 	}
-	if !operations.TryLock() {
-		return context.DeadlineExceeded, true
+	if !operations.TryRLock() {
+		return appservice.RuntimeEnhancementSourceContention(ctx), true
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	owner := currentRouteAuthorityOwner.Load()
 	if owner == nil || owner.OwnerEpoch != ref.Publication.OwnerEpoch || owner.ArtifactSHA256 != ref.Publication.ArtifactSHA256 ||
 		owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 || owner.RuntimeToken != dnsRuntimeToken ||
@@ -47,7 +82,7 @@ func validateRuntimeEnhancementObservationSourceOnce(ctx context.Context, ref ap
 		return errRouteAuthorityReadStale, false
 	}
 	if !state.mu.TryRLock() {
-		return context.DeadlineExceeded, true
+		return appservice.RuntimeEnhancementSourceContention(ctx), true
 	}
 	current := state.initialized && state.configLoaded && state.tun == owner.tun
 	state.mu.RUnlock()
@@ -73,7 +108,7 @@ func ValidateInstalledScopedExecutionSource(ctx context.Context, ref appservice.
 }
 
 func validateRuntimeEnhancementExecutionSource(ctx context.Context, ref appservice.RuntimeEnhancementExecutionSourceReference, installedOnly bool) error {
-	for {
+	for attempt := 0; ; attempt++ {
 		err, busy := validateRuntimeEnhancementExecutionSourceOnce(ctx, ref, installedOnly)
 		if !busy {
 			return err
@@ -83,12 +118,8 @@ func validateRuntimeEnhancementExecutionSource(ctx context.Context, ref appservi
 		}
 		// The one-shot check releases operations before reporting state busy.
 		// Each retry reads the complete original owner/capture/source again.
-		timer := time.NewTimer(100 * time.Microsecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
+		if err := yieldForNativeSource(ctx, attempt); err != nil {
+			return err
 		}
 	}
 }
@@ -100,15 +131,15 @@ func validateRuntimeEnhancementExecutionSourceOnce(ctx context.Context, ref apps
 	if err := ctx.Err(); err != nil {
 		return err, false
 	}
-	if !operations.TryLock() {
-		return context.DeadlineExceeded, true
+	if !operations.TryRLock() {
+		return appservice.RuntimeEnhancementSourceContention(ctx), true
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	s, parent, owner := currentRouteNativeInspection, currentRouteAuthorityRead, currentRouteAuthorityOwner.Load()
 	if installedOnly || s == nil || s.header.CaptureID != ref.CaptureID {
 		s = installedScopedInspectionForSourceLocked(ref)
 	}
-	if s == nil || parent == nil || owner == nil || s.inspection == nil || parent.catalog == nil || s.revoked || s.catalog != parent || s.owner != owner ||
+	if s == nil || parent == nil || owner == nil || s.inspection == nil || parent.catalog == nil || s.revoked.Load() || s.catalog != parent || s.owner != owner ||
 		s.header.CaptureID != ref.CaptureID || s.header.CatalogCaptureID != ref.CatalogCaptureID || parent.header.CaptureID != ref.CatalogCaptureID ||
 		s.header.Source.NativeEpoch != ref.Publication.NativeEpoch || s.header.Source.RuleRevision != ref.Publication.RuleRevision ||
 		s.header.Source.ProxyRevision != ref.Publication.ProxyRevision || s.header.LoadedArtifactSHA256 != ref.Publication.ArtifactSHA256 ||
@@ -123,11 +154,11 @@ func validateRuntimeEnhancementExecutionSourceOnce(ctx context.Context, ref apps
 	now := time.Now()
 	if s.header.IssuedAtUnixMS <= 0 || s.header.IssuedAtUnixMS != s.created.UnixMilli() || s.header.ValidUntilUnixMS != s.deadline.UnixMilli() ||
 		s.deadline.Sub(s.created) != routeNativeInspectionReadLifetime || now.Before(s.created) || !now.Before(s.deadline) {
-		s.revoked = true
+		s.revoked.Store(true)
 		return errRouteAuthorityReadStale, false
 	}
 	if !state.mu.TryRLock() {
-		return context.DeadlineExceeded, true
+		return appservice.RuntimeEnhancementSourceContention(ctx), true
 	}
 	current := state.initialized && state.configLoaded && state.tun == owner.tun && state.tun == parent.tun
 	state.mu.RUnlock()

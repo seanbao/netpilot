@@ -346,6 +346,13 @@ func routeCatalogRuleLess(a, b RouteCatalogRule) bool {
 	return a.ActualAdapter < b.ActualAdapter
 }
 
+// CloneRouteCatalog detaches the retained rule and dependency graph without
+// decoding the complete catalog on every plan read.
+func CloneRouteCatalog(value RouteCatalog) RouteCatalog {
+	value.Rules = cloneRouteCatalogRules(value.Rules)
+	return value
+}
+
 func cloneRouteCatalogRules(rules []RouteCatalogRule) []RouteCatalogRule {
 	result := cloneSlicePreservingNil(rules)
 	for i := range result {

@@ -2,7 +2,6 @@ package appservice
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -50,7 +49,7 @@ func (s *Service) ReadRuntimeCatalogSnapshotReference(ctx context.Context, req R
 	if req.ExpectedStateVersion != store.versionLocked() {
 		return zero, nil, ErrRuntimeCatalogFence
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, nil, ErrRuntimeCatalogFence
 	}
@@ -95,7 +94,7 @@ func (r *RuntimeCatalogSnapshotReference) Validate(ctx context.Context, version 
 		r.accepted.CaptureID != r.capture || r.accepted.Publication != r.publication {
 		return ErrRuntimeCatalogFence
 	}
-	config, err := runtimeTargetConfigLocked(store, r.profile, store.runtimeTargetClockUnixMS)
+	config, err := runtimeBindingConfigLocked(store, r.profile, store.runtimeTargetClockUnixMS)
 	if err != nil || config.ConfigurationRevision != r.configuration || r.accepted.Publication.ArtifactSHA256 != r.artifact {
 		return ErrRuntimeCatalogFence
 	}
@@ -350,15 +349,7 @@ func withdrawRuntimeCatalogLocked(store *stateStore, accepted *runtimeCatalogAcc
 }
 
 func cloneRuntimeCatalog(value routing.RouteCatalog) routing.RouteCatalog {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	var clone routing.RouteCatalog
-	if err := json.Unmarshal(encoded, &clone); err != nil {
-		panic(err)
-	}
-	return clone
+	return routing.CloneRouteCatalog(value)
 }
 
 func runtimeCatalogBoundedText(value string, limit int) bool {

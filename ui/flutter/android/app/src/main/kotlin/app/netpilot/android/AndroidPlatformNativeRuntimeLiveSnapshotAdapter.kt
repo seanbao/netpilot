@@ -218,7 +218,7 @@ internal class AndroidPlatformNativeRuntimeLiveSnapshotAdapter(
             evidence.tunOpen && evidence.tunOwner == declared?.sessionCursor?.ref
         }
         val networkOwner = declared.takeIf {
-            evidence.networkMonitorRunning && evidence.networkReady
+            evidence.networkMonitorRunning && evidence.networkRegistrationConfirmed
         }
         val operationInFlight =
             !workerQuiescent ||
@@ -253,7 +253,7 @@ internal class AndroidPlatformNativeRuntimeLiveSnapshotAdapter(
             tunOpen = evidence.tunOpen,
             tunOwner = tunOwner,
             networkMonitorRunning = evidence.networkMonitorRunning,
-            networkRegistrationConfirmed = evidence.networkReady,
+            networkRegistrationConfirmed = evidence.networkRegistrationConfirmed,
             networkOwner = networkOwner,
             operationInFlight = operationInFlight,
             poisoned = poisoned,

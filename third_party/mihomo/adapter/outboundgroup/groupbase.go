@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 
 	"github.com/dlclark/regexp2"
 	"golang.org/x/exp/slices"
@@ -42,6 +45,7 @@ type GroupBase struct {
 	failedTestMux      sync.Mutex
 	failedTimes        int
 	failedTime         time.Time
+	lastDNSCheck       time.Time
 	failedTesting      bool
 	testTimeout        int
 	maxFailedTimes     int
@@ -52,8 +56,10 @@ type GroupBase struct {
 	routeInterval      int
 	routeLazy          bool
 
+	routeSettingsDigest atomic.Pointer[routeSettingsDigest]
+
 	// for GetProxies
-	getProxiesMutex  sync.Mutex
+	getProxiesMutex  sync.RWMutex
 	providerVersions []uint32
 	providerProxies  []C.Proxy
 }
@@ -151,11 +157,23 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 		providerVersions[i] = pd.Version()
 	}
 
-	// thread safe
+	// Published slices are immutable. Cached reads, including ordinary
+	// traffic, must not exclude concurrent scoped authority checks.
+	gb.getProxiesMutex.RLock()
+	cached := gb.providerProxies
+	hit := len(cached) != 0 && slices.Equal(providerVersions, gb.providerVersions)
+	gb.getProxiesMutex.RUnlock()
+	if hit {
+		return cached
+	}
+
 	gb.getProxiesMutex.Lock()
 	defer gb.getProxiesMutex.Unlock()
 
-	// return the cached proxies if version not changed
+	// A concurrent refresh may have won while we acquired publication.
+	for i, pd := range gb.providers {
+		providerVersions[i] = pd.Version()
+	}
 	if len(gb.providerProxies) != 0 && slices.Equal(providerVersions, gb.providerVersions) {
 		return gb.providerProxies
 	}
@@ -357,24 +375,37 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
 		return
 	}
 
-	if errors.Is(err, C.ErrNotSupport) || errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, C.ErrNotSupport) || errors.Is(err, C.ErrTransferPathChanged) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, C.ErrSocketProtection) || errors.Is(err, statistic.ErrUnderlayChanged) {
 		return
 	}
 
-	refused := strings.Contains(err.Error(), "connection refused")
+	dnsFailure := resolver.IsLookupError(err)
+	refused := !dnsFailure && strings.Contains(err.Error(), "connection refused")
 	gb.failedTestMux.Lock()
 	if gb.failedTesting {
 		gb.failedTestMux.Unlock()
 		return
 	}
 	now := time.Now()
-	if gb.failedTimes == 0 || now.Sub(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
+	window := time.Duration(gb.testTimeout) * time.Millisecond
+	// A bad proxy hostname may warrant a check. While DNS is down the
+	// entire sweep can fail immediately. Bound these to one per window,
+	// independently of real connection failures and the in-flight guard.
+	if dnsFailure && now.Sub(gb.lastDNSCheck) < window {
+		gb.failedTestMux.Unlock()
+		return
+	}
+	if gb.failedTimes == 0 || now.Sub(gb.failedTime) > window {
 		gb.failedTime, gb.failedTimes = now, 0
 	}
 	gb.failedTimes++
 	if !refused && gb.failedTimes < gb.maxFailedTimes {
 		gb.failedTestMux.Unlock()
 		return
+	}
+	if dnsFailure {
+		gb.lastDNSCheck = now
 	}
 	gb.failedTesting = true
 	gb.failedTestMux.Unlock()

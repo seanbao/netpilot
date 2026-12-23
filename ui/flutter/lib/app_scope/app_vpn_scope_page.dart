@@ -29,6 +29,7 @@ class AppVpnScopePage extends StatefulWidget {
       this.clearInstalledAppCaches,
       this.readLockdownEnabled,
       this.onSaved,
+      this.savedActionBuilder,
       this.connectionControlsBuilder});
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final DailyUseClientPort client;
@@ -41,6 +42,10 @@ class AppVpnScopePage extends StatefulWidget {
       clearInstalledAppCaches;
   final Future<bool?> Function()? readLockdownEnabled;
   final Future<void> Function(RuntimeMutationCommit)? onSaved;
+
+  /// Only after commit and readback. The profile owner can offer a permission
+  /// review for this revision without resubmitting the scope edit.
+  final Widget Function(String revision, Widget saved)? savedActionBuilder;
 
   @override
   State<AppVpnScopePage> createState() => _AppVpnScopePageState();
@@ -334,7 +339,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   String _confirmationMessage(String mode) {
     final reconnect = text('如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。',
         'If the VPN is running, it will briefly disconnect and reconnect with the new application list.');
-    if (mode == 'all') return reconnect;
+    final review = widget.savedActionBuilder == null
+        ? ''
+        : text('已有的选路授权会暂停，需重新确认。',
+            'Existing routing permissions pause until you review them.');
+    final effect =
+        [review, reconnect].where((s) => s.isNotEmpty).join(_zh ? '' : ' ');
+    if (mode == 'all') return effect;
     final routing = switch (_lockdownEnabled) {
       true => text('锁定模式已开启，Android 会阻止未纳入 VPN 的应用联网。',
           'Lockdown is enabled. Android blocks connections from apps outside the VPN.'),
@@ -342,7 +353,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
           'Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'),
       null => _unknownLockdownMessage,
     };
-    return _zh ? '$reconnect$routing' : '$reconnect $routing';
+    return _zh ? '$effect$routing' : '$effect $routing';
   }
 
   Future<void> _save() async {
@@ -629,7 +640,19 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     ];
     final atLimit = _selected.length >= AppVpnScopeView.maxPackages;
     final pending = _pendingSave;
-    final settledSaved = _saved && !_failed && !_saving;
+    final settledSaved = _saved && !_failed && !_saving && !_loading && !_dirty;
+    Widget afterSave(Widget button) {
+      final builder = widget.savedActionBuilder;
+      final revision = _baseline?.configurationRevision;
+      if (!settledSaved ||
+          builder == null ||
+          revision == null ||
+          revision.isEmpty) {
+        return button;
+      }
+      return builder(revision, button);
+    }
+
     final settledErrorAtAction = _failed &&
         pending == null &&
         _baseline != null &&
@@ -718,9 +741,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                 const SizedBox(width: 10),
                                                 Expanded(
                                                     child: Text(
-                                                        text(
-                                                            '选择哪些应用进入 VPN。VPN 内按当前配置选路。',
-                                                            'Choose which apps use the VPN. Routing follows the active profile.'),
+                                                        _mode == 'all'
+                                                            ? text(
+                                                                '选择哪些应用进入 VPN。VPN 内按当前配置选路。',
+                                                                'Choose which apps use the VPN. Routing follows the active profile.')
+                                                            : text(
+                                                                '应用提示离线？登录等功能可能依赖其他应用，请一并检查它们的分流设置。',
+                                                                'App says it’s offline? Check whether sign-in or other features rely on an app with different VPN settings.'),
                                                         style: Theme.of(context)
                                                             .textTheme
                                                             .bodyMedium
@@ -976,7 +1003,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                     controls: Padding(
                                       padding: const EdgeInsets.fromLTRB(
                                           12, 5, 12, 8),
-                                      child: FilledButton(
+                                      child: afterSave(FilledButton(
                                         key: const Key('app-scope-save'),
                                         style: settledSaved
                                             ? FilledButton.styleFrom(
@@ -1020,7 +1047,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                         : text('保存应用范围',
                                                             'Save application scope'),
                                                 textAlign: TextAlign.center),
-                                      ),
+                                      )),
                                     ),
                                   ),
                               ]),
@@ -1329,5 +1356,36 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     } else {
       _scheduleLabelSearch();
     }
+  }
+}
+
+/// Never checked automatically. The user sees the new set of apps first,
+/// then chooses which (if any) routing permissions to grant again.
+class AppScopeReviewAction extends StatelessWidget {
+  const AppScopeReviewAction(
+      {super.key, required this.connected, required this.onPressed});
+  final bool connected;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.appLanguage == AppLanguage.zh;
+    return Semantics(
+      identifier: 'netpilot.app_scope.saved',
+      liveRegion: true,
+      child: FilledButton.tonalIcon(
+        key: const Key('app-scope-review'),
+        onPressed: connected ? onPressed : null,
+        icon: Icon(
+            connected ? Icons.alt_route_rounded : Icons.info_outline_rounded),
+        label: Text(
+            connected
+                ? (zh ? '范围已保存 · 重新确认选路授权' : 'Scope saved · Review routing')
+                : (zh
+                    ? '范围已保存 · 连接后请确认选路授权'
+                    : 'Scope saved · Connect to review routing'),
+            textAlign: TextAlign.center),
+      ),
+    );
   }
 }

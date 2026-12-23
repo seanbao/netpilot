@@ -17,6 +17,17 @@ func TestEnhancementTargetCacheJournalClearRestoreReplayAndSQLiteLoadRemainAtomi
 	}
 	svc, learner, lease, query, _, clock := enhancementLearningFixtureWithStore(t, store)
 	enhancementLearningIngest(t, learner, lease, query, clock, "native:journal-positive", query.Candidates[1].Identity, "two_way", "")
+	// A journal undo restores the debit, never a live opportunity or an
+	// unconfirmed single-send observation.
+	cache := learner.private.cache
+	debit := &runtimeShortExplorationBudget{StartedUnixMS: clock.Load(), Reserved: []uint16{0, 1}, Rechecks: 2}
+	seed := cache.view.Load()
+	for k, e := range seed.entries {
+		e.shortBudget = debit
+		e.shortOffer = &runtimeShortExplorationOffer{issued: clock.Load(), until: clock.Load() + 50_000}
+		e.quiet = &scopedQuietHistory{attempt: "single-send"}
+		seed.entries[k] = e
+	}
 	hot, ok := learner.Read(lease, query, clock.Load())
 	if !ok {
 		t.Fatal("actual scoped current fixture missing")
@@ -53,9 +64,23 @@ func TestEnhancementTargetCacheJournalClearRestoreReplayAndSQLiteLoadRemainAtomi
 	if err != nil || out.State != MutationStateCommitted {
 		t.Fatal("journal restore failed", out, err)
 	}
+	for _, entry := range cache.view.Load().entries {
+		if !reflect.DeepEqual(entry.shortBudget, debit) || entry.shortOffer != nil || entry.quiet != nil {
+			t.Fatal("journal undo lost the debit or revived private comparison evidence")
+		}
+	}
 	after, ok := learner.Read(lease, query, clock.Load())
 	if !ok || after.ValidUntilUnixMS != hot.ValidUntilUnixMS || after.ObservedAtUnixMS != hot.ObservedAtUnixMS {
 		t.Fatal("same-process restore lost private receipt custody or extended original sample", after)
+	}
+	invalid := store.state
+	invalid.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
+	if len(invalid.RuntimeScopedTargetCache.Entries) != 1 || invalid.RuntimeScopedTargetCache.Entries[0].ShortBudget == nil {
+		t.Fatal("missing persisted trial allowance")
+	}
+	invalid.RuntimeScopedTargetCache.Entries[0].ShortBudget.Rechecks = shortReviewRoundLimit + 1
+	if validateRuntimeEnhancementTargetCacheState(&invalid) == nil {
+		t.Fatal("overspent comparison allowance was accepted on reload")
 	}
 	before = cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
 	replay, err = svc.executeCoreMutationAt(context.Background(), restore, time.UnixMilli(clock.Add(10)))

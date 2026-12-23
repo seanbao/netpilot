@@ -227,6 +227,67 @@ func (f *enhancementControlFixture) issue(t *testing.T, record string) (*appserv
 		ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: f.choices.CatalogIdentitySha256})
 }
 
+func TestBackgroundHandshakeConsentSurvivesBinaryReviewAndRead(t *testing.T) {
+	for _, group := range []bool{false, true} {
+		for _, fresh := range []bool{false, true} {
+			t.Run(fmt.Sprintf("group=%t/fresh=%t", group, fresh), func(t *testing.T) {
+				f := newEnhancementControlFixture(t, true)
+				req := f.previewRequest(group)
+				req.Permissions.ActiveProbe = proto.Bool(true)
+				req.Permissions.ProxyToDirect = proto.Bool(true)
+				req.Permissions.BackgroundHandshake = fresh
+				review := f.preview(t, req)
+				if review.Permissions.BackgroundHandshake != fresh || !review.Permissions.GetActiveProbe() || review.Permissions.GetHedge() || len(f.read(t).Slots) != 0 {
+					t.Fatal("review changed consent")
+				}
+				response := executeEnvelopeForTest(t, f.e, enhancementControlConfirm(t, review, 97142))
+				res := response.GetExecute().GetConfirmEnhancementGrant()
+				if res == nil || res.Mutation.State != pb.MutationState_MUTATION_STATE_COMMITTED {
+					t.Fatal("grant not confirmed")
+				}
+				after := f.read(t)
+				if len(after.Slots) != 1 || !proto.Equal(after.Slots[0].Record.Permissions, review.Permissions) {
+					t.Fatal("saved permissions changed")
+				}
+				lease, err := f.issue(t, res.Result.RecordId)
+				if err != nil || !lease.Current() || lease.Binding().Permissions.AllowsBackgroundHandshake() != fresh {
+					t.Fatal("lease differs from confirmed review", err)
+				}
+			})
+		}
+	}
+}
+
+func TestBackgroundHandshakeRequiresAnAttestedPair(t *testing.T) {
+	for _, tc := range []string{"missing_active", "denied", "no_crossing", "unrelated_rule"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newEnhancementControlFixture(t, false)
+			q := f.previewRequest(false)
+			q.Permissions.ProxyToDirect = proto.Bool(true)
+			q.Permissions.ActiveProbe = proto.Bool(true)
+			q.Permissions.BackgroundHandshake = true
+			switch tc {
+			case "missing_active":
+				q.Permissions.ActiveProbe = nil
+			case "denied":
+				q.Permissions.ActiveProbe = proto.Bool(false)
+			case "no_crossing":
+				q.Permissions.ProxyToDirect = proto.Bool(false)
+			case "unrelated_rule":
+				q.Scope = &pb.PreviewEnhancementGrantRequest_Rule{Rule: &pb.EnhancementGrantRuleReference{BindingOrdinal: proto.Uint32(0)}}
+				q.Permissions.WithinOriginalGroup = proto.Bool(false)
+				q.Permissions.ProxyToDirect = proto.Bool(false)
+				q.Permissions.DirectToProxy = proto.Bool(true)
+				q.Permissions.OtherGroupNames = []string{"AUTO"}
+			}
+			r := executeEnvelopeForTest(t, f.e, coreReadEnvelopeForTest(time.Now(), "invalid-preview", &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_PreviewEnhancementGrant{PreviewEnhancementGrant: q}}))
+			if r.GetError() == nil || len(f.read(t).Slots) != 0 {
+				t.Fatal("unsupported review acquired authority")
+			}
+		})
+	}
+}
+
 func TestEnhancementGrantControlBinaryNormalConfirmReadReplayAndExactRevoke(t *testing.T) {
 	for _, group := range []bool{true, false} {
 		t.Run(fmt.Sprintf("group=%t", group), func(t *testing.T) {

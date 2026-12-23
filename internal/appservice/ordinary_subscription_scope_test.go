@@ -40,11 +40,15 @@ func TestDailySubscriptionRefreshPreservesOnlyEquivalentReviewedRanges(t *testin
 		{"replaced subscription identity", base + "# updated\n", false},
 		{"changed subscription trust", base + "# updated\n", false},
 	} {
-		for _, preset := range []string{"group-direct-only", "group-failover", "direct-to-group"} {
+		for _, preset := range []string{"group-direct-only", "group-failover", "direct-to-group", "direct-match-race"} {
 			t.Run(preset+"/"+tc.name, func(t *testing.T) {
 				original, updated := base, tc.updated
-				direct, failover := preset == "direct-to-group", preset == "group-failover"
-				if direct {
+				directRace := preset == "direct-match-race"
+				direct, failover := preset == "direct-to-group" || directRace, preset == "group-failover"
+				if directRace {
+					original = strings.Replace(original, "MATCH,Proxy", "MATCH,DIRECT", 1)
+					updated = strings.Replace(updated, "MATCH,Proxy", "MATCH,DIRECT", 1)
+				} else if direct {
 					original = strings.Replace(original, "DOMAIN,example.com,Proxy", "DOMAIN,example.com,DIRECT", 1)
 					updated = strings.Replace(updated, "DOMAIN,example.com,Proxy", "DOMAIN,example.com,DIRECT", 1)
 				}
@@ -54,12 +58,16 @@ func TestDailySubscriptionRefreshPreservesOnlyEquivalentReviewedRanges(t *testin
 				r := enhancementFixtureRecord(t, before, lineage, id)
 				proxyToDirect := !direct
 				r.Permissions.WithinOriginalGroup = &failover
-				r.Permissions.Hedge = &failover
+				hedge := failover || directRace
+				r.Permissions.Hedge = &hedge
 				r.Permissions.ProxyToDirect, r.Permissions.DirectToProxy = &proxyToDirect, &direct
 				if direct {
 					rule := r.Scope.Rule
 					r.Permissions.OtherGroups = []model.EnhancementGrantGroupBinding{*rule.OriginalGroup}
 					rule.OriginalAdapter, rule.OriginalAdapterType, rule.OriginalGroup = "DIRECT", "direct", nil
+					if directRace {
+						rule.Kind, rule.Value, rule.BindingOrdinal = "MATCH", "", 1
+					}
 				}
 				r.Revision = 2
 				r.IdentitySHA256 = enhancementGrantRecordSHA256(r)
@@ -77,10 +85,15 @@ func TestDailySubscriptionRefreshPreservesOnlyEquivalentReviewedRanges(t *testin
 					t.Fatal(err)
 				}
 				s := after.EnhancementGrants.Slots[0]
-				if (s.State == model.EnhancementGrantActive) != tc.active {
+				// Inserting a rule before MATCH changes which traffic reaches it.
+				active := tc.active && !(directRace && tc.name == "later fixed rule")
+				if (s.State == model.EnhancementGrantActive) != active {
 					t.Fatal(s.State, s.Reason)
 				}
-				if tc.active && (s.Record.Source.ContentSHA256 != after.Profiles[id].ContentRef.ContentSHA256 || s.Record.ReviewSHA256 != r.ReviewSHA256 || s.Record.Revision == r.Revision || s.Record.IdentitySHA256 == r.IdentitySHA256) {
+				if active && (*s.Record.Permissions.Hedge != hedge || *s.Record.Permissions.WithinOriginalGroup != failover) {
+					t.Fatal("grant permissions changed during refresh")
+				}
+				if active && (s.Record.Source.ContentSHA256 != after.Profiles[id].ContentRef.ContentSHA256 || s.Record.ReviewSHA256 != r.ReviewSHA256 || s.Record.Revision == r.Revision || s.Record.IdentitySHA256 == r.IdentitySHA256) {
 					t.Fatal("invalid continuation of source consent")
 				}
 				if before.EnhancementGrants.Slots[0].Record.Source.ContentSHA256 != before.Profiles[id].ContentRef.ContentSHA256 {

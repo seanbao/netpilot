@@ -1865,7 +1865,7 @@ def _validate_frozen_grant_display(value: Any, confirming: bool, path: Path) -> 
         raise BridgeContractVerificationError(f"{path} reviewed display includes unknown authority fields")
     p = value.get("permissions")
     required = {"withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"}
-    if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroups"} or any(type(p[k]) is not bool for k in required):
+    if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroups", "backgroundHandshake"} or any(type(p[k]) is not bool for k in required) or not _valid_background_permission(p, "otherGroups"):
         raise BridgeContractVerificationError(f"{path} reviewed independent permissions are incomplete")
     groups = p.get("otherGroups", [])
     if not isinstance(groups, list) or len(groups) > 16:
@@ -4194,6 +4194,13 @@ def _validate_adopt_routing_policy_authority_request(value: Any, path: Path) -> 
         )
 
 
+def _valid_background_permission(p: dict, field: str) -> bool:
+    value = p.get("backgroundHandshake", False)
+    return type(value) is bool and (not value or (p["activeProbe"] and (
+        p["proxyToDirect"] or p["directToProxy"] and isinstance(p.get(field), list) and len(p[field]) == 1
+    )))
+
+
 def _validate_enhancement_grant_request(operation: str, value: Any, path: Path) -> None:
     fields = {
         "readEnhancementGrantChoices": {"profileId", "expectedStateVersion", "expectedConfigurationRevision", "expectedArtifactSha256", "expectedOwnerEpoch", "kind", "offset", "limit", "target", "expectedChoicesRevision"},
@@ -4231,7 +4238,7 @@ def _validate_enhancement_grant_request(operation: str, value: Any, path: Path) 
             raise BridgeContractVerificationError(f"{path} enhancement requires one current group/rule/actual-match target reference")
         p = value.get("permissions")
         required = {"withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"}
-        if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroupNames"} or any(type(p[k]) is not bool for k in required):
+        if not isinstance(p, dict) or not required <= set(p) or set(p) - required - {"otherGroupNames", "backgroundHandshake"} or any(type(p[k]) is not bool for k in required) or not _valid_background_permission(p, "otherGroupNames"):
             raise BridgeContractVerificationError(f"{path} every independent permission must be explicit, including false")
         names = p.get("otherGroupNames", [])
         if not isinstance(names, list) or len(names) > 16 or any(not isinstance(n, str) or not n for n in names) or len(set(names)) != len(names):
@@ -4305,6 +4312,8 @@ def _validate_enhancement_grant_pair(operation: str, request: dict[str, Any], re
             if identity != q[scope]["target"] or not isinstance(t["rule"], dict) or FINGERPRINT_PATTERN.fullmatch(str(t["rule"].get("ruleFingerprint", ""))) is None:
                 raise BridgeContractVerificationError(f"{response_path} target review changes exact identity or invents matching")
         p = v.get("permissions", {})
+        if p.get("backgroundHandshake", False) is not q["permissions"].get("backgroundHandshake", False):
+            raise BridgeContractVerificationError(f"{response_path} review changed background network permission")
         for key in ("withinOriginalGroup", "directToProxy", "proxyToDirect", "activeProbe", "hedge"):
             if p.get(key) is not q["permissions"][key]:
                 raise BridgeContractVerificationError(f"{response_path} review inferred independent permission")
@@ -4446,7 +4455,7 @@ def _validate_scoped_f8_transfer(value: Any, path: Path) -> None:
     adoptions = v.get("adoptions", [])
     _scoped_f8_check(isinstance(adoptions, list) and len(adoptions) <= 16, path, "adoptions")
     comparison_bases = {"target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained"}
-    bases = comparison_bases | {"short_connection_exploration", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended"}
+    bases = comparison_bases | {"short_connection_exploration", "post_hello_reply_preferred", "interaction_history_preferred", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended"}
     ids = set()
     for a in adoptions:
         a = _scoped_f8_object(a, {"attemptId", "stage", "candidateIdentity", "observedAtUnixMs", "selection", "adapterChain", "uploadBytes", "downloadBytes"}, path, "adoption")

@@ -87,13 +87,25 @@ func beginConfigTeardown() func() {
 	}
 }
 
+// The host persists the outer message. Provider errors can contain a
+// subscription URL, its credentials, a cache path and a list of endpoint
+// addresses. Keep the cause available to local Go callers, not in that
+// durable message. This code is emitted only after parsing succeeded.
+type candidateProviderError struct{ cause error }
+
+func (e candidateProviderError) Error() string { return "configuration provider unavailable" }
+func (e candidateProviderError) Unwrap() error { return e.cause }
+
 func prepareEmbeddedCandidate(ctx context.Context, yaml string) (*config.Config, error) {
 	cfg, err := embeddedConfigWithContext(ctx, yaml)
 	if err != nil {
 		return nil, err
 	}
 	if err := executor.PrepareConfig(ctx, cfg); err != nil {
-		return nil, err
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, err
+		}
+		return nil, candidateProviderError{cause: err}
 	}
 	return cfg, nil
 }

@@ -150,7 +150,7 @@ func TestProfileRepairInputRestoreFailureIsAtomicAndSchema18Migration(t *testing
 	if err := db.QueryRow("SELECT state_schema FROM core_state_meta WHERE singleton=1").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	if schema != coreStateSQLiteStorageSchema || !bytes.Equal(prior, preEnhancementMigrationProjection(t, after)) || loaded.version != version || !reflect.DeepEqual(loaded.state.MutationJournal, journal) {
+	if schema != coreStateSQLiteStorageSchema || !bytes.Equal(prior, preEnhancementMigrationProjection(t, db, after)) || loaded.version != version || !reflect.DeepEqual(loaded.state.MutationJournal, journal) {
 		t.Fatal("schema migration rewrote old state or receipts")
 	}
 	if err := store.loadInstalledCoreState(store.coreState); err != nil {

@@ -335,7 +335,7 @@ func testDefaultTransferTrialSQLiteRestart(t *testing.T, credits uint32) {
 	if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.version != legacy.versionLocked() {
+	if !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.version != legacy.versionLocked() {
 		t.Fatal("schema19 migration rewrote original data")
 	}
 }

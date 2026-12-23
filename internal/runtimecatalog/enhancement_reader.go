@@ -79,17 +79,31 @@ func decodeEnhancementJSON(raw string, limit int, out any) error {
 }
 
 func (r *nativeRuntimeCatalogReader) ReadRuntimeEnhancementCapture(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication) (appservice.RuntimeEnhancementCapture, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.readEnhancementCaptureLocked(ctx, catalogID, publication)
+	capture, _, err := r.enhancementSnapshot(ctx, catalogID, publication)
+	return capture, err
+}
+
+// The pointer is an internal identity, never returned to a caller. A cold
+// reader rechecks the slot under the writer lock before acquiring any pages.
+func (r *nativeRuntimeCatalogReader) enhancementSnapshot(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication) (appservice.RuntimeEnhancementCapture, *appservice.RuntimeEnhancementCapture, error) {
+	r.mu.RLock()
+	if r.enhancementCapture == nil {
+		r.mu.RUnlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	} else {
+		defer r.mu.RUnlock()
+	}
+	capture, err := r.readEnhancementCaptureLocked(ctx, catalogID, publication)
+	return capture, r.enhancementCapture, err
 }
 
 func (r *nativeRuntimeCatalogReader) NewRuntimeEnhancementReviewReader(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication) (appservice.RuntimeCatalogReader, error) {
 	if ctx == nil {
 		return nil, appservice.ErrRuntimeCatalogSource
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if err := r.validateLocked(ctx, catalogID, publication); err != nil {
 		return nil, err
 	}
@@ -125,13 +139,53 @@ func (r *nativeRuntimeCatalogReader) ReadRuntimeEnhancementChoicesCapture(ctx co
 // cancelled reads retain their original failures. Refresh independently checks
 // the original parent again and retires the old exact child reference first.
 func (r *nativeRuntimeCatalogReader) readEnhancementChoicesCapture(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication, clock func() time.Time) (appservice.RuntimeEnhancementCapture, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	capture, err := r.readEnhancementCaptureLocked(ctx, catalogID, publication)
-	previous := r.enhancementCapture
+	capture, previous, err := r.enhancementSnapshot(ctx, catalogID, publication)
 	if err == nil || ctx.Err() != nil || !errors.Is(err, appservice.ErrRuntimeCatalogSource) || previous == nil ||
 		clock().UnixMilli() < previous.ValidUntilUnixMS {
 		return capture, err
+	}
+	return r.replaceObservedEnhancement(ctx, catalogID, publication, previous)
+}
+
+// A network change can clear the actor while retaining the reader. A missed
+// renewal can also leave both installed with too little time for a new socket.
+// Only a trusted admission uses this rule. Plain reads do not renew a capture.
+func (r *nativeRuntimeCatalogReader) ReadRuntimeEnhancementAdmissionCapture(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication, reserve time.Duration) (appservice.RuntimeEnhancementCapture, bool, error) {
+	return r.readEnhancementAdmissionCapture(ctx, catalogID, publication, reserve, time.Now)
+}
+
+func (r *nativeRuntimeCatalogReader) readEnhancementAdmissionCapture(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication, reserve time.Duration, clock func() time.Time) (appservice.RuntimeEnhancementCapture, bool, error) {
+	capture, previous, err := r.enhancementSnapshot(ctx, catalogID, publication)
+	if ctx.Err() != nil {
+		return appservice.RuntimeEnhancementCapture{}, false, ctx.Err()
+	}
+	if previous == nil {
+		return capture, false, err
+	}
+	if err == nil {
+		now := clock()
+		if now.UnixMilli() < capture.IssuedAtUnixMS {
+			return appservice.RuntimeEnhancementCapture{}, false, appservice.ErrRuntimeCatalogSource
+		}
+		if now.Add(reserve).UnixMilli() < capture.ValidUntilUnixMS {
+			return capture, false, nil
+		}
+	}
+	// One replacement also covers the existing explicit failed-read recovery.
+	fresh, replaceErr := r.replaceObservedEnhancement(ctx, catalogID, publication, previous)
+	return fresh, err == nil && replaceErr == nil && fresh.CaptureID != previous.CaptureID, replaceErr
+}
+
+func (r *nativeRuntimeCatalogReader) replaceObservedEnhancement(ctx context.Context, catalogID string, publication appservice.RuntimeCatalogPublication, previous *appservice.RuntimeEnhancementCapture) (appservice.RuntimeEnhancementCapture, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// A competing reader may have already replaced this exact child.
+	// Reuse a validated successor. Never retry a failed replacement.
+	if r.enhancementCapture != previous {
+		if r.enhancementCapture == nil {
+			return appservice.RuntimeEnhancementCapture{}, appservice.ErrRuntimeCatalogSource
+		}
+		return r.readEnhancementCaptureLocked(ctx, catalogID, publication)
 	}
 	return r.refreshEnhancementCaptureLocked(ctx, catalogID, publication)
 }
@@ -141,16 +195,16 @@ func (r *nativeRuntimeCatalogReader) readEnhancementCaptureLocked(ctx context.Co
 	if r.port.InspectionBegin == nil || r.port.InspectionPage == nil || r.port.InspectionValidate == nil {
 		return zero, appservice.ErrRuntimeCatalogSource
 	}
-	// The only accepted parent is this reader's own previously frozen capture.
-	// Calling labels cannot acquire another native catalog or publication.
-	if err := r.validateLocked(ctx, catalogID, publication); err != nil {
-		return zero, err
-	}
 	if r.enhancementCapture != nil {
+		// Validation already brackets the child read with parent checks.
 		if err := r.validateEnhancementLocked(ctx, r.enhancementCapture.CaptureID, catalogID, publication); err != nil {
 			return zero, err
 		}
 		return cloneEnhancementCapture(*r.enhancementCapture), nil
+	}
+	// The only accepted parent is this reader's own previously frozen capture.
+	if err := r.validateLocked(ctx, catalogID, publication); err != nil {
+		return zero, err
 	}
 	raw, err := r.port.InspectionBegin(catalogID)
 	if err != nil {
@@ -281,8 +335,8 @@ func (r *nativeRuntimeCatalogReader) refreshEnhancementCaptureLocked(ctx context
 }
 
 func (r *nativeRuntimeCatalogReader) ValidateRuntimeEnhancementCaptureBinding(ctx context.Context, capture appservice.RuntimeEnhancementCapture) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	current := r.enhancementCapture
 	if current == nil || capture.SchemaVersion != current.SchemaVersion || capture.CaptureID != current.CaptureID ||
 		capture.CatalogCaptureID != current.CatalogCaptureID || capture.Publication != current.Publication ||
@@ -294,8 +348,8 @@ func (r *nativeRuntimeCatalogReader) ValidateRuntimeEnhancementCaptureBinding(ct
 }
 
 func (r *nativeRuntimeCatalogReader) ValidateRuntimeEnhancementCapture(ctx context.Context, captureID, catalogID string, publication appservice.RuntimeCatalogPublication) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.validateEnhancementLocked(ctx, captureID, catalogID, publication)
 }
 

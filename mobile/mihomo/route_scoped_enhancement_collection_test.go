@@ -295,7 +295,7 @@ func TestScopedEnhancementCollectionChildRefreshReissuesWithoutWidening(t *testi
 	}
 	source := ruleauthority.Read()
 	operations.Lock()
-	currentRouteNativeInspection.revoked = true
+	currentRouteNativeInspection.revoked.Store(true)
 	operations.Unlock()
 	nextEnhancementNativeIssuanceMillisecond(t, firstCore.Binding().IssuedAtUnixMS)
 	freshCore := scopedCollectionCore(t, f, planning)
@@ -420,9 +420,9 @@ func TestScopedEnhancementCollectionActualTCPSocketAndRetainedOverlap(t *testing
 				t.Fatal("original actual branch unexpectedly healthy")
 			}
 			scopedAlternativeSample(t, socks, false)
-			_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46210)
+			owner := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46210)
 			if overlap {
-				_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, true, true), 46211)
+				owner = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, true, true), 46211)
 			}
 			core := scopedCollectionCore(t, f, planning)
 			health := scopedSocketHealth{observed: time.Now().UnixMilli(), network: core.Planning().Network.OpaqueID, tcp: true}
@@ -435,27 +435,65 @@ func TestScopedEnhancementCollectionActualTCPSocketAndRetainedOverlap(t *testing
 			}
 			before := socks.tcpConnects.Load()
 			body, m, err := scopedTCPExchange(t, "scope.example")
+			if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || m.RouteScopedExecution == nil ||
+				m.RouteGrantSHA256 != owner.Binding().RecordSHA256 || socks.tcpConnects.Load() != before+1 {
+				t.Fatal("actual Core-derived collection did not deliver the complete TCP body through the unique owner", err)
+			}
+			if _, blocked, err := scopedTCPExchange(t, "blocked.example"); err == nil || blocked.RouteScopedExecution != nil || socks.tcpConnects.Load() != before+1 {
+				t.Fatal("REJECT acquired a collection capability")
+			}
 			if overlap {
-				if err == nil || len(body) != 0 || m.RouteScopedExecution != nil || socks.tcpConnects.Load() != before || native.Len() != 2 {
-					t.Fatal("atomic collection precedence swallowed a confirmed overlap")
+				if native.Len() != 2 {
+					t.Fatal("an overlapping declaration was discarded")
 				}
 				for _, session := range native.private.set.sessions {
 					if session.facts.ScopeKind == "rule" {
 						session.lease = nil // Host-only unavailable-current fixture; not counterfeit consent.
 					}
 				}
-				if _, changed, err := scopedTCPExchange(t, "scope.example"); err == nil || changed.RouteScopedExecution != nil || socks.tcpConnects.Load() != before {
+				if _, changed, err := scopedTCPExchange(t, "scope.example"); err == nil || changed.RouteScopedExecution != nil || socks.tcpConnects.Load() != before+1 {
 					t.Fatal("temporary rule-current failure let the group swallow its declaration")
 				}
-				return
-			}
-			if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || m.RouteScopedExecution == nil || socks.tcpConnects.Load() != before+1 {
-				t.Fatal("actual Core-derived collection did not deliver complete admitted TCP body", err)
-			}
-			if _, blocked, err := scopedTCPExchange(t, "blocked.example"); err == nil || blocked.RouteScopedExecution != nil || socks.tcpConnects.Load() != before+1 {
-				t.Fatal("REJECT acquired a collection capability")
 			}
 		})
+	}
+}
+
+func TestScopedEnhancementRuleLeavesOtherOccurrencesToGroup(t *testing.T) {
+	drainScopedTCPQueueForTest()
+	socks := newScopedSOCKSFixture(t)
+	socks.mu.Lock()
+	socks.allowedTCP = map[string]bool{"other.example:80": true}
+	socks.mu.Unlock()
+	// Both rules use the same original selector. Only the first has an
+	// explicit rule grant. The catch-all should still use the group grant.
+	yaml := strings.Replace(scopedSOCKSYAML(t, socks), "  - MATCH,Review", "  - DOMAIN,scope.example,Review\n  - MATCH,Review", 1)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml)
+	planning := scopedEnhancementDNSPlanning(t, f)
+	scopedMigrationIngress(t)
+	group := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46231)
+	rule := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, true, true), 46232)
+	scopedMigrationRefresh(t, f, planning, nil)
+	for _, tc := range []struct {
+		host  string
+		owner *appservice.RuntimeEnhancementExecutionLease
+	}{
+		{"scope.example", rule}, {"other.example", group},
+	} {
+		body, m, err := scopedTCPExchange(t, tc.host)
+		want := tc.owner.Binding().RecordSHA256
+		if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || m.RouteGrantSHA256 != want {
+			t.Fatalf("wrong grant for %s: %v", tc.host, err)
+		}
+		rows := DrainScopedEnhancementTCPOutcomes(64)
+		if len(rows) == 0 {
+			t.Fatal("missing actual connection outcomes")
+		}
+		for _, row := range rows {
+			if row.Lease().Binding().RecordSHA256 != want {
+				t.Fatal("outcome was attributed to a different scope")
+			}
+		}
 	}
 }
 
@@ -515,7 +553,7 @@ func TestScopedEnhancementCollectionSnapshotMaintenanceDeadlineOnly(t *testing.T
 		return status
 	}
 	baseline := routing.RoutePlanSnapshotRefreshDeadline(plans.BaselineSnapshot)
-	if status := read(); !status.Installed || status.ValidUntilUnixMS != baseline {
+	if status := read(); !status.Installed || status.ValidUntilUnixMS != baseline || status.ScopedReviewAtUnixMS != 0 {
 		t.Fatal("no-scope baseline maintenance changed", status)
 	}
 	core := scopedCollectionCore(t, f, planning)
@@ -534,7 +572,15 @@ func TestScopedEnhancementCollectionSnapshotMaintenanceDeadlineOnly(t *testing.T
 	if !status.Installed || status.ValidUntilUnixMS != collection.ValidUntilUnixMS() || status.ContentSHA256 != plans.BaselineSnapshot.ContentSHA256 {
 		t.Fatal("actual short scope window did not arm maintenance independently", status)
 	}
+	if status.ScopedReviewAtUnixMS != collection.ValidUntilUnixMS()-ScopedSetupReviewLead.Milliseconds() ||
+		status.ScopedReviewAtUnixMS+ScopedSetupWindow.Milliseconds() >= status.ValidUntilUnixMS {
+		t.Fatal("host review must precede the last usable setup without moving expiry", status)
+	}
 	installed := installedRoutePlanSnapshot.Load()
+	shorterPlan := collection.ValidUntilUnixMS() - 1
+	if got, wake := scopedEnhancementMaintenance(installed, shorterPlan); got != shorterPlan || wake != 0 {
+		t.Fatal("a shorter non-renewable plan acquired an inspection wake", got, wake)
+	}
 	after, err := routing.CanonicalRoutePlanSnapshotBytes(installed.snapshot)
 	if err != nil || sha256.Sum256(after) != sha256.Sum256(canonical) || routing.RoutePlanSnapshotRefreshDeadline(installed.snapshot) != baseline {
 		t.Fatal("metadata maintenance clamp rewrote canonical snapshot bytes/hash/validity", err)
@@ -577,19 +623,69 @@ func TestScopedEnhancementCollectionSnapshotMaintenanceDeadlineOnly(t *testing.T
 			case "policy":
 				copy.snapshot.PolicySHA256 += "-different"
 			}
-			if got := scopedEnhancementMaintenanceDeadline(&copy, baseline); got != baseline {
+			if got, wake := scopedEnhancementMaintenance(&copy, baseline); got != baseline || wake != 0 {
 				t.Fatal("unrelated snapshot was clamped", reason, got)
 			}
 		})
 	}
 	set := installedScopedEnhancements.Load()
 	installedScopedEnhancements.Store(&installedScopedEnhancementSet{sessions: set.sessions, collection: set.collection})
-	if got := scopedEnhancementMaintenanceDeadline(installed, baseline); got != baseline {
+	if got, wake := scopedEnhancementMaintenance(installed, baseline); got != baseline || wake != 0 {
 		t.Fatal("copied public registry shape inherited private installation relation")
 	}
 	installedScopedEnhancements.Store(set)
 	clearInstalledScopedEnhancements()
-	if status := read(); status.ValidUntilUnixMS != baseline || !status.Installed {
+	if status := read(); status.ValidUntilUnixMS != baseline || !status.Installed || status.ScopedReviewAtUnixMS != 0 {
 		t.Fatal("removed scope changed unrelated baseline maintenance", status)
+	}
+}
+
+func TestScopedCollectionPreparationClassifiesBusyWithoutChangingAuthority(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	planning := scopedEnhancementDNSPlanning(t, f)
+	_ = scopedEnhancementIssue(t, f, enhancementGrantNativePreview(t, f), 46291)
+	core := scopedCollectionCore(t, f, planning)
+	for _, mu := range []*sync.RWMutex{&operations, &state.mu} {
+		mu.Lock()
+		next, err := PrepareScopedEnhancementExecutionCollection(t.Context(), core, nil)
+		mu.Unlock()
+		if next != nil || !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) || !errors.Is(err, ErrScopedEnhancementUnavailable) {
+			t.Errorf("failed one-shot source read lost contention classification: %v", err)
+		}
+		if !core.Current() {
+			t.Fatal("busy control check retired original cohort")
+		}
+	}
+	if !ScopedEnhancementExecutionRegistryEmpty() {
+		t.Fatal("busy preparation installed actors")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if next, err := PrepareScopedEnhancementExecutionCollection(ctx, core, nil); next != nil || err == nil || errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) {
+		t.Fatal("cancelled caller was classified as resource contention", err)
+	}
+	if !scopedCollectionPrepare(t, core).Current() {
+		t.Fatal("cohort could not be prepared after contention")
+	}
+}
+
+func TestScopedCollectionRejectsLearnerFromOtherIssuance(t *testing.T) {
+	f := newEnhancementGrantNativeFixture(t)
+	planning := scopedEnhancementDNSPlanning(t, f)
+	_ = scopedEnhancementIssue(t, f, enhancementGrantNativePreview(t, f), 46291)
+	core := scopedCollectionCore(t, f, planning)
+	learner, err := f.service.PrepareRuntimeEnhancementTargetLearning(t.Context(), core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := scopedCollectionCore(t, f, planning)
+	if !core.Current() || core == other || !reflect.DeepEqual(core.Binding(), other.Binding()) {
+		t.Fatal("need equal public metadata and distinct live handles")
+	}
+	if got, err := PrepareScopedEnhancementExecutionCollection(t.Context(), other, ScopedEnhancementLearnerHealth(learner)); got != nil || err == nil {
+		t.Fatal("bound a learner to a different cohort with the same metadata")
+	}
+	if got, err := PrepareScopedEnhancementExecutionCollection(t.Context(), core, ScopedEnhancementLearnerHealth(learner)); err != nil || got == nil || !got.Current() {
+		t.Fatal("lost original learner", err)
 	}
 }

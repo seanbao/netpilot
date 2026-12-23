@@ -55,6 +55,12 @@ func (d *DNSDialer) SupportsBoundedRecovery() bool {
 	return d != nil && d.proxyAdapter == nil && d.proxyName == ""
 }
 
+// A background lookup must not enter another rule selection, a relay or
+// an interface override. DIRECT is a reserved root, not a group label.
+func (d *DNSDialer) SupportsBackgroundDNS() bool {
+	return d != nil && d.proxyAdapter == nil && (d.proxyName == "" || d.proxyName == "DIRECT")
+}
+
 func (d *DNSDialer) upstreamProxy(ctx context.Context, metadata *C.Metadata) (C.ProxyAdapter, C.Rule, string, error) {
 	if d.proxyAdapter != nil || d.proxyName == "" {
 		return d.proxyAdapter, nil, "", nil
@@ -82,6 +88,19 @@ func (d *DNSDialer) upstreamProxy(ctx context.Context, metadata *C.Metadata) (C.
 		return proxy, nil, "", nil
 	}
 	return nil, nil, d.proxyName, nil // DNS may also specify a network interface.
+}
+
+// NamedHTTPSProxy deliberately excludes rule resolution, ordinary direct
+// DNS and interface names. Resolve against the same graph as DialContext.
+func (d *DNSDialer) NamedHTTPSProxy(ctx context.Context) C.ProxyAdapter {
+	if d == nil || d.proxyName == "" || d.proxyName == DnsRespectRules {
+		return nil
+	}
+	proxy, _, _, err := d.upstreamProxy(ctx, &C.Metadata{Type: C.INNER, NetWork: C.TCP})
+	if err != nil || proxy == nil {
+		return nil
+	}
+	return proxy
 }
 
 func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {

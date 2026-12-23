@@ -27,7 +27,7 @@ func AdmitColdTargetEvidence(input ColdTargetEvidenceInput) (TargetEvidenceSnaps
 		input.SourcePlanGeneration < input.MinimumPlanGeneration || len(input.Events) == 0 || len(input.Events) > MaxTargetEvidenceBatch {
 		return TargetEvidenceSnapshot{}, ErrTargetEvidenceFence
 	}
-	snapshot, lease, err := AcquireTargetEvidenceLease(input.Previous, input.Target, input.NowUnixMS)
+	snapshot, lease, err := acquireValidatedTargetLease(input.Previous, input.Target, input.NowUnixMS)
 	if err != nil {
 		return TargetEvidenceSnapshot{}, err
 	}
@@ -58,8 +58,8 @@ func AdmitColdTargetEvidence(input ColdTargetEvidenceInput) (TargetEvidenceSnaps
 		}
 		events = append(events, event)
 	}
-	return reduceTargetEvidence(ReduceTargetEvidenceInput{Previous: snapshot, Scope: input.Scope, ScopeEpoch: input.ScopeEpoch,
-		NowUnixMS: input.NowUnixMS, Events: events}, true)
+	return reduceOwnedTargetEvidence(ReduceTargetEvidenceInput{Previous: snapshot, Scope: input.Scope, ScopeEpoch: input.ScopeEpoch,
+		NowUnixMS: input.NowUnixMS, Events: events}, true, input.NowUnixMS)
 }
 
 func targetObservationEpoch(event TargetObservation) uint64 {

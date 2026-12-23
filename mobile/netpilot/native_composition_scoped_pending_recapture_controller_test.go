@@ -179,6 +179,16 @@ func TestNativeCompositionSQLiteClearUndoClearOriginalCarrierRetriesAfterRealCac
 	if err != nil || rejected.Accepted != 0 || oldFacts.Flow.TerminalSettled() || len(read().Entries) != 0 {
 		t.Fatal("Clear/Undo revived pre-Clear facts or forged ACK", rejected, err)
 	}
+	// A successful processing pass cannot acknowledge the pre-clear
+	// terminal or block the next target retrying a permanent rejection.
+	if oldFacts.Flow.TerminalRejection() != appservice.RuntimeTerminalCleared {
+		t.Fatal("missing clear fence")
+	}
+	c.pending, c.pendingLearner, c.pendingUntil = []appservice.RuntimeEnhancementTargetOutcomeWitness{old}, learner, time.Now().Add(scopedEnhancementPendingRetryBudget)
+	c.pendingBatch++
+	if err := c.flushOutcomesLocked(t.Context(), f.service); err != nil || len(c.pending) != 0 || oldFacts.Flow.TerminalSettled() || len(read().Entries) != 0 {
+		t.Fatal("cleared terminal retried or acknowledged", err)
+	}
 	for time.Now().UnixMilli() <= secondClear {
 		time.Sleep(time.Millisecond)
 	}
@@ -369,10 +379,10 @@ func TestNativeCompositionSQLiteClearUndoClearOriginalCarrierRetriesAfterRealCac
 		t.Fatal(err)
 	}
 	var durable struct {
+		Index struct {
+			Active []string `json:"active"`
+		} `json:"runtime_target_evidence_index"`
 		Cache struct {
-			Entries []struct {
-				Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
-			}
 			Barriers []struct {
 				ProfileID       string
 				Target          routing.TargetIdentity
@@ -384,7 +394,17 @@ func TestNativeCompositionSQLiteClearUndoClearOriginalCarrierRetriesAfterRealCac
 		t.Fatal(err)
 	}
 	durableClosed, barriers := 0, 0
-	for _, e := range durable.Cache.Entries {
+	for _, digest := range durable.Index.Active {
+		var raw []byte
+		if err := db.QueryRow("SELECT payload FROM core_target_evidence WHERE digest=?", digest).Scan(&raw); err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
+			t.Fatal("invalid current evidence row", err)
+		}
+		var e struct {
+			Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
+		}
+		if err := json.Unmarshal(raw, &e); err != nil {
+			t.Fatal(err)
+		}
 		for _, a := range e.Adoptions {
 			if a.AttemptID == facts.AttemptID && a.Stage == "transport_closed" && a.ObservedAtUnixMS == facts.ObservedAtUnixMS {
 				durableClosed++

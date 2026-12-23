@@ -9,7 +9,7 @@ internal object AndroidScopedTransferValidation {
         "trial_stopped", "incomparable", "comparison_ready", "preference_retired", "expired")
     private val bases = setOf("fixed_path", "only_eligible_path", "highest_weighted_score",
         "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred",
-        "short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended")
+        "short_connection_exploration", "post_hello_reply_preferred", "interaction_history_preferred", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended")
     private val lanes = setOf("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline", "tls_hello_race")
     private fun check(value: Boolean, field: String) {
         if (!value) throw AndroidControlV1ProviderDataException("enhancement_target_cache.transfer.$field",

@@ -252,8 +252,10 @@ func TargetVerificationStatusJSON(encoded string) (string, error) {
 	if !validTargetVerificationTicket(ticket) {
 		return "", targetverify.ErrInput
 	}
-	operations.Lock()
-	defer operations.Unlock()
+	// Status polling, including the UI's progress updates, is a pure read.
+	// It must not revoke an in-flight diagnostic or an unrelated new socket.
+	operations.RLock()
+	defer operations.RUnlock()
 	job := targetVerifications.jobs[ticket.VerificationID]
 	if job == nil || job != targetVerifications.active && job.retainUntil < time.Now().UnixMilli() {
 		return encodeDNSRecovery(targetVerificationReceipt{Ticket: ticket, Disposition: "not_found", ReasonCode: "receipt_unavailable", ManualScope: manualTargetVerificationScope, Results: []targetVerificationResult{}})

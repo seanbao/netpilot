@@ -922,6 +922,9 @@ void main() {
                 home: RepaintBoundary(
                     key: const Key('access-workspace-preview'),
                     child: HomeScreen(controllerFactory: () => controller)))));
+        // This can be the first case in an isolated golden run. Wait for
+        // the actual terrain asset instead of depending on an earlier test.
+        await precacheReliefBackground(tester);
         await tester.pumpAndSettle();
         client.profile = controller.state.workspace.profile!;
         client.firstList = targetFixturePage(profile: client.profile, items: [

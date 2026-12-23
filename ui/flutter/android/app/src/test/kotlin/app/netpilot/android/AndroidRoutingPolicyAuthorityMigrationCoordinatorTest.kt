@@ -14,6 +14,66 @@ import org.junit.Test
 
 class AndroidRoutingPolicyAuthorityMigrationCoordinatorTest {
     @Test
+    fun `cold start failure leaves no reservation and a retry uses the original handoff`() {
+        val store = FakeHandoffStore(legacyHandoff())
+        var first = true
+        val core = FakeRoutingPolicyCore(onPrepare = {
+            if (first) {
+                first = false
+                error("startup interrupted")
+            }
+        })
+        val coordinator = AndroidRoutingPolicyAuthorityMigrationCoordinator(
+            store, core, clock = { NOW }, nonce = { "d".repeat(32) },
+        )
+        val failure = runCatching { coordinator.converge() }.exceptionOrNull()
+        assertEquals("startup interrupted", failure?.message)
+        assertTrue(store.transitions.isEmpty())
+        assertTrue(core.requests.isEmpty())
+        assertEquals(AndroidRoutingPolicyHandoffState.Complete, coordinator.converge().state)
+        assertEquals(listOf("reserve", "core_commit", "complete"), store.transitions)
+    }
+
+    @Test
+    fun `an existing reservation expiring during startup cannot be resubmitted or renewed`() {
+        val reserved = legacyHandoff().copy(
+            coreMutationLogicalID = "m1:$NOW:${NOW + RECOVERY}:${"b".repeat(32)}",
+            coreStateVersion = AndroidCoreStateVersion(CORE_LINEAGE, 7),
+        )
+        val store = FakeHandoffStore(reserved)
+        var now = NOW + RECOVERY - 1
+        val core = FakeRoutingPolicyCore(onPrepare = { now++ })
+        val coordinator = AndroidRoutingPolicyAuthorityMigrationCoordinator(store, core, clock = { now })
+        val failure = runCatching { coordinator.converge() }.exceptionOrNull()
+        assertTrue(failure is AndroidControlV1OperationException)
+        assertTrue(store.transitions.isEmpty())
+        assertTrue(core.requests.isEmpty())
+        assertEquals(reserved, store.loadRoutingPolicyHandoff())
+    }
+
+    @Test
+    fun `slow first initialization must not spend either request deadline or repeat after completion`() {
+        var now = NOW
+        var preparations = 0
+        val store = FakeHandoffStore(legacyHandoff())
+        val core = FakeRoutingPolicyCore(onPrepare = {
+            now += 15_000
+            preparations++
+        })
+        val coordinator = AndroidRoutingPolicyAuthorityMigrationCoordinator(
+            handoffStore = store,
+            core = core,
+            clock = { now },
+            nonce = { "c".repeat(32) },
+        )
+        repeat(2) { assertEquals(AndroidRoutingPolicyHandoffState.Complete, coordinator.converge().state) }
+        assertEquals(1, preparations)
+        assertEquals(2, core.requests.size)
+        for (request in core.requests) assertEquals(now + 5_000, request.deadlineUnixMs)
+        assertEquals(now, core.requests.last().mutationRef.createdUnixMs)
+    }
+
+    @Test
     fun `legacy handoff reserves one intent commits Core and completes Host`() {
         val store = FakeHandoffStore(legacyHandoff())
         val core = FakeRoutingPolicyCore()
@@ -88,8 +148,14 @@ class AndroidRoutingPolicyAuthorityMigrationCoordinatorTest {
 
     private class FakeRoutingPolicyCore(
         private val failOnCall: Boolean = false,
+        private val onPrepare: () -> Unit = {},
     ) : AndroidControlV1CoreRuntimeOperations {
         val requests = mutableListOf<RequestEnvelope>()
+
+        override fun prepareCore() {
+            if (failOnCall) error("Core must not be initialized")
+            onPrepare()
+        }
 
         override fun execute(request: RequestEnvelope): ExecuteResponse {
             if (failOnCall) error("Core must not be called")

@@ -11,6 +11,46 @@ import org.junit.Test
 
 class AndroidUnderlaySelfHealCoordinatorTest {
     @Test
+    fun onlyCommittedBindingsResumeHeldStartsAndRetirementCancelsThem() {
+        val scheduler = TestScheduler()
+        var active = true
+        val events = mutableListOf<String>()
+        val recovery = AndroidUnderlaySelfHealCoordinator(
+            scheduler = scheduler,
+            nowMs = { scheduler.now },
+            captureConnectionClose = { null },
+            isSessionLive = { active },
+            recordEvent = {},
+            pauseNewStarts = {
+                events += "pause"
+                val finish: (Boolean) -> Unit = { events += if (it) "resume" else "cancel" }
+                finish
+            },
+        )
+        recovery.onBindingChanged(false)
+        recovery.beforeRouteCommit(101, Transport.WIFI)
+        recovery.onBindingChanged(true)
+        recovery.onRouteCommitted()
+        assertTrue(events.isEmpty())
+        recovery.onRouteInvalidated(101, Invalidation.LOST)
+        recovery.onBindingChanged(false)
+        recovery.onBindingChanged(false)
+        recovery.beforeRouteCommit(102, Transport.WIFI)
+        assertEquals(listOf("pause"), events)
+        recovery.onBindingChanged(true)
+        recovery.onBindingChanged(true)
+        recovery.onRouteCommitted()
+        active = false
+        recovery.onBindingChanged(false)
+        assertEquals(listOf("pause", "resume"), events)
+        active = true
+        recovery.onBindingChanged(false)
+        recovery.retire()
+        recovery.onBindingChanged(true)
+        assertEquals(listOf("pause", "resume", "pause", "cancel"), events)
+    }
+
+    @Test
     fun sameHandleRecoveryRequiresThreeSecondsOfBlockedOrSuspendedTime() {
         for (reason in listOf(Invalidation.BLOCKED, Invalidation.SUSPENDED)) {
             for (duration in listOf(2_999L, 3_000L)) {
@@ -283,6 +323,7 @@ class AndroidUnderlaySelfHealCoordinatorTest {
         val gate = AndroidAppliedRouteLeaseGate<Any, String>()
         val events = mutableListOf<String>()
         var dnsReady = false
+        val pauses = mutableListOf<String>()
         val fixture = AndroidUnderlaySelfHealCoordinator(
             scheduler = scheduler,
             nowMs = { scheduler.now },
@@ -298,6 +339,13 @@ class AndroidUnderlaySelfHealCoordinatorTest {
             },
             isSessionLive = { true },
             recordEvent = {},
+            pauseNewStarts = {
+                pauses += "before:" + gate.currentLease(owner)?.key?.networkHandle
+                val resume: (Boolean) -> Unit = { ready ->
+                    pauses += "after:" + (if (ready) gate.currentLease(owner)?.key?.networkHandle else null)
+                }
+                resume
+            },
         )
         val effects = object : AndroidUnderlayEffects<String> {
             override fun setVpnUnderlay(key: AndroidUnderlayKey, network: String): Result<Unit> {
@@ -328,6 +376,7 @@ class AndroidUnderlaySelfHealCoordinatorTest {
             retryPolicy = AndroidUnderlayRetryPolicy(initialDelayMs = 100),
             nowMs = { scheduler.now },
             selfHeal = fixture,
+            routeBindingChanged = { key -> pauses += "source:" + key?.networkHandle },
         )
         transaction.observe(AndroidUnderlayCandidate(
             key = AndroidUnderlayKey(epoch, 3, 1, 101),
@@ -342,9 +391,14 @@ class AndroidUnderlaySelfHealCoordinatorTest {
             transport = Transport.CELLULAR,
         ))
         assertEquals(listOf("vpn:wifi", "dns:101", "vpn:cellular", "dns:202", "vpn:wifi", "dns:101"), events)
+        assertEquals(
+            listOf("source:101", "before:101", "source:null", "source:101", "after:101"),
+            pauses,
+        )
         dnsReady = true
         scheduler.advanceBy(100)
         assertEquals(listOf("vpn:cellular", "dns:202", "capture"), events.takeLast(3))
+        assertEquals(listOf("before:101", "source:null", "source:202", "after:202"), pauses.takeLast(4))
         scheduler.advanceBy(300)
         assertEquals("close", events.last())
     }

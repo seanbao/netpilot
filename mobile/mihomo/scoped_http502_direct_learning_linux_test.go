@@ -76,7 +76,7 @@ func inScopedDirectNamespaceFor(t *testing.T, limit time.Duration, run func(*tes
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "unshare", "-Urn", "sh", "-eu", "-c", `ip link set lo up
 ip addr add 8.8.8.8/32 dev lo
-exec "$@"`, "scoped-direct", executable, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
+exec "$@"`, "scoped-direct", executable, isolatedCasePattern(t.Name()), "-test.v", "-test.timeout="+limit.String())
 	cmd.Env = append(os.Environ(), parentKey+"="+parent)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

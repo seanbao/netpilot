@@ -1,6 +1,9 @@
 package appservice
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // RuntimeEnhancementCaptureReader is an optional trusted, in-process composition
 // port. Callers submit only previously read capture references, never native
@@ -8,6 +11,15 @@ import "context"
 type RuntimeEnhancementCaptureReader interface {
 	ReadRuntimeEnhancementCapture(context.Context, string, RuntimeCatalogPublication) (RuntimeEnhancementCapture, error)
 	ValidateRuntimeEnhancementCapture(context.Context, string, string, RuntimeCatalogPublication) error
+}
+
+// RuntimeEnhancementAdmissionCaptureReader handles one trusted setup read.
+// It may replace near-expiry metadata only under the original catalog. No
+// preview, saved authorization, observation or scheduled timer uses this path.
+// The boolean distinguishes replacing still-valid metadata from a cache hit
+// or the normal recovery of expired metadata. It is diagnostic only.
+type RuntimeEnhancementAdmissionCaptureReader interface {
+	ReadRuntimeEnhancementAdmissionCapture(context.Context, string, RuntimeCatalogPublication, time.Duration) (RuntimeEnhancementCapture, bool, error)
 }
 
 // Refresh is an explicit trusted composition operation, not a renewal of an

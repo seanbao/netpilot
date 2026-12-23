@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 
+	"github.com/seanbao/netpilot/internal/routing"
 	"github.com/seanbao/netpilot/internal/rulerepair"
 )
 
@@ -59,15 +60,47 @@ func cloneRuntimePersistentRepairs(value *runtimePersistentRepairState) *runtime
 	if value == nil {
 		return nil
 	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
+	clone := *value
+	clone.Records = cloneStateSlice(value.Records)
+	for i := range clone.Records {
+		row := &clone.Records[i]
+		row.Record.Reviewed.Scope = routing.ClonePersistentTargetScope(row.Record.Reviewed.Scope)
+		if row.NativeBinding != nil {
+			binding := *row.NativeBinding
+			row.NativeBinding = &binding
+		}
+		if row.Scoped != nil {
+			record := *row.Scoped
+			review := &record.Reviewed
+			review.Scope = routing.ClonePersistentTargetScope(review.Scope)
+			if review.Recipe.FirstMember != nil {
+				member := *review.Recipe.FirstMember
+				review.Recipe.FirstMember = &member
+			}
+			review.ProviderBindings = cloneStateSlice(review.ProviderBindings)
+			evidence := &review.Evidence
+			evidence.Original.Layers = cloneStateSlice(evidence.Original.Layers)
+			evidence.Selected.Layers = cloneStateSlice(evidence.Selected.Layers)
+			if evidence.HTTP != nil {
+				http := *evidence.HTTP
+				evidence.HTTP = &http
+			}
+			row.Scoped = &record
+		}
+		// Only the outer use lists omit empty values on disk.
+		row.RecentUses = append([]RuntimePersistentRepairUse(nil), row.RecentUses...)
+		for j := range row.RecentUses {
+			use := &row.RecentUses[j]
+			use.Event = cloneRecentEvent(use.Event)
+			use.Execution.Scope = routing.ClonePersistentTargetScope(use.Execution.Scope)
+		}
+		row.ScopedRecentUses = append([]RuntimePersistentRepairScopedUseFacts(nil), row.ScopedRecentUses...)
+		for j := range row.ScopedRecentUses {
+			use := &row.ScopedRecentUses[j]
+			use.AdapterChain = cloneStateSlice(use.AdapterChain)
+		}
 	}
-	var result runtimePersistentRepairState
-	if err = json.Unmarshal(b, &result); err != nil {
-		panic(err)
-	}
-	return &result
+	return &clone
 }
 
 func validateRuntimePersistentRepairs(state *stateFile) error {

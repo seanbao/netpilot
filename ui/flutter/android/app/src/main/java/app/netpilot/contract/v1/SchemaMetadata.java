@@ -3,8 +3,8 @@ package app.netpilot.contract.v1;
 
 public final class SchemaMetadata {
   public static final int PROTOCOL_VERSION = 1;
-  public static final String SCHEMA_FINGERPRINT = "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08";
-  public static final String SCHEMA_SOURCE_SHA256 = "d86f4ca6a83259a64f134771a80ee25aa7439b60454852bd700187cfc5675f27";
+  public static final String SCHEMA_FINGERPRINT = "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1";
+  public static final String SCHEMA_SOURCE_SHA256 = "542d6769297512489e35819424e01db2d164a663401b3d2647aa5ba887559231";
 
   private SchemaMetadata() {}
 }

@@ -103,6 +103,22 @@ func compositionExchange(t *testing.T) ([]byte, *C.Metadata, error) {
 	return body, m, err
 }
 
+// Check the first actual installed witness, independently of ongoing usage
+// settlement. Only the explicit store-busy status can be retried and only
+// within the existing execution-read budget. Never retry a missing lease.
+func firstRepairInstallation[T any](t *testing.T, profile string, read func(context.Context, string) (T, error)) (T, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	for {
+		w, err := read(ctx, profile)
+		if err != appservice.ErrRuntimeEnhancementControlBusy || ctx.Err() != nil {
+			return w, err
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestNativeCompositionProductionTemporaryControllerThirtySecondEventRefreshAndStop(t *testing.T) {
 	for _, scenario := range []struct {
 		name            string
@@ -287,7 +303,7 @@ rules:
 	if err != nil || len(firstState.Records) != 1 {
 		t.Fatal("original desired temporary record", err)
 	}
-	firstWitness, err := native.ReadRuntimeTemporaryTargetScopedExecution(t.Context(), profile.ID)
+	firstWitness, err := firstRepairInstallation(t, profile.ID, native.ReadRuntimeTemporaryTargetScopedExecution)
 	if err != nil || firstWitness == nil || len(firstWitness.Installed()) != 1 || !first.Installed() {
 		t.Fatal("actual original temporary lease", err)
 	}
@@ -799,7 +815,7 @@ rules:
 	if first == nil || !first.Installed() {
 		t.Fatal("actual first persistent holder missing")
 	}
-	firstWitness, err := native.ReadRuntimePersistentRepairScopedExecution(t.Context(), profile.ID)
+	firstWitness, err := firstRepairInstallation(t, profile.ID, native.ReadRuntimePersistentRepairScopedExecution)
 	if err != nil || firstWitness == nil || len(firstWitness.Installed()) != 1 {
 		t.Fatal("actual original persistent lease", err)
 	}

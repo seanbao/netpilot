@@ -228,6 +228,7 @@ RuntimeEvidenceProvenanceView _pathProbeProvenance(
             provenance.tunnelArtifact.sourceStateVersion.generation.toInt(),
       ),
       smartRouting: provenance.tunnelArtifact.smartRouting,
+      routingPolicySha256: provenance.tunnelArtifact.routingPolicySha256,
     ),
     producerOpaqueId: provenance.producer.opaqueId,
     producerGeneration: provenance.producer.generation.toInt(),

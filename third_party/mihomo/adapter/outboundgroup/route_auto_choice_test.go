@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,6 +190,103 @@ func TestFallbackFailedPinRestoresConfiguredPriority(t *testing.T) {
 		})
 		if got != tc.want || cleared != tc.shouldClear {
 			t.Errorf("pin %q, replacement %q: got %q, cleared %v; want %q, cleared %v", tc.pin, tc.replacement, got.Name(), cleared, tc.want.Name(), tc.shouldClear)
+		}
+	}
+}
+
+func TestConcurrentAutomaticReadersKeepOriginalHealthySelection(t *testing.T) {
+	first, _, provider := routeInspectionFixture(t)
+	option := GroupCommonOption{Name: "concurrent", URL: "http://127.0.0.1:0", Lazy: true}
+	providers := []P.ProxyProvider{provider}
+	f, _ := NewFallback(option, FallbackOption{}, first, providers)
+	u, _ := NewURLTest(option, URLTestOption{}, first, providers)
+	if f.findAliveProxy(false) != first || u.fast(false) != first {
+		t.Fatal("initial member")
+	}
+	ctx := context.Background()
+	for _, group := range []struct {
+		base     *GroupBase
+		choice   func(context.Context) (C.Proxy, uint64, error)
+		read     func(context.Context) (C.Proxy, uint64, bool)
+		ordinary func(bool) C.Proxy
+	}{{f.GroupBase, f.TryNativeAutoChoice, f.ReadNativeAutoChoice, f.findAliveProxy}, {u.GroupBase, u.TryNativeAutoChoice, u.ReadNativeAutoChoice, u.fast}} {
+		_, initial, ok := group.read(ctx)
+		if !ok || initial == 0 {
+			t.Fatal("not warm")
+		}
+		// An ordinary provider reader must never cause a false revocation.
+		group.base.getProxiesMutex.RLock()
+		candidate, revision, err := group.choice(ctx)
+		group.base.getProxiesMutex.RUnlock()
+		if err != nil || candidate != first || revision != initial {
+			t.Fatal("peer reader excluded an authorized branch", err)
+		}
+		start := make(chan struct{})
+		var workers sync.WaitGroup
+		for i := 0; i < 12; i++ {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				<-start
+				for visit := 0; visit < 96; visit++ {
+					now := group.ordinary(false)
+					c, g, e := group.choice(ctx)
+					rc, rg, known := group.read(ctx)
+					if now != first || e != nil || !known || c != first || rc != first || g != initial || rg != initial {
+						t.Error("contention invented a source loss or a new generation")
+						return
+					}
+				}
+			}()
+		}
+		close(start)
+		workers.Wait()
+		group.base.getProxiesMutex.Lock()
+		_, _, err = group.choice(ctx)
+		group.base.getProxiesMutex.Unlock()
+		if err == nil {
+			t.Fatal("an actual publication guard was bypassed")
+		}
+	}
+}
+
+func TestNativeSelectorWitnessChecksTheExactOriginalAndGeneration(t *testing.T) {
+	first, second, provider := routeInspectionFixture(t)
+	s, err := NewSelector(GroupCommonOption{Name: "scoped"}, SelectorOption{}, first, []P.ProxyProvider{provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.selected.Store("unresolved")
+	ctx := context.Background()
+	if s.MatchesNativeSelectorChoice("unresolved", first, 1) {
+		t.Fatal("cold source authorized a default")
+	}
+	chosen, g, err := s.TryNativeAutoChoice(ctx)
+	if err != nil || chosen != first || g == 0 || !s.MatchesNativeSelectorChoice("unresolved", first, g) {
+		t.Fatal("unresolved first-member semantics changed", err)
+	}
+	if s.MatchesNativeSelectorChoice(first.Name(), first, g) || s.MatchesNativeSelectorChoice("unresolved", second, g) || s.MatchesNativeSelectorChoice("unresolved", first, g+1) {
+		t.Fatal("foreign preference, member or generation was accepted")
+	}
+	s.selected.Store(second.Name())
+	if s.MatchesNativeSelectorChoice("unresolved", first, g) {
+		t.Fatal("a changed preference kept old selection current")
+	}
+	if _, _, ok := s.ReadNativeAutoChoice(ctx); ok {
+		t.Fatal("unrecorded new preference borrowed the previous generation")
+	}
+	b, gb, err := s.TryNativeAutoChoice(ctx)
+	if err != nil || b != second || gb <= g || !s.MatchesNativeSelectorChoice(second.Name(), second, gb) {
+		t.Fatal("fresh observed choice not recognized", err)
+	}
+	s.selected.Store("unresolved")
+	a, ga, err := s.TryNativeAutoChoice(ctx)
+	if err != nil || a != first || ga <= gb || s.MatchesNativeSelectorChoice("unresolved", first, g) || !s.MatchesNativeSelectorChoice("unresolved", first, ga) {
+		t.Fatal("ABA reused old generation", err)
+	}
+	for i := 0; i < 32; i++ {
+		if _, observed, ok := s.ReadNativeAutoChoice(ctx); !ok || observed != ga {
+			t.Fatal("read changed a generation")
 		}
 	}
 }

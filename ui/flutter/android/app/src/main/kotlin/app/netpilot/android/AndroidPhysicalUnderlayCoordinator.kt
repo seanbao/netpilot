@@ -8,6 +8,26 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+// The durable apply receipt stores a sanitized string. Keep its existing
+// format across upgrades, and recover a reason only from this complete,
+// host-owned timeout. Never infer connectivity from arbitrary error text.
+internal class AndroidBootstrapNetworkTimeout(
+    timeoutMs: Long,
+    reason: AndroidPhysicalNetworkInvalidationReason,
+) : TimeoutException("$PREFIX$timeoutMs ms (${reason.name})") {
+    companion object {
+        private const val PREFIX = "no complete physical underlay became ready within "
+        private val stored = Regex(
+            "native operation failed after dispatch: $PREFIX" + """[0-9]{1,12} ms \(([A-Z_]+)\)""",
+        )
+
+        fun storedReason(detail: String): AndroidPhysicalNetworkInvalidationReason? {
+            val name = stored.matchEntire(detail)?.groupValues?.get(1) ?: return null
+            return AndroidPhysicalNetworkInvalidationReason.entries.firstOrNull { it.name == name }
+        }
+    }
+}
+
 /**
  * Carries the physical VpnService/TUN epoch beside a callback-source update.
  *
@@ -473,9 +493,9 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 val clockRemaining = timeoutNanos - elapsed.coerceAtMost(timeoutNanos)
                 val remaining = minOf(clockRemaining, conditionRemainingNanos)
                 if (remaining <= 0L) {
-                    throw TimeoutException(
-                        "no complete physical underlay became ready within " +
-                            "${TimeUnit.NANOSECONDS.toMillis(timeoutNanos)} ms (${missingBootstrapReason.name})",
+                    throw AndroidBootstrapNetworkTimeout(
+                        TimeUnit.NANOSECONDS.toMillis(timeoutNanos),
+                        missingBootstrapReason,
                     )
                 }
                 try {

@@ -8,8 +8,8 @@ import (
 )
 
 func (r *nativeRuntimeCatalogReader) ReadRuntimePersistentRepairBinding(ctx context.Context, captureID string, publication appservice.RuntimeCatalogPublication, profileID, configurationRevision string) (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.port.PersistentRepairBinding == nil {
 		return "", appservice.ErrRuntimeCatalogSource
 	}
@@ -27,8 +27,8 @@ func (r *nativeRuntimeCatalogReader) ReadRuntimePersistentRepairBinding(ctx cont
 }
 
 func (r *nativeRuntimeCatalogReader) ReadRuntimePersistentRepairInspection(ctx context.Context, captureID string, publication appservice.RuntimeCatalogPublication, profileID, configurationRevision string) (*rulerepair.Snapshot, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.port.PersistentRepairInspection == nil {
 		return nil, appservice.ErrRuntimeCatalogSource
 	}

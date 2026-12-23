@@ -186,4 +186,30 @@ public interface PlanRuntimePathsResponseOrBuilder extends
    */
   com.google.protobuf.ByteString
       getNetworkContextIdBytes();
+
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  java.util.List<app.netpilot.contract.v1.RuntimeHostPlan> 
+      getAdditionalPlansList();
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  app.netpilot.contract.v1.RuntimeHostPlan getAdditionalPlans(int index);
+  /**
+   * <pre>
+   * Same order and authority as additional_hosts. Each result is a leaf.
+   * </pre>
+   *
+   * <code>repeated .netpilot.v1.RuntimeHostPlan additional_plans = 19;</code>
+   */
+  int getAdditionalPlansCount();
 }

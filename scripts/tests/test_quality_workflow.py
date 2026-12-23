@@ -42,13 +42,19 @@ def repository_fuzz_targets() -> list[tuple[str, str]]:
     # inventory. The root workflow schedules only NetPilot-owned packages.
     ignored_parts = {".dart_tool", ".git", ".gradle", "build", "third_party", "tmp"}
     function_pattern = re.compile(r"^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(", re.MULTILINE)
-    for path in ROOT.rglob("*_test.go"):
-        relative = path.relative_to(ROOT)
-        if ignored_parts.intersection(relative.parts):
-            continue
-        package = f"./{relative.parent.as_posix()}"
-        content = path.read_text(encoding="utf-8")
-        targets.extend((package, name) for name in function_pattern.findall(content))
+    for parent, folders, files in os.walk(ROOT):
+        directory = Path(parent)
+        folders[:] = [name for name in folders if name not in ignored_parts]
+        # Match the root module's output exclusion without hiding a real
+        # package named output in a source subtree.
+        if directory == ROOT:
+            folders[:] = [name for name in folders if name not in {"output", ".codex-attachments"}]
+        for name in files:
+            if not name.endswith("_test.go"):
+                continue
+            package = f"./{directory.relative_to(ROOT).as_posix()}"
+            content = (directory / name).read_text(encoding="utf-8")
+            targets.extend((package, target) for target in function_pattern.findall(content))
     return sorted(targets)
 
 
@@ -327,20 +333,30 @@ class QualityWorkflowContractTest(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, patch_gate)
                 self.assertIn(package, patch_race_gate)
-        self.assertIn("\tcd third_party/mihomo && go test -count=1 ./dns\n", patch_gate)
-        self.assertIn(
-            "\tcd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns\n",
-            patch_race_gate,
-        )
+        for gate, command in (
+            (patch_gate, "go test -count=1"),
+            (patch_race_gate, "CGO_ENABLED=1 go test -race -count=1"),
+        ):
+            for packages in (
+                "./common/queue ./common/singledo ./component/fakeip ./component/profile/cachefile",
+                "./dns ./component/resolver",
+                "./component/http ./component/proxydialer",
+                "./listener/sing_tun",
+            ):
+                self.assertIn(f"\tcd third_party/mihomo && {command} {packages}\n", gate)
+            self.assertIn(
+                f"\t{command} github.com/metacubex/sing-tun/ping -run '^TestNetpilotEcho'\n",
+                gate,
+            )
         # This must be the patched leaf package, not only outboundgroup.
         self.assertRegex(patch_gate, r"(?m)\./adapter/outbound(?:[ \t]|$)")
         self.assertRegex(patch_race_gate, r"(?m)\./adapter/outbound(?:[ \t]|$)")
         self.assertIn(
-            "\tgo test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'\n",
+            "\tgo test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilot(SystemAccept|TCPNat)'\n",
             patch_gate,
         )
         self.assertIn(
-            "\tCGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'\n",
+            "\tCGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilot(SystemAccept|TCPNat)'\n",
             patch_race_gate,
         )
         self.assertIn("make test-mihomo-patch", workflow)

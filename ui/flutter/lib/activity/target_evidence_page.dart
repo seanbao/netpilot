@@ -246,6 +246,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   CoreStateVersionView? _minimumVersion;
   TargetAddressFilterView? _addressFilter;
   Timer? _searchDebounce;
+  late final VoidCallback _stopResume;
   bool _openingVerification = false;
 
   bool get _supportsAddressLookup =>
@@ -273,6 +274,16 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   void initState() {
     super.initState();
     widget.navigation?._active = this;
+    _stopResume = observeHistoryResume(context, () {
+      if (!_loading &&
+          !_loadingMore &&
+          !_refreshing &&
+          _searchDebounce?.isActive != true &&
+          !_ownsPendingSelection(
+              widget.targetOperations, widget.profile?.id, _selectedTarget)) {
+        unawaited(_load(silent: true));
+      }
+    });
     widget.targetOperations?.addListener(_operationChanged);
     _resetBrowseConditions();
     _load();
@@ -470,6 +481,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
 
   @override
   void dispose() {
+    _stopResume();
     _searchDebounce?.cancel();
     if (widget.navigation?._active == this) widget.navigation?._active = null;
     widget.targetOperations?.removeListener(_operationChanged);
@@ -1318,8 +1330,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                         buttonKey: const Key('target-open-diagnostics'),
                         icon: Icons.monitor_heart_outlined,
                         title: systemTitle,
-                        description: text('检查 VPN、网络和系统权限',
-                            'Check VPN, network and permissions'),
+                        description: text('检查连接、网络和系统权限',
+                            'Check connectivity and permissions'),
                         onPressed:
                             widget.onOpenDiagnostics.withKeyboardDismissed),
                     if (toggle)
@@ -2012,6 +2024,9 @@ class _TargetResultRow extends StatelessWidget {
     final observationOnly =
         hasOrdinaryObservations && !hasOtherOrdinaryEvidence;
     final uncertain = target.scopedOnly || observationOnly;
+    final lastExit = target.scopedOnly
+        ? lastRecordedTargetExit(context, target.scopedEntries)
+        : null;
     final highlightPill =
         !uncertain && presentation.category != TargetResultCategory.unconfirmed;
     final identity = target.identity;
@@ -2253,10 +2268,18 @@ class _TargetResultRow extends StatelessWidget {
               Text(
                   targetText(
                       context,
-                      target.hasOrdinary ? '含普通连接记录与自动选路线索' : '自动选路线索',
                       target.hasOrdinary
-                          ? 'Connection records and automatic routing clues'
-                          : 'Automatic routing clues'),
+                          ? '连接与选路记录'
+                          : lastExit == null
+                              ? '选路记录'
+                              : '上次出口 · $lastExit',
+                      target.hasOrdinary
+                          ? 'Connection and routing records'
+                          : lastExit == null
+                              ? 'Routing history'
+                              : 'Last exit · $lastExit'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall),
             ],
           ])),

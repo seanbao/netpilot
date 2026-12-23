@@ -38,6 +38,19 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidScopedPublicLearningInstrumentedTest {
+    private fun checkOrdinaryEvent(item: RuntimeTargetEvidenceItem, selected: RuntimeTargetIdentity) {
+        check(item.hasDetail() && item.detail.hasRawEvent() && item.detail.rawEvent.hasOrdinaryObservation())
+        val detail = item.detail; val e = detail.rawEvent
+        check(item.observationOnly && item.hasTarget() && item.target.hasTarget() && item.target.target == selected &&
+            item.target.epoch == 0L && !item.target.hasRecentResult() && !item.hasTransfer() &&
+            detail.level.isEmpty() && detail.verificationId.isEmpty() && !detail.hasPath() &&
+            !detail.hasSummary() && !detail.hasObservation() && detail.discardedThroughUnixMs == 0L &&
+            e.targetEpoch == 0L && e.targetScopeEpoch == 0L && e.targetScopeIdentity.isEmpty() &&
+            e.planGeneration == 0L && e.planIdentity.isEmpty() && e.routeSelectionKind.isEmpty() &&
+            e.persistentRecordId.isEmpty() && e.temporaryRecordId.isEmpty() && e.transferTrialIdentitySha256.isEmpty() &&
+            item.observationSourceSha256.matches(Regex("sha256:[0-9a-f]{64}")))
+    }
+
     /** P11 only: three original requests, no grant, no learning/performance journey.
      * Root reads the SAME retained ordinary rows before this method restores its fixture.
      * The existing targetlab/<run>/finish-ui acknowledgement only ends this reader window.
@@ -189,15 +202,7 @@ class AndroidScopedPublicLearningInstrumentedTest {
                             .put("scope_status", page.scopeStatus).put("current_network_verified", page.currentNetworkVerified)
                             .put("scope_base64", if (page.hasScope()) encoded(page.scope.toByteArray()) else JSONObject.NULL))
                         page.itemsList.filter { it.hasDetail() && it.detail.hasRawEvent() && it.detail.rawEvent.hasOrdinaryObservation() }.forEach { item ->
-                            val detail = item.detail; val e = detail.rawEvent
-                            check(item.observationOnly && item.hasTarget() && item.target.hasTarget() && item.target.target == selected &&
-                                item.target.epoch == 0L && !item.target.hasRecentResult() && !item.hasTransfer() &&
-                                detail.level.isEmpty() && detail.verificationId.isEmpty() && !detail.hasPath() &&
-                                !detail.hasSummary() && !detail.hasObservation() && detail.discardedThroughUnixMs == 0L &&
-                                e.targetEpoch == 0L && e.targetScopeEpoch == 0L && e.targetScopeIdentity.isEmpty() &&
-                                e.planGeneration == 0L && e.planIdentity.isEmpty() && e.routeSelectionKind.isEmpty() &&
-                                e.persistentRecordId.isEmpty() && e.temporaryRecordId.isEmpty() && e.transferTrialIdentitySha256.isEmpty() &&
-                                item.observationSourceSha256.matches(Regex("sha256:[0-9a-f]{64}")))
+                            checkOrdinaryEvent(item, selected)
                             ordinaryItems.add(item)
                         }
                         offset = page.offset + page.itemsCount; token = page.nextPageToken
@@ -1442,9 +1447,13 @@ class AndroidScopedPublicLearningInstrumentedTest {
                         }
                         val page = wire.read("${row.label}_real_original_raw_page", ExecuteRequest.newBuilder().setReadRuntimeTargetEvidence(request).build()).readRuntimeTargetEvidence
                         check(page.profileId == fixture && page.selectedTarget == selectedTarget && page.configurationRevision == config.configurationRevision && page.offset == offset)
-                        check(page.observationOnly) { "ungranted raw adapter facts must remain observation-only" }
                         if (first == null) first = page else check(page.snapshotId == first!!.snapshotId && page.sourceStateVersion == first!!.sourceStateVersion)
-                        page.itemsList.filter { it.hasDetail() && it.detail.hasRawEvent() }.forEach { events.add(it.detail.rawEvent) }
+                        // An active learning scope for a different target is valid.
+                        // Every row for this ungranted target must be ordinary and inert.
+                        page.itemsList.forEach { item ->
+                            checkOrdinaryEvent(item, selectedTarget)
+                            events.add(item.detail.rawEvent)
+                        }
                         offset = page.offset + page.itemsCount; token = page.nextPageToken
                         check(++pages <= 32 && page.complete == token.isEmpty())
                         if (page.complete) check(offset == page.totalRetainedItems)

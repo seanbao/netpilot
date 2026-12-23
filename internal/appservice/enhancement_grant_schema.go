@@ -7,11 +7,12 @@ import (
 	"fmt"
 )
 
-// Every supported predecessor (12..31) converges through this one transaction.
+// Every supported predecessor (12..32) converges through this one transaction.
 // Current and recovery projections, metadata and later runtime/journal checks
 // commit together. Migration never creates a record or interprets old policy
 // adoption/candidates as consent; only pending desired metadata is added.
 func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDatabaseMetadata, payload []byte) ([]byte, error) {
+	rows := make(targetEvidenceRows)
 	convert := func(old []byte, owner coreStateDatabaseMetadata) ([]byte, error) {
 		var fields map[string]json.RawMessage
 		if validateProfileBackupJSON(old) != nil || json.Unmarshal(old, &fields) != nil || fields == nil {
@@ -42,7 +43,7 @@ func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDataba
 			return nil, err
 		}
 		for _, profile := range business.Profiles {
-			if profile.TransferControls != nil {
+			if owner.stateSchema < previousInlineCacheSQLiteStorageSchema && profile.TransferControls != nil {
 				for _, t := range profile.TransferControls.Paused {
 					if t.Protocol != "tcp" {
 						return nil, errors.New("core state: pre32 projection cannot declare UDP transfer controls")
@@ -53,7 +54,7 @@ func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDataba
 				return nil, errors.New("core state: pre30 projection cannot declare selector overrides")
 			}
 		}
-		if c := business.RuntimeScopedTargetCache; c != nil {
+		if c := business.RuntimeScopedTargetCache; owner.stateSchema < previousInlineCacheSQLiteStorageSchema && c != nil {
 			oldEntries := append([]runtimeEnhancementTargetCacheStoredEntry(nil), c.Entries...)
 			if c.Saved != nil {
 				oldEntries = append(oldEntries, c.Saved.Entries...)
@@ -74,10 +75,10 @@ func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDataba
 		if err := validateCoreStateCandidate(&state, owner.version, coreProfileContentPersisted, false); err != nil {
 			return nil, err
 		}
-		if hasExplicitGrants {
+		if hasExplicitGrants && business.RuntimeScopedTargetCache == nil && (business.RuntimeTargetLearning == nil || len(business.RuntimeTargetLearning.RecentEvents) == 0) {
 			return append([]byte(nil), old...), nil
 		}
-		return encodeCoreBusinessStateV13(coreBusinessStateV13FromState(state))
+		return rows.encode(coreBusinessStateV13FromState(state))
 	}
 	current, err := convert(payload, metadata)
 	if err != nil {
@@ -102,6 +103,9 @@ func migrateCoreStateEnhancementTransaction(tx *sql.Tx, metadata coreStateDataba
 		if _, err := tx.Exec("UPDATE core_state_recovery SET business_payload = ? WHERE singleton = 1", converted); err != nil {
 			return nil, err
 		}
+	}
+	if err := syncTargetEvidence(tx, nil, rows, nil, nil); err != nil {
+		return nil, err
 	}
 	result, err := tx.Exec("UPDATE core_business_state SET payload = ? WHERE singleton = 1", current)
 	if err != nil {

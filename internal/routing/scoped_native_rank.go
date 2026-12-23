@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -48,17 +49,60 @@ type ScopedNativeRankHealth struct {
 	Health   PathHealth // Path must be zero; ContextID/evidence are not rewritten.
 }
 
+// A live reply preference may only retain the measured endpoint
+// against the exact stalled peer. Never displace a third winner.
+type scopedShortPath struct {
+	path      BoundPathRef
+	against   *BoundPathRef
+	source    *BoundPathRef // Serving path whose slow response paid for discovery.
+	timeoutAt int64
+	quiet     []BoundPathRef // Serial fallback order only. No score or health change.
+}
+
+// Per-decision hints on already admitted paths. None of these may change
+// the shared policy, the candidate set or the applicable authorization.
+type scopedRankOptions struct {
+	fastOpening   bool
+	quicOpening   bool
+	interaction   *scopedShortPath
+	originalGroup []BoundPathRef
+	protocol      TargetProtocol
+	tie           *scopedShortPath // UDP original, or the pair from a completed first TCP trial.
+	short         *scopedShortPath
+	challengers   []BoundPathRef
+}
+
 type ScopedNativeRankInput struct {
+	// Reserved by the bounded, target-local opening batch. This may only
+	// shorten an existing authorized MATCH TCP handshake, never add one.
+	FastOpening bool
+	// An independently qualified, exact-target comparison with the current
+	// original. A sibling hint can only reorder BackupChallengers.
+	InteractionWinner        string
+	InteractionAgainst       string // The other branch in this exact comparison.
+	FirstTrialWinner         string // Only breaks an otherwise equal TCP score with FirstTrialAgainst.
+	FirstTrialAgainst        string
+	PostHelloAgainst         string
 	ShortExplorationIdentity string
-	SpeedPriors              []SpeedPriorPair
-	NowUnixMS                int64
-	ValidUntilUnixMS         int64 // Fixed admitted scope/branch deadline, never renewed here.
-	Network                  NetworkContext
-	MatchKey                 RouteMatchKey
-	ColdOriginalIdentity     string
-	OriginalGroup            []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
-	// Set only for an actual MATCH occurrence with proxy-to-DIRECT consent.
-	ProfileFallbackProtocol      TargetProtocol
+	// A live MATCH,DIRECT comparison can put the waiting paths last if
+	// its selected standby fails before sending any application data.
+	QuietFallbackLast      []string
+	ShortExplorationSource string   // Optional restriction on a live TCP measurement.
+	ShortTimeoutAtUnixMS   int64    // Exact dial-timeout receipt for a single authorized review.
+	BackupChallengers      []string // Authorized MATCH siblings or backups for TLS comparison, or a cold UDP tie.
+	SpeedPriors            []SpeedPriorPair
+	NowUnixMS              int64
+	ValidUntilUnixMS       int64 // Fixed admitted scope/branch deadline, never renewed here.
+	Network                NetworkContext
+	MatchKey               RouteMatchKey
+	ColdOriginalIdentity   string
+	OriginalGroup          []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
+	// Set only for an actual MATCH occurrence with consent to compare directions.
+	ProfileFallbackProtocol TargetProtocol
+	// The native parser identified an Initial, before any packet is sent.
+	// Only an unmeasured backup tie may change. No packet repeat authority.
+	QUICOpening                  bool
+	UDPOriginalIdentity          string // Warm tie only. Never a cold preference or a fixed path.
 	Health                       []ScopedNativeRankHealth
 	HealthObservedAtUnixMS       int64
 	HealthValidUntilUnixMS       int64
@@ -153,7 +197,18 @@ func prepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavio
 	spec := behavior
 	spec.SchemaVersion, spec.ProfileIdentity, spec.GraphGeneration = CanonicalPolicySchemaVersion, profile, generation
 	spec.AllowedPaths, spec.ForbiddenPaths = allowed, []BoundPathRef{}
-	spec.PreferenceOrder = append([]BoundPathRef{}, allowed...)
+	spec.PreferenceOrder = slices.Clone(allowed)
+	// The capture-local graph is canonically sorted, with DIRECT first.
+	// Do not turn this representation into a direct-first user preference.
+	// Project only the explicitly ordered directions on an availability-only
+	// policy. No global path name or ungranted node enters the scoped graph.
+	order := behavior.PreferenceOrder
+	if allowDirect && allowProxy && behavior.Weights == (PolicyWeights{Availability: PolicyWeightScale}) &&
+		len(order) > 1 && order[0].Type != PathTypeDirect && slices.ContainsFunc(order, func(v BoundPathRef) bool { return v.Type == PathTypeDirect }) {
+		direct := spec.PreferenceOrder[0]
+		copy(spec.PreferenceOrder, spec.PreferenceOrder[1:])
+		spec.PreferenceOrder[len(spec.PreferenceOrder)-1] = direct
+	}
 	spec.AdaptiveScope, spec.EnforcementMode = AdaptiveScopeAllRules, RouteEnforcementEnforce
 	spec.MaxParallelAttempts = 1
 	spec.FallbackPermissions = FallbackPermissions{AllowDirect: allowDirect, AllowProxy: allowProxy}
@@ -218,17 +273,98 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		}
 		members = append(members, path)
 	}
-	var short *BoundPathRef
+	var short *scopedShortPath
+	if input.ShortTimeoutAtUnixMS < 0 || input.ShortTimeoutAtUnixMS != 0 && input.ShortExplorationSource == "" {
+		return ScopedNativeRankResult{}, ErrRankFence
+	}
+	if input.PostHelloAgainst != "" || input.ShortExplorationSource != "" {
+		if input.ShortExplorationIdentity == "" || input.ProfileFallbackProtocol != TargetTCP ||
+			input.PostHelloAgainst != "" && input.ShortExplorationSource != "" {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+	}
 	if input.ShortExplorationIdentity != "" {
 		path, ok := r.paths[input.ShortExplorationIdentity]
 		if !ok {
 			return ScopedNativeRankResult{}, ErrRankFence
 		}
-		short = &path
+		short = &scopedShortPath{path: path, timeoutAt: input.ShortTimeoutAtUnixMS}
+		if id := input.ShortExplorationSource; id != "" {
+			source, found := r.paths[id]
+			if !found || source == path {
+				return ScopedNativeRankResult{}, ErrRankFence
+			}
+			short.source = &source
+		}
+		if id := input.PostHelloAgainst; id != "" {
+			other, found := r.paths[id]
+			if !found || other == path {
+				return ScopedNativeRankResult{}, ErrRankFence
+			}
+			short.against = &other
+		}
+	}
+	var challengers []BoundPathRef
+	if len(input.QuietFallbackLast) != 0 {
+		if short == nil || input.ProfileFallbackProtocol != TargetTCP || short.path.Type == PathTypeDirect ||
+			short.against != nil || short.source != nil || len(input.QuietFallbackLast) >= MaxRoutePlanCandidates {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		for i, id := range input.QuietFallbackLast {
+			path, ok := r.paths[id]
+			if !ok || path == short.path || (i == 0) != (path.Type == PathTypeDirect) || slices.Contains(short.quiet, path) {
+				return ScopedNativeRankResult{}, ErrRankFence
+			}
+			short.quiet = append(short.quiet, path)
+		}
+	}
+	for _, id := range input.BackupChallengers {
+		path, ok := r.paths[id]
+		if !ok || path.Type == PathTypeDirect || len(challengers) >= MaxRoutePlanCandidates {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		challengers = append(challengers, path)
+	}
+	opts := scopedRankOptions{originalGroup: members, protocol: input.ProfileFallbackProtocol, short: short, challengers: challengers,
+		fastOpening: input.FastOpening && r.prepared.policy.PrefersInteraction(),
+		quicOpening: input.QUICOpening && cold != nil && input.ProfileFallbackProtocol == TargetUDP && r.prepared.policy.PrefersInteraction()}
+	if id := input.InteractionWinner; id != "" {
+		v, ok := r.paths[id]
+		against := cold
+		if input.InteractionAgainst != "" {
+			peer, found := r.paths[input.InteractionAgainst]
+			if !found || cold == nil && len(input.Health) == 0 || cold != nil && *cold != peer && *cold != v {
+				return ScopedNativeRankResult{}, ErrRankFence
+			}
+			against = &peer
+		}
+		if !ok || against == nil || opts.protocol != TargetTCP || (v.Type == PathTypeDirect) == (against.Type == PathTypeDirect) ||
+			len(input.SpeedPriors) != 0 || short != nil || input.TransferComparison != nil || input.TransferCollectionPreference != nil ||
+			input.TransferTrialPreference != nil || previous != nil || !r.prepared.policy.PrefersInteraction() {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		opts.interaction = &scopedShortPath{path: v, against: against}
+	}
+	if input.FirstTrialWinner != "" || input.FirstTrialAgainst != "" {
+		winner, ok := r.paths[input.FirstTrialWinner]
+		against, found := r.paths[input.FirstTrialAgainst]
+		if !ok || !found || winner == against || opts.protocol != TargetTCP || cold != nil || previous != nil ||
+			opts.interaction != nil || short != nil || len(input.SpeedPriors) != 0 || input.TransferComparison != nil ||
+			input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil || !r.prepared.policy.PrefersInteraction() {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		opts.tie = &scopedShortPath{path: winner, against: &against}
+	}
+	if id := input.UDPOriginalIdentity; id != "" {
+		path, ok := r.paths[id]
+		if !ok || opts.protocol != TargetUDP || cold != nil || len(input.Health) == 0 {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		opts.tie = &scopedShortPath{path: path}
 	}
 	plan, err := rank(RankInput{SpeedPriors: input.SpeedPriors, Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
 		NowUnixMS: input.NowUnixMS, PlanGeneration: r.generation, TransferComparison: input.TransferComparison,
-		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, members, input.ProfileFallbackProtocol, short)
+		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, opts)
 	if err != nil {
 		return ScopedNativeRankResult{}, err
 	}
@@ -254,28 +390,33 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 	return result, nil
 }
 
-// InitialTLSRaceHasShortExchangeLead checks the two actors that would first
-// run in parallel. A third actor can only replace a failed transport.
-func (r ScopedNativeRankResult) InitialTLSRaceHasShortExchangeLead(health []ScopedNativeRankHealth) bool {
+// InitialTLSRaceHasMeasuredLead protects an established lead beyond the
+// handshake on the two actors that would actually race.
+func (r ScopedNativeRankResult) InitialTLSRaceHasMeasuredLead(health []ScopedNativeRankHealth) bool {
 	if len(r.OrderedCandidateIdentities) < 2 {
 		return false
 	}
-	waiting := func(identity string) uint32 {
-		for _, candidate := range health {
-			h := candidate.Health
-			if candidate.Identity == identity && h.hasShortExchangeTiming() {
-				return h.ShortExchangeWaitingP50MS
-			}
+	var pair [2]PathHealth
+	for _, candidate := range health {
+		switch candidate.Identity {
+		case r.OrderedCandidateIdentities[0]:
+			pair[0] = candidate.Health
+		case r.OrderedCandidateIdentities[1]:
+			pair[1] = candidate.Health
 		}
-		return 0
 	}
-	primary := waiting(r.OrderedCandidateIdentities[0])
-	secondary := waiting(r.OrderedCandidateIdentities[1])
-	return primary > 0 && secondary > primary && secondary-primary >= minimumHedgeDelayMS
+	return measuredDeliveryLead(pair[0], pair[1])
 }
 
 // StrongL1 reports an exact decisive comparison at the supplied time. The
 // ticket owner must still verify the original live selection and its fences.
 func (r ScopedNativeRankResult) StrongL1(now int64) bool {
 	return r.strongExactFrom > 0 && now >= r.strongExactFrom && now < r.strongExactUntil
+}
+
+// AllowsTimeoutReview checks only the rank-side state. The scoped
+// learner must also validate the actual timeout and both delivery histories.
+func (h PathHealth) AllowsTimeoutReview(at, now int64) bool {
+	return at > 0 && now-at >= 60_000 && h.State == PathHealthDegraded && h.LastObservedUnixMS == at &&
+		h.ConsecutiveFailures == 1 && h.CircuitOpenUntilUnixMS == 0 && h.EvidenceCount == 0 && h.AvailabilityConfidenceBPS == 0
 }

@@ -42,6 +42,44 @@ class AndroidRuntimeProbeEnvironmentProviderTest {
         assertFalse(environment.allowsActiveProbe)
     }
 
+    @Test
+    fun `automatic comparison requires a live unmetered physical owner and foreground power state`() {
+        val wifi = context(7L, AndroidRoutingNetworkTransport.WIFI, false)
+        var current: AndroidRoutingNetworkContext? = wifi
+        var interactive = true
+        var idle = false
+        var saving = false
+        val gate = AndroidRuntimeProbeEnvironmentProvider({ current }, { interactive }, { idle }, { saving })
+        fun allowed() = gate.backgroundHandshakeAllowed(2L, 7L)
+        assertTrue(allowed())
+        assertFalse(gate.backgroundHandshakeAllowed(1L, 7L))
+        assertFalse(gate.backgroundHandshakeAllowed(2L, 6L))
+        current = wifi.copy(transport = AndroidRoutingNetworkTransport.ETHERNET)
+        assertTrue(allowed())
+        current = wifi.copy(transport = AndroidRoutingNetworkTransport.CELLULAR)
+        assertFalse(allowed())
+        current = wifi.copy(transport = AndroidRoutingNetworkTransport.OTHER)
+        assertFalse(allowed())
+        current = wifi.copy(metered = true)
+        assertFalse(allowed())
+        current = null
+        assertFalse(allowed())
+        current = wifi
+        idle = true
+        assertFalse(allowed())
+        idle = false
+        saving = true
+        assertFalse(allowed())
+        saving = false
+        interactive = false
+        assertFalse(allowed())
+        val switched = AndroidRuntimeProbeEnvironmentProvider({ current }, { true }, { false }, {
+            current = wifi.copy(revision = 8L)
+            false
+        })
+        assertFalse(switched.backgroundHandshakeAllowed(2L, 7L))
+    }
+
     private fun context(
         revision: Long,
         transport: AndroidRoutingNetworkTransport,

@@ -294,8 +294,41 @@ class AndroidPlatformStateAuthoritySqliteDataAccessInstrumentedTest {
             assertEquals(current, access.readAuthority())
             assertEquals(before, rowDigest(db, "host_commands", "logical_id", command.ref.logicalID))
             assertEquals(0L, tableCount(db, "host_history_gc_witnesses"))
-            transaction(db) { AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schema) }
+            transaction(db) {
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schema)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, schema)
+            }
             AndroidPlatformStateSqliteSchema.validate(db, schema)
+        }
+
+    @Test
+    fun v13UpgradeKeepsGrantIndependentUiPreferencesAndRoundTripsStartupOptOut() =
+        SQLiteDatabase.create(null).use { db ->
+            db.execSQL("PRAGMA foreign_keys = ON")
+            val schema = AndroidPlatformStateSqliteSchema.readCanonicalSQL(context)
+            AndroidPlatformStateSqliteSchema.create(
+                db, AndroidPlatformStateSqliteSchema.legacyV13CanonicalSQLForTest(schema),
+            )
+            db.version = 13
+            val access = AndroidPlatformStateAuthoritySqliteDataAccess(db)
+            val original = witnessDeletionFixture().first.copy(
+                preferences = AndroidPlatformPreferences("zh-CN", true, 7, true, "ab".repeat(32)),
+            )
+            transaction(db) {
+                access.insertInitial(AndroidPlatformStateAuthoritySqlRowCodec.encode(original), emptyList())
+            }
+            transaction(db) { AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, schema) }
+            assertEquals(original, access.readAuthority())
+            val disabled = original.copy(
+                host = original.host.copy(version = AndroidHostStateVersion(HOST_LINEAGE, 2)),
+                preferences = original.preferences!!.copy(generation = 8, startupSelfTestDisabled = true),
+            )
+            assertTrue(transaction(db) { updateAuthority(access, original, disabled) })
+            assertEquals(disabled, AndroidPlatformStateAuthoritySqliteDataAccess(db).readAuthority())
+            assertTrue(runCatching {
+                db.execSQL("UPDATE platform_preferences SET startup_self_test_disabled=2")
+            }.isFailure)
+            assertEquals(disabled, access.readAuthority())
         }
 
     @Test
@@ -316,7 +349,10 @@ class AndroidPlatformStateAuthoritySqliteDataAccessInstrumentedTest {
                 access.insertInitial(AndroidPlatformStateAuthoritySqlRowCodec.encode(current), emptyList())
             }
 
-            transaction(db) { AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schema) }
+            transaction(db) {
+                AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schema)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, schema)
+            }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             assertEquals(current, access.readAuthority())
 

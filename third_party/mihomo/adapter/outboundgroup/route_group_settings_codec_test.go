@@ -112,7 +112,8 @@ func TestRouteGroupSettingsCodecMatchesOriginalJSON(t *testing.T) {
 			out.Providers = nil // The old make(..., len(nil)) encoded [] not null.
 		}
 		want := routeGroupSettingsJSONOracle(gb, out, text, text, text, i%3 == 0, algorithm, empty)
-		got := appendRouteGroupSettingsJSON(nil, gb, out, text, text, text, i%3 == 0, algorithm, empty)
+		settings := groupSettings(gb, out, text, text, text, i%3 == 0, algorithm, empty)
+		got := settings.appendJSON(nil, out.Providers)
 		if !bytes.Equal(got, want) {
 			t.Fatalf("settings JSON case %d differs", i)
 		}
@@ -134,7 +135,8 @@ func TestRouteGroupSettingsCodecDistinctFieldsAndBounds(t *testing.T) {
 		t.Helper()
 		want := routeGroupSettingsJSONOracle(gb, out, "strategy", "mode", "selected", true, algorithm, empty)
 		var scratch [1024]byte
-		got := appendRouteGroupSettingsJSON(scratch[:0], gb, out, "strategy", "mode", "selected", true, algorithm, empty)
+		settings := groupSettings(gb, out, "strategy", "mode", "selected", true, algorithm, empty)
+		got := settings.appendJSON(scratch[:0], out.Providers)
 		if !bytes.Equal(got, want) {
 			t.Fatalf("distinct fields %s differ: got %s want %s", label, got, want)
 		}
@@ -253,8 +255,46 @@ func BenchmarkRouteGroupSettingsCodec(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			var scratch [1024]byte
-			encoded := appendRouteGroupSettingsJSON(scratch[:0], gb, out, "manual-select", "selector", "DIRECT", true, algorithm, empty)
+			settings := groupSettings(gb, out, "manual-select", "selector", "DIRECT", true, algorithm, empty)
+			encoded := settings.appendJSON(scratch[:0], out.Providers)
 			_ = sha256.Sum256(encoded)
 		}
 	})
+}
+
+func TestRouteSelectorDigestMatchesOnlyExactSettingsAndOrderedProviderKeys(t *testing.T) {
+	settings := routeGroupSettings{name: "g", kind: C.Selector, mode: "selector", selected: "one", empty: routeMemberIdentity{"DIRECT", C.Direct}}
+	providers := []C.RouteNativeProviderInspection{{Name: "a", Type: "inline", Vehicle: "local"}, {Name: "b", Type: "set", Vehicle: "http"}}
+	m := &routeSettingsDigest{settings: settings, providers: []routeProviderSettings{{"a", "inline", "local"}, {"b", "set", "http"}}}
+	if !m.matches(&settings, providers) || m.matches(&settings, providers[:1]) {
+		t.Fatal("provider key length")
+	}
+	for _, change := range []func(*routeGroupSettings){
+		func(k *routeGroupSettings) { k.disableUDP = true }, func(k *routeGroupSettings) { k.selected = "two" },
+		func(k *routeGroupSettings) { k.algorithm.Tolerance++ }, func(k *routeGroupSettings) { k.empty.name = "different" },
+		func(k *routeGroupSettings) { k.lazy = true }, func(k *routeGroupSettings) { k.interval++ },
+	} {
+		copy := settings
+		change(&copy)
+		if m.matches(&copy, providers) {
+			t.Fatal("changed group reused a digest")
+		}
+	}
+	for _, change := range []func([]C.RouteNativeProviderInspection){
+		func(p []C.RouteNativeProviderInspection) { p[0], p[1] = p[1], p[0] },
+		func(p []C.RouteNativeProviderInspection) { p[0].Name = "b" },
+		func(p []C.RouteNativeProviderInspection) { p[1].Type = "inline" },
+		func(p []C.RouteNativeProviderInspection) { p[1].Vehicle = "file" },
+	} {
+		copy := append([]C.RouteNativeProviderInspection{}, providers...)
+		change(copy)
+		if m.matches(&settings, copy) {
+			t.Fatal("changed provider reused a digest")
+		}
+	}
+	providers[1].Version++
+	providers[1].AuthorityTracked = true
+	if !m.matches(&settings, providers) {
+		t.Fatal("live provider revision entered immutable settings")
+	}
 }

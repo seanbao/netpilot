@@ -296,3 +296,70 @@ func TestGatewayAndUpstreamRevokeVerificationEpochs(t *testing.T) {
 		}
 	}
 }
+
+// A new native owner can publish the same bytes. Its first planning read
+// withdraws the old reference. Do not leave the new session without a plan
+// until the next periodic tick or reuse a prior DNS capture.
+func TestSameConfigurationReloadPublishesCurrentPlanAtReturn(t *testing.T) {
+	if _, err := observeNetwork(); err != nil {
+		t.Skip("requires a desktop underlay")
+	}
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	check := func(previous *pb.RuntimeTargetVerificationContext) *pb.RuntimeTargetVerificationContext {
+		t.Helper()
+		s.host.mu.Lock()
+		defer s.host.mu.Unlock()
+		e := &s.host.engine
+		v := e.network.verification
+		if v == nil || v.Source == nil || v.Source != e.network.source || v.Source.OwnerEpoch != e.epoch || v.Source.ArtifactSha256 != "sha256:"+e.applied.ConfigSha256 || v.ValidUntilUnixMs <= time.Now().UnixMilli() {
+			t.Fatal("no current plan for the active desktop session")
+		}
+		if previous != nil && (v.Source.CaptureId == previous.Source.CaptureId || v.Source.OwnerEpoch == previous.Source.OwnerEpoch) {
+			t.Fatal("previous capture or owner was reused")
+		}
+		return v
+	}
+	v := check(nil)
+	for range 3 {
+		snap := result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot().Durable
+		result(t, c, request(t, 205, &pb.ApplyTunnelPreferencesRequest{SmartRouting: proto.Bool(false),
+			ExpectedPreferencesGeneration: snap.Preferences.Generation, ExpectedTunnel: snap.TunnelLifecycle.Session, ExpectedHostStateVersion: snap.HostStateVersion}))
+		v = check(v)
+	}
+}
+
+func TestDesktopPlanRefreshRequiresFreshReadSignal(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		code  pb.ErrorCode
+		retry bool
+	}{
+		{"build_route_plan_snapshot.catalog_reference", pb.ErrorCode_ERROR_CODE_UNAVAILABLE, true},
+		{"build_route_plan_snapshot.context", pb.ErrorCode_ERROR_CODE_CONFLICT, true},
+		{"build_route_plan_snapshot.catalog_reference", pb.ErrorCode_ERROR_CODE_INTERNAL, false},
+		{"build_route_plan_snapshot.context", pb.ErrorCode_ERROR_CODE_UNAVAILABLE, false},
+		{"build_route_plan_snapshot.scoped_control_busy", pb.ErrorCode_ERROR_CODE_UNAVAILABLE, false},
+		{"unrelated", pb.ErrorCode_ERROR_CODE_CONFLICT, false},
+	} {
+		f := &pb.StructuredError{Code: tc.code, Retryable: true, FieldViolations: []*pb.FieldViolation{{Field: tc.field}}}
+		if staleDesktopPlanRead(f) != tc.retry {
+			t.Fatal(tc)
+		}
+		f.Retryable = false
+		if staleDesktopPlanRead(f) {
+			t.Fatal("non-retryable error")
+		}
+		f.Retryable = true
+		f.Code = pb.ErrorCode_ERROR_CODE_PERMISSION_DENIED
+		if staleDesktopPlanRead(f) {
+			t.Fatal("permission was denied")
+		}
+		f.Code = tc.code
+		f.FieldViolations = append(f.FieldViolations, &pb.FieldViolation{Field: "unrelated"})
+		if staleDesktopPlanRead(f) {
+			t.Fatal("ambiguous error")
+		}
+	}
+}

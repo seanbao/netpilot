@@ -48,11 +48,71 @@ func transferReviewAdverse(c *routing.TargetTransferComparison, sample runtimeTr
 		sample.Path == c.Baseline && rate >= c.CandidateLowerBPS
 }
 
+// The original per-stream comparison can favor the trial while the concurrent
+// baseline held the route. A later, genuinely slow baseline must still be able
+// to lose to that trial. Keep the recorded comparison immutable for replay.
+func splitBaselineHeld(c *routing.TargetTransferComparison, group []runtimeTransferSample) bool {
+	if c == nil || c.CandidateLowerBPS <= c.BaselineUpperBPS {
+		return false
+	}
+	upper := c.BaselineUpperBPS
+	return concurrentTransferCeiling(group, &upper) && upper >= c.CandidateLowerBPS
+}
+
+func reviewSplitSample(c *routing.TargetTransferComparison, s runtimeTransferSample) bool {
+	return s.Path == c.Baseline && transferSampleRate(s) < c.CandidateLowerBPS
+}
+
+// A streak of apparent slowdowns can be one download split between sockets.
+// Recheck the whole burst before retiring a preference. Consume its admission
+// watermark even when discarding it, just like a healthy sample.
+func (r *runtimeTransferReview) observe(c *routing.TargetTransferComparison, s runtimeTransferSample, admitted int64, split bool) {
+	r.LastAdmittedUnixNS, r.LastStreamSHA256 = admitted, s.StreamSHA256
+	if c == nil {
+		r.Samples = append(slices.Clone(r.Samples), runtimeTransferReviewSample{admitted, s})
+		return
+	}
+	var limit uint64
+	switch {
+	case split && s.Path == c.Baseline:
+		limit = c.CandidateLowerBPS
+		if !reviewSplitSample(c, s) {
+			r.Samples = nil
+			return
+		}
+		// Never combine a partial pre-upgrade streak in the other direction.
+		if len(r.Samples) > 0 && !reviewSplitSample(c, r.Samples[0].Sample) {
+			r.Samples = nil
+		}
+	case !transferReviewAdverse(c, s):
+		r.Samples = nil
+		return
+	case s.Path == c.Baseline && c.BaselineLowerBPS > c.CandidateUpperBPS:
+		limit = c.CandidateUpperBPS
+	case s.Path == c.Candidate && c.CandidateLowerBPS > c.BaselineUpperBPS:
+		limit = c.BaselineUpperBPS
+	}
+	r.Samples = append(slices.Clone(r.Samples), runtimeTransferReviewSample{admitted, s})
+	// A faster challenger needs no slowdown check.
+	if limit == 0 || len(r.Samples) != defaultTransferSamplesPerPath {
+		return
+	}
+	var group [defaultTransferSamplesPerPath]runtimeTransferSample
+	for i, v := range r.Samples {
+		group[i] = v.Sample
+	}
+	var upper uint64
+	if concurrentTransferCeiling(group[:], &upper) && upper > limit {
+		r.Samples = nil
+	}
+}
+
 func reviewRuntimeTransferDecision(item runtimeTransferDecision, sample runtimeTransferSample, admitted, now int64) (runtimeTransferDecision, bool) {
 	if item.RetiredAtUnixMS != 0 || sample.TrialIdentitySHA256 != "" || admitted <= 0 {
 		return item, false
 	}
-	c := runtimeTransferOriginalComparison(item, now)
+	var pair runtimeTransferComparedSamples
+	c := runtimeTransferOriginalComparison(item, now, &pair)
 	if !transferReviewHasWinner(c) || sample.Path != c.Baseline && sample.Path != c.Candidate {
 		return item, false
 	}
@@ -70,12 +130,7 @@ func reviewRuntimeTransferDecision(item runtimeTransferDecision, sample runtimeT
 			return item, false
 		}
 	}
-	r.LastAdmittedUnixNS, r.LastStreamSHA256 = admitted, sample.StreamSHA256
-	if transferReviewAdverse(c, sample) {
-		r.Samples = append(slices.Clone(r.Samples), runtimeTransferReviewSample{AdmissionUnixNS: admitted, Sample: sample})
-	} else {
-		r.Samples = nil
-	}
+	r.observe(c, sample, admitted, splitBaselineHeld(c, pair.baseline))
 	item.Reviews = slices.Clone(item.Reviews)
 	if index < 0 {
 		item.Reviews = append(item.Reviews, r)
@@ -105,7 +160,8 @@ func validateRuntimeTransferReviews(item runtimeTransferDecision) error {
 	for _, sample := range item.Samples {
 		originalNow = max(originalNow, sample.ObservedUnixNS/1_000_000)
 	}
-	c := runtimeTransferOriginalComparison(item, originalNow)
+	var pair runtimeTransferComparedSamples
+	c := runtimeTransferOriginalComparison(item, originalNow, &pair)
 	if !transferReviewHasWinner(c) {
 		return bad
 	}
@@ -125,13 +181,18 @@ func validateRuntimeTransferReviews(item runtimeTransferDecision) error {
 			}
 		}
 		var prior runtimeTransferReviewSample
+		// Older releases could only collect the original direction. A
+		// replacement streak must qualify in full under one interpretation.
+		ordinary, split := true, splitBaselineHeld(c, pair.baseline)
 		for i, v := range r.Samples {
 			s := v.Sample
+			ordinary = ordinary && transferReviewAdverse(c, s)
+			split = split && reviewSplitSample(c, s)
 			if s.Path != r.Path || !validConfigurationRevision(s.StreamSHA256) || streams[s.StreamSHA256] || s.TrialIdentitySHA256 != "" ||
 				v.AdmissionUnixNS <= 0 || v.AdmissionUnixNS > s.StartedUnixNS || s.ObservedUnixNS <= s.StartedUnixNS ||
 				!validRuntimeTransferSampleDuration(s) || s.ObservedUnixNS/1_000_000 >= item.ValidUntilUnixMS ||
 				s.DownloadBytes < defaultTransferMinBytes || s.Windows < defaultTransferMinWindows || s.Windows > 8 ||
-				transferSampleRate(s) == 0 || !transferReviewAdverse(c, s) ||
+				transferSampleRate(s) == 0 || !ordinary && !split ||
 				i > 0 && !transferReviewAfter(v.AdmissionUnixNS, s.StreamSHA256, prior.AdmissionUnixNS, prior.Sample.StreamSHA256) {
 				return bad
 			}
@@ -228,6 +289,7 @@ func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64, ca
 	if !transferReviewHasWinner(original) {
 		return nil
 	}
+	reverse := original.CandidateLowerBPS > original.BaselineUpperBPS
 	for _, r := range item.Reviews {
 		if len(r.Samples) != defaultTransferSamplesPerPath {
 			continue
@@ -239,12 +301,15 @@ func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64, ca
 		if r.Path == item.Trial.Candidate {
 			pair.candidate = fresh
 		} else if r.Path == *item.Baseline {
+			if splitBaselineHeld(original, pair.baseline) && reviewSplitSample(original, fresh[0]) {
+				reverse = false
+			}
 			pair.baseline = fresh
 		}
 	}
 	// Put the previous winner first. Rank still requires the other path to
 	// clear the full switch margin against the updated samples.
-	if original.CandidateLowerBPS > original.BaselineUpperBPS {
+	if reverse {
 		pair.baseline, pair.candidate = pair.candidate, pair.baseline
 	}
 	comparison := runtimeTransferSamplesComparison(item.Binding, pair.baseline[0].Path, pair.candidate[0].Path,

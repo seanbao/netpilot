@@ -24,6 +24,65 @@ class _GrantReads extends Fake implements EnhancementGrantClientPort {
 }
 
 void main() {
+  testWidgets('configuration review never grants the new app an old permission',
+      (tester) async {
+    final client = _GrantReads();
+    Future<void> show(String revision) => tester.pumpWidget(MaterialApp(
+          home: RoutingGrantReader(
+              client: client,
+              profileId: 'p',
+              configurationRevision: revision,
+              child: Builder(builder: (context) {
+                final status = RoutingGrantStatus.maybeOf(context)!;
+                return Text([
+                  status.active?.length,
+                  status.reviewCount,
+                  status.needsFullReview
+                ].join('/'));
+              })),
+        ));
+    pb.EnhancementGrantSlot pending([String kind = 'target']) => savedSlot(
+        record(kind)..source.configurationRevision = 'old', 'needs_review')
+      ..reason = 'configuration_changed';
+    await show('current');
+    client.reads.single.complete(pb.ReadEnhancementGrantsResponse(
+        profileId: 'p',
+        configurationRevision: 'current',
+        slots: [
+          pending(),
+          pending()..record.source.profileId = 'unrelated',
+          pending()..record.expiresAtUnixMs = Int64.ONE,
+          pending()..record.origin = 'import',
+          pending()..desiredState = 'revoked',
+          pending()..desiredState = 'expired',
+          pending()..reason = 'unrelated',
+        ]));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1/true'), findsOneWidget);
+    await show('next');
+    expect(find.text('null/0/false'), findsOneWidget);
+    final match = pending('rule');
+    match.record.scope.rule
+      ..kind = 'MATCH'
+      ..ruleSpace = 'main'
+      ..value = ''
+      ..originalAdapter = 'Proxy';
+    match.record.permissions = pb.EnhancementGrantPermissions(
+        withinOriginalGroup: false,
+        hedge: false,
+        activeProbe: false,
+        directToProxy: false,
+        proxyToDirect: true);
+    client.reads.last.complete(pb.ReadEnhancementGrantsResponse(
+        profileId: 'p', configurationRevision: 'next', slots: [match]));
+    await tester.pumpAndSettle();
+    expect(find.text('0/1/false'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 20));
+    client.reads.last.completeError(StateError('unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.text('null/0/false'), findsOneWidget);
+  });
+
   testWidgets(
       'only explicitly confirmed current slots reach the routing status',
       (tester) async {

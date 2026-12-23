@@ -30,7 +30,7 @@ func (s *Service) refreshRuntimeScopedExecutionMetadata(ctx context.Context, pro
 	started := sampleRuntimeEnhancementControlClockLocked(store, clock)
 	accepted := store.runtimeCatalogAccepted
 	version := store.versionLocked()
-	config, err := runtimeTargetConfigLocked(store, profile, started.at.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, profile, started.at.UnixMilli())
 	if err != nil || store.durabilityUncertain || accepted == nil || accepted.Reader == nil ||
 		started.at.UnixMilli() <= 0 || started.at.UnixMilli() < started.floor ||
 		accepted.CaptureID != catalogID || accepted.Publication != publication ||
@@ -82,7 +82,7 @@ func (s *Service) refreshRuntimeScopedExecutionMetadata(ctx context.Context, pro
 		return err
 	}
 	now := clock()
-	current, err := runtimeTargetConfigLocked(store, profile, now.UnixMilli())
+	current, err := runtimeBindingConfigLocked(store, profile, now.UnixMilli())
 	if err != nil || ctx.Err() != nil || store.durabilityUncertain || now.Before(finished) || now.UnixMilli() >= capture.ValidUntilUnixMS ||
 		now.UnixMilli() < runtimeEnhancementAuthorityClockFloorLocked(store) ||
 		runtimeEnhancementAuthorityClockEpochLocked(store) != started.epoch || store.versionLocked().Lineage != version.Lineage ||

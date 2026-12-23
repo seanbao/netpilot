@@ -6,6 +6,7 @@ import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../diagnostics/runtime_attention.dart';
 import '../diagnostics/runtime_apply_status.dart';
+import '../diagnostics/start_network_guidance.dart';
 import '../diagnostics/tunnel_attention.dart';
 import '../diagnostics/tunnel_status_summary.dart';
 import '../diagnostics/value_formatters.dart';
@@ -23,6 +24,14 @@ String connectionStatusLabel(
 }) {
   if (statusReadUnconfirmed) return t.connectionStatusUnconfirmed;
   if (preparing) return t.preparingConnection;
+  if (!stopInProgress && !t.isDesktop) {
+    if (status.currentStartStage == 'vpn_start_stage=waiting_for_underlay') {
+      return t.isZh ? '等待网络' : 'Waiting for network';
+    }
+    if (status.lastStartNetworkIssue != null) {
+      return t.isZh ? '未能连接' : 'Couldn’t connect';
+    }
+  }
   if (status.lifecycle.state == TunnelLifecycleStateView.stopping) {
     return tunnelStopAwaitingReconciliation(status,
             stopInProgress: stopInProgress)
@@ -105,12 +114,14 @@ class TunnelStatusPanel extends StatelessWidget {
     final t = context.t;
     final colors = Theme.of(context).colorScheme;
     final summary = tunnelStatusSummary(status, healthState: healthState);
+    final networkIssue = t.isDesktop ? null : status.lastStartNetworkIssue;
     final statusLabel = summary.state == TunnelLifecycleStateView.stopping
         ? connectionStatusLabel(t, status)
         : t.statusLabel(summary.state.wireName);
-    final statusText = summary.message.isEmpty
-        ? statusLabel
-        : '$statusLabel: ${t.statusMessage(summary.message)}';
+    final statusText = networkIssue?.title(t) ??
+        (summary.message.isEmpty
+            ? statusLabel
+            : '$statusLabel: ${t.statusMessage(summary.message)}');
     final runtimeApply = runtimeApplyPresentation(
       outcome: status.lifecycle.artifactApply,
     );
@@ -153,7 +164,8 @@ class TunnelStatusPanel extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    _runtimeApplyText(t, runtimeApply),
+                    networkIssue?.reason(t) ??
+                        _runtimeApplyText(t, runtimeApply),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: runtimeApply.state ==
                                   RuntimeApplyPresentationState.failed
@@ -212,6 +224,7 @@ class TunnelDiagnosticsMetrics extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final networkIssue = t.isDesktop ? null : status.lastStartNetworkIssue;
     final items = tunnelDiagnosticMetrics(
       status: status,
       hostDiagnostics: hostDiagnostics,
@@ -221,7 +234,10 @@ class TunnelDiagnosticsMetrics extends StatelessWidget {
         .map(
           (metric) => Metric(
             label: _tunnelMetricLabel(t, metric.key),
-            value: _tunnelMetricValue(t, metric.value),
+            value: metric.key == TunnelDiagnosticMetricKey.lastError &&
+                    networkIssue != null
+                ? networkIssue.reason(t)
+                : _tunnelMetricValue(t, metric.value),
           ),
         )
         .toList();

@@ -53,11 +53,7 @@ func profileConfigurationRevision(state stateFile, profileID, lineage string) (s
 }
 
 func validConfigurationRevision(value string) bool {
-	if len(value) != len("sha256:")+sha256.Size*2 || value[:7] != "sha256:" {
-		return false
-	}
-	decoded, err := hex.DecodeString(value[7:])
-	return err == nil && hex.EncodeToString(decoded) == value[7:]
+	return model.ValidSHA256(value)
 }
 
 // An omitted fence preserves the existing protocol for old clients. New

@@ -40,6 +40,7 @@ class OrdinaryHost extends Grants {
   OrdinaryHost(this.rows);
   final List<pb.EnhancementGrantRuleChoice> rows;
   bool changeBetweenPages = false, customPermission = false;
+  int otherGroupSize = 2;
   Completer<void>? desiredGate;
   final offsets = <int>[];
   @override
@@ -47,6 +48,12 @@ class OrdinaryHost extends Grants {
       pb.ReadEnhancementGrantChoicesRequest q) async {
     if (q.kind == groups) {
       final all = await super.choices(q);
+      // Use native selectors. Ordinary fixture groups have a single exit
+      // unless a test supplies siblings or a full failover catalog.
+      for (final group in all.groups) {
+        group.selectionMode = 'selector';
+        group.effectiveMemberCount = group.name == 'Other' ? otherGroupSize : 1;
+      }
       final end = math.min(q.offset + q.limit, all.groups.length);
       return all.deepCopy()
         ..groups.clear()
@@ -92,6 +99,7 @@ class OrdinaryHost extends Grants {
         directToProxy: q.permissions.directToProxy,
         proxyToDirect: q.permissions.proxyToDirect,
         activeProbe: q.permissions.activeProbe,
+        backgroundHandshake: q.permissions.backgroundHandshake ? true : null,
         hedge: q.permissions.hedge,
         otherGroups: q.permissions.otherGroupNames.map((n) =>
             pb.EnhancementGrantGroupBinding(
@@ -118,6 +126,24 @@ class OrdinaryHost extends Grants {
               hedge: false);
     }
     return v;
+  }
+}
+
+class _MatchAndGroupHost extends OrdinaryHost {
+  _MatchAndGroupHost(super.rows);
+
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profile) async {
+    final response = await super.read(profile);
+    final slot = response.slots.single;
+    final group = pb.EnhancementGrantGroupBinding(
+        name: 'Review', semanticSha256: h(), memberSetSha256: h('3'));
+    slot.record.scope.rule.originalGroup = group;
+    response.slots.add(slot.deepCopy()
+      ..scopeSha256 = h('2')
+      ..record.recordId = 'egr1:${'a' * 32}'
+      ..record.scope = pb.EnhancementGrantScope(group: group.deepCopy()));
+    return response;
   }
 }
 
@@ -164,13 +190,105 @@ class _AdmissionHost extends OrdinaryHost {
 }
 
 void main() {
+  testWidgets('the simple revoke action only describes the MATCH grant',
+      (t) async {
+    final host = _MatchAndGroupHost([rule(0, kind: 'Match')])..saved = true;
+    await show(t, host, ordinaryTraffic: true);
+    expect(find.textContaining('「Review」的组授权仍保留'), findsOneWidget);
+    expect(find.text('撤销其余流量授权'), findsOneWidget);
+    expect(host.sends, 0);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('daily rule removal warns about group coverage until reselected',
+      (t) async {
+    final host = _MatchAndGroupHost([rule(0), rule(1, kind: 'Match')])
+      ..saved = true;
+    await show(t, host, ordinaryTraffic: true, viewport: const Size(360, 780));
+    final toggle = find.byKey(const ValueKey('daily-rule-1'));
+    final notice = find.byKey(const Key('daily-revoke-notice'));
+    expect(notice, findsNothing);
+    await t.ensureVisible(toggle);
+    await t.pumpAndSettle();
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(notice).data, contains('其中 1 条仍有组授权'));
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(notice, findsNothing);
+    expect(host.sends, 0);
+    expect(t.takeException(), isNull);
+  });
+
+  for (final changed in [false, true]) {
+    testWidgets(
+        'actual MATCH chooses a named backup before preview, changed=$changed',
+        (t) async {
+      final host = OrdinaryHost([
+        ...List.generate(36, (i) => rule(i)),
+        rule(36, kind: 'Match', exit: 'DIRECT')
+      ])
+        ..includeOtherGroup = true
+        ..otherGroupSize = 5;
+      var generation = 1;
+      host.actualCoreGeneration = () => generation;
+      if (changed) {
+        host.onVersionConflict = () {
+          host.otherGroupSelection = 'replacement';
+        };
+      }
+      await show(t, host,
+          configGeneration: () => generation,
+          viewport: changed ? const Size(385, 765) : const Size(845, 792));
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.text('实际规则'));
+      await tap(find.byKey(const Key('grant-rule-last')));
+      expect(host.offsets, [0, 32]);
+      expect(host.previews, 0);
+      await tap(find.byKey(const Key('grant-rule-previous')));
+      await tap(find.byKey(const Key('grant-rule-last')));
+      expect(host.offsets, [0, 32, 0, 32]);
+      await tap(find.text('其余流量'));
+      final preview = find.byKey(const Key('grant-quick-preview-fastest'));
+      await tap(preview);
+      expect(host.previews, 0);
+      expect(find.text('选择备用代理组'), findsOneWidget);
+      expect(find.text('5 个成员'), findsOneWidget);
+      expect(find.text('1 个成员'), findsOneWidget);
+      // No implicit first-group choice on dismissal.
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(host.previews, 0);
+      await tap(preview);
+      generation = 2;
+      await tap(find.text('Other'));
+      expect(host.previewGenerations, changed ? [1] : [1, 2]);
+      expect(host.lastPreview!.rule.bindingOrdinal, 36);
+      expect(host.lastPreview!.permissions.otherGroupNames, ['Other']);
+      expect(host.lastPreview!.permissions.directToProxy, isTrue);
+      expect(host.lastPreview!.permissions.activeProbe, isFalse);
+      expect(host.prepares + host.sends, 0);
+      expect(find.byKey(const Key('grant-review-sheet')),
+          changed ? findsNothing : findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+
   test('reread cannot silently assign a different proxy to a DIRECT draft', () {
     final identity =
         (profileId: 'p', configurationRevision: h(), catalogIdentity: h());
     final draft = DailyRuleDraft(identity)
-        .chooseBackup('Selected')
         .chooseRule(2, selected: true, saved: false, slot: null)
+        .chooseBackup('Selected', racingDefault: 2)
         .chooseRule(1, selected: true, saved: false, slot: null);
+    expect(draft.racingDefault, 2);
+    expect(draft.chooseBackup('Another').racingDefault, isNull);
     final restored = draft.reconcile(
         currentSource: identity,
         slots: const {},
@@ -180,6 +298,7 @@ void main() {
         groups: ['Remaining']);
     expect(restored.conflicts, 1);
     expect(restored.draft.selection({}), {1});
+    expect(restored.draft.racingDefault, isNull);
   });
 
   testWidgets('restore rereads and revokes only the recorded permission',
@@ -471,17 +590,42 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
   for (final selected in ['DIRECT', 'REJECT']) {
-    testWidgets('direct backup skips a group currently using $selected',
+    testWidgets('direct backup skips a group containing only $selected',
         (t) async {
       final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
         ..includeOtherGroup = true
+        ..otherGroupSize = 1
         ..otherGroupSelection = selected;
       await show(t, host, ordinaryTraffic: true);
       expect(host.previews, 1);
       expect(host.lastPreview!.permissions.otherGroupNames, ['Proxy']);
       expect(host.sends, 0);
     });
+
+    testWidgets('direct backup includes siblings of $selected', (t) async {
+      final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+        ..includeOtherGroup = true
+        ..otherGroupSelection = selected;
+      await show(t, host, ordinaryTraffic: true);
+      expect(host.previews, 0);
+      await t.tap(find.byKey(const Key('ordinary-routing-backup')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('backup-group-Other')));
+      await t.pumpAndSettle();
+      expect(host.lastPreview!.permissions.otherGroupNames, ['Other']);
+      expect(host.lastPreview!.permissions.hedge, isFalse);
+      expect(host.sends, 0);
+    });
   }
+
+  testWidgets('a backup group over the native limit is not offered', (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+      ..includeOtherGroup = true
+      ..otherGroupSize = 65;
+    await show(t, host, ordinaryTraffic: true);
+    expect(host.lastPreview!.permissions.otherGroupNames, ['Proxy']);
+    expect(host.sends, 0);
+  });
 
   for (final failures in [1, 2]) {
     testWidgets('group conflicts share one rule catalog retry ($failures)',
@@ -509,17 +653,56 @@ void main() {
       ..includeOtherGroup = true;
     await show(t, host, ordinaryTraffic: true);
     expect(host.previews, 0);
+    expect(find.textContaining('逐步比较直连和组内所有可用节点'), findsOneWidget);
     await t.tap(find.byKey(const Key('ordinary-routing-backup')));
     await t.pumpAndSettle();
+    expect(find.textContaining('参与握手的代理可见连接目标'), findsOneWidget);
     await t.tap(find.text('Other').last);
     await t.pumpAndSettle();
     expect(host.sends, 0);
     expect(host.lastPreview!.permissions.otherGroupNames, ['Other']);
     expect(host.lastPreview!.permissions.directToProxy, true);
     expect(host.lastPreview!.permissions.proxyToDirect, false);
+    expect(host.lastPreview!.permissions.hedge, false);
     await t.tap(find.byKey(const Key('ordinary-routing-enable')));
     await t.pumpAndSettle();
     expect(host.sends, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('DIRECT setup re-previews consent for the chosen group only',
+      (t) async {
+    final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+      ..includeOtherGroup = true;
+    await show(t, host, ordinaryTraffic: true);
+    final backup = find.byKey(const Key('ordinary-routing-backup'));
+    final race = find.byKey(const Key('ordinary-direct-race'));
+    Future<void> tap(Finder widget) async {
+      await t.ensureVisible(widget);
+      await t.pumpAndSettle();
+      await t.tap(widget.hitTestable());
+      await t.pumpAndSettle();
+    }
+
+    expect(race, findsNothing);
+    await tap(backup);
+    await tap(find.byKey(const Key('backup-group-Other')));
+    expect(host.lastPreview!.permissions.hedge, isFalse);
+    await tap(race);
+    expect(host.lastPreview!.permissions.hedge, isTrue);
+    await tap(backup);
+    await tap(find.byKey(const Key('backup-group-Proxy')));
+    expect(host.lastPreview!.permissions.hedge, isFalse);
+    expect(t.widget<SwitchListTile>(race).value, isFalse);
+    await tap(race);
+    final p = host.lastPreview!.permissions;
+    expect(p.hedge && p.directToProxy, isTrue);
+    expect(p.withinOriginalGroup || p.proxyToDirect || p.activeProbe, isFalse);
+    expect(p.otherGroupNames, ['Proxy']);
+    expect(host.sends, 0);
+    await tap(find.byKey(const Key('ordinary-routing-enable')));
+    expect(host.sends, 1);
+    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

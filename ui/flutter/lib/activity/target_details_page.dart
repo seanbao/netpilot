@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'daily_match_card.dart';
@@ -185,6 +187,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   String text(String zh, String en) => targetText(context, zh, en);
 
   late final VoidCallback _cancelInitialRead;
+  late final VoidCallback _stopResume;
   bool _waitingForEntrance = true;
 
   @override
@@ -194,6 +197,14 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     _lastDailyCatalog = _dailyCatalog;
     widget.authority?.addListener(_authorityChanged);
     widget.targetOperations?.addListener(_targetOperationChanged);
+    _stopResume = observeHistoryResume(context, () {
+      if (!_loading &&
+          !_loadingMore &&
+          !_scopedLoading &&
+          !_scopedLoadingMore) {
+        unawaited(_load());
+      }
+    });
     _cancelInitialRead = runAfterRouteTransition(context, () {
       setState(() => _waitingForEntrance = false);
       _load();
@@ -243,6 +254,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
 
   @override
   void dispose() {
+    _stopResume();
     _cancelInitialRead();
     widget.authority?.removeListener(_authorityChanged);
     widget.targetOperations?.removeListener(_targetOperationChanged);
@@ -1081,7 +1093,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         scopedVisit.source.publication.ownerEpoch == source.ownerEpoch &&
         scopedVisit.source.publication.artifactSha256 == source.artifactSha256;
     final matchedEvent = latest.event;
-    final matchedSource = ownedVisit ? scopedVisit.source : null;
+    final matchedSource =
+        ownedVisit && !latest.ambiguous ? scopedVisit.source : null;
     final matchedRuleFallback = matchedEvent != null &&
             matchedEvent.ruleType.isNotEmpty
         ? MatchedRuleLine(
@@ -1534,8 +1547,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                                         icon: const Icon(
                                             Icons.alt_route_rounded,
                                             size: 17),
-                                        label: Text(
-                                            text('选线授权', 'Routing permission')),
+                                        label: Text(text(
+                                            '换线授权', 'Rerouting permissions')),
                                       ),
                                     if (widget.targetOperations
                                             ?.enhancementCacheClient !=
@@ -2092,6 +2105,9 @@ Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
                       adoption.adapterChain.lastOrNull ==
                           entry.source.originalAdapter =>
                 'original_rule_preferred',
+              'interaction_history_preferred' ||
+              'post_hello_reply_preferred' when hasObservedRoute(adoption) =>
+                adoption.selection.rankBasis,
               'short_connection_exploration'
                   when sampledNewConnection(entry, adoption) =>
                 'short_connection_exploration',
@@ -2144,6 +2160,7 @@ Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
 typedef _TargetVisit = ({
   int at,
   bool ambiguous,
+  List<String>? sharedExit,
   TargetRawEventView? event,
   pb.RuntimeEnhancementTargetCacheEntry? entry,
   _ScopedRoutingDecision? decision,
@@ -2172,17 +2189,49 @@ _TargetVisit _latestTargetVisit(List<TargetRawEventView> visits,
                   _ordinaryObservedUnixMs(row) == eventTime &&
                   (row.ownerEpoch != event.ownerEpoch ||
                       row.attemptId != event.attemptId)));
+  // Chrome can close multiple sockets in the same millisecond. Retain
+  // only the common exit, never a particular winner, rule, score or rate.
+  final shared = useScoped &&
+      ambiguous &&
+      latest != null &&
+      latest.$2.candidate.isNotEmpty &&
+      latest.$2.chain.isNotEmpty &&
+      decisions.takeWhile((row) => row.$2.at == scopedTime).every((row) =>
+          identical(row.$1, latest.$1) &&
+          row.$2.attempt.isNotEmpty &&
+          row.$2.confirmed &&
+          row.$2.candidate == latest.$2.candidate &&
+          listEquals(row.$2.chain, latest.$2.chain));
   return (
     at: useScoped ? scopedTime : eventTime,
     ambiguous: ambiguous,
+    sharedExit: shared ? latest.$2.chain : null,
     event: ambiguous || useScoped ? null : event,
-    entry: !ambiguous && useScoped ? latest?.$1 : null,
+    entry: shared || !ambiguous && useScoped ? latest?.$1 : null,
     decision: !ambiguous && useScoped ? latest?.$2 : null,
   );
 }
 
+/// The list and detail must agree about which attempt actually used
+/// this exit. For a tie all observed exits must agree in the same entry.
+String? lastRecordedTargetExit(
+    BuildContext context, List<pb.RuntimeEnhancementTargetCacheEntry> entries) {
+  final latest = _latestTargetVisit(const [], entries);
+  if (latest.sharedExit case final chain?) {
+    return targetRouteChain(context, chain);
+  }
+  final decision = latest.decision;
+  if (decision == null || !decision.confirmed || decision.chain.isEmpty) {
+    return null;
+  }
+  return targetRouteChain(context, decision.chain);
+}
+
 String? _visitPath(BuildContext context, _TargetVisit visit,
     {required bool ownedVisit}) {
+  if (ownedVisit && visit.sharedExit != null) {
+    return targetRouteChain(context, visit.sharedExit!);
+  }
   final decision = ownedVisit ? visit.decision : null;
   if (decision != null) {
     if (decision.chain.isNotEmpty) {

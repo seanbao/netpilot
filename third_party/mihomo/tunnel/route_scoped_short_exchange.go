@@ -17,10 +17,12 @@ import (
 type scopedShortExchange struct {
 	mu                         sync.Mutex
 	reading, writing, rejected atomic.Bool
+	readSince                  atomic.Int64
 	wait, lastDown, lastUp     time.Time
 	active                     time.Duration
 	replies, encryptedRecords  int
 	eof                        bool
+	responseAfterWrite         bool
 	// The TLS offer carries only handshake negotiation fields. Release it on the
 	// first complete ServerHello, or after the one allowed HelloRetryRequest.
 	offer       *tlsHelloOffer
@@ -42,10 +44,14 @@ func singleStreamClientHello(b []byte) *tlsHelloOffer {
 }
 
 func singleRecordClientHello(b []byte) *tlsHelloOffer {
+	return singleRecordClientHelloForName(b, "")
+}
+
+func singleRecordClientHelloForName(b []byte, observedName string) *tlsHelloOffer {
 	if len(b) < 6 || len(b) > maxClientHelloRecord || b[0] != 22 || b[1] != 3 || b[2] < 1 || b[2] > 3 || int(binary.BigEndian.Uint16(b[3:])) != len(b)-5 {
 		return nil
 	}
-	offer, ok := parseScopedClientHello(b[5:])
+	offer, ok := parseScopedClientHelloForName(b[5:], observedName)
 	if !ok {
 		return nil
 	}
@@ -206,6 +212,7 @@ func (x *scopedShortExchange) finishWrite(start, at time.Time, wire []byte, err 
 		return
 	}
 	x.encryptedRecords += records
+	x.responseAfterWrite = false
 	last := x.lastDown
 	if last.IsZero() {
 		last = first.finished
@@ -225,6 +232,7 @@ func (x *scopedShortExchange) finishRead(start, at time.Time, n int, err error, 
 		return
 	}
 	defer x.reading.Store(false)
+	defer x.readSince.Store(0)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -248,6 +256,7 @@ func (x *scopedShortExchange) finishRead(start, at time.Time, n int, err error, 
 			if !x.wait.IsZero() {
 				ref = x.wait
 				x.replies++
+				x.responseAfterWrite = x.encryptedRecords >= 2 && n >= 128
 			}
 			if ref.IsZero() || at.Before(ref) || start.Sub(ref) > responseStartPromptLimit || x.replies > 8 {
 				x.rejected.Store(true)
@@ -288,22 +297,29 @@ func shortExchangeTLSRecords(wire []byte) (int, bool) {
 	return n, true
 }
 
-func (c *routeScopedTCPConn) captureShortExchangeWaiting(closed time.Time) time.Duration {
+func (c *routeScopedTCPConn) captureShortExchange(closed time.Time, trial bool) (time.Duration, bool) {
 	raw := c.flow.responseWaiting.Load()
-	if raw == nil || raw.conn != c || !c.peerEOF.Load() || c.ongoingWrites.Load() != 0 || c.transferIOFailed.Load() ||
+	if raw == nil || raw.conn != c || !trial && !c.peerEOF.Load() || c.ongoingWrites.Load() != 0 || c.transferIOFailed() ||
 		c.upload.Load() > 256<<10 || c.download.Load() > 256<<10 || closed.Sub(raw.started) > 30*time.Second || closed.Sub(raw.finished) > 3*time.Second {
-		return 0
+		return 0, false
 	}
 	x := c.shortExchange.Load()
 	if x == nil || !x.mu.TryLock() {
-		return 0
+		return 0, false
 	}
 	defer x.mu.Unlock()
-	if x.rejected.Load() || x.reading.Load() || x.writing.Load() || !x.eof || x.replies == 0 || x.encryptedRecords < 2 || x.expectRetry || !x.retrySent.IsZero() || !x.wait.IsZero() ||
+	if x.rejected.Load() || x.writing.Load() || x.replies == 0 || x.encryptedRecords < 2 || x.expectRetry || !x.retrySent.IsZero() || !x.wait.IsZero() ||
 		x.active <= 0 || x.lastDown.IsZero() || x.lastDown.After(closed) {
-		return 0
+		return 0, false
 	}
-	return raw.finished.Sub(raw.started) + x.active
+	// A local close can beat the peer FIN after a complete response read.
+	// This weaker receipt is usable only by the original measured comparison.
+	// It cannot supply an exchange duration or a successful application result.
+	reply := trial && x.responseAfterWrite && x.lastDown.After(x.lastUp) && closed.Sub(raw.started) <= 2*time.Second
+	if x.reading.Load() || !x.eof || !c.peerEOF.Load() {
+		return 0, reply
+	}
+	return raw.finished.Sub(raw.started) + x.active, reply
 }
 
 func (o *RouteScopedTCPOutcome) ShortExchangeWaiting() (time.Duration, bool) {

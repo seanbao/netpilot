@@ -39,89 +39,114 @@ class AndroidActivityAsyncOwnerTest {
 
     @Test
     fun `running timeout fences late completion and replacement lane remains usable`() {
-        val owner = owner(
-            name = "activity-async-running-timeout",
+        val deadlines = AndroidActivityTestDeadlines()
+        val owner = AndroidActivityAsyncOwner(
+            startTimeoutMs = 200L,
+            deadlines = deadlines,
+            elapsedMs = deadlines::now,
+            ownerName = "activity-async-running-timeout",
             runningTimeoutMs = 30L,
         )
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val firstTerminal = TerminalCapture()
-        val first = owner.admit(
-            subjectGeneration = 3L,
-            name = "blocked-delegate",
-            onTerminal = firstTerminal::capture,
-            action = {
-                entered.countDown()
-                awaitIgnoringInterrupts(release)
-            },
-        )
-        assertTrue(first is AndroidActivityAsyncAdmission.Accepted)
-        assertTrue(entered.await(1, TimeUnit.SECONDS))
+        try {
+            val firstTerminal = TerminalCapture()
+            val first = owner.admit(
+                subjectGeneration = 3L,
+                name = "blocked-delegate",
+                onTerminal = firstTerminal::capture,
+                action = {
+                    entered.countDown()
+                    awaitIgnoringInterrupts(release)
+                },
+            )
+            assertTrue(first is AndroidActivityAsyncAdmission.Accepted)
+            assertTrue(entered.await(1, TimeUnit.SECONDS))
+            deadlines.advanceBy(29L)
+            assertEquals(0L, owner.snapshot().laneRotationCount)
+            deadlines.advanceBy(1L)
 
-        val timedOut = firstTerminal.await()
-        assertEquals(
-            AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
-            timedOut.kind,
-        )
-        assertEquals(AndroidActivityAsyncOwnerState.Open, owner.snapshot().state)
-        assertEquals(1L, owner.snapshot().laneRotationCount)
+            val timedOut = firstTerminal.await()
+            assertEquals(
+                AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
+                timedOut.kind,
+            )
+            assertEquals(AndroidActivityAsyncOwnerState.Open, owner.snapshot().state)
+            assertEquals(1L, owner.snapshot().laneRotationCount)
 
-        val replacementTerminal = TerminalCapture()
-        val replacement = owner.admit(
-            subjectGeneration = 4L,
-            name = "replacement",
-            onTerminal = replacementTerminal::capture,
-            action = {},
-        )
-        assertTrue(replacement is AndroidActivityAsyncAdmission.Accepted)
-        assertEquals(
-            AndroidActivityAsyncTerminalKind.Succeeded,
-            replacementTerminal.await().kind,
-        )
-        assertNotEquals(
-            (first as AndroidActivityAsyncAdmission.Accepted).ticket,
-            (replacement as AndroidActivityAsyncAdmission.Accepted).ticket,
-        )
+            val replacementTerminal = TerminalCapture()
+            val replacement = owner.admit(
+                subjectGeneration = 4L,
+                name = "replacement",
+                onTerminal = replacementTerminal::capture,
+                action = {},
+            )
+            assertTrue(replacement is AndroidActivityAsyncAdmission.Accepted)
+            assertEquals(
+                AndroidActivityAsyncTerminalKind.Succeeded,
+                replacementTerminal.await().kind,
+            )
+            assertNotEquals(
+                (first as AndroidActivityAsyncAdmission.Accepted).ticket,
+                (replacement as AndroidActivityAsyncAdmission.Accepted).ticket,
+            )
 
-        release.countDown()
-        assertTrue(waitUntil { owner.snapshot().lateCompletionCount == 1L })
-        owner.close()
+            release.countDown()
+            assertTrue(waitUntil { owner.snapshot().lateCompletionCount == 1L })
+        } finally {
+            release.countDown()
+            owner.close()
+        }
     }
 
     @Test
     fun `second permanently blocked lane exhausts supervision and poisons owner`() {
-        val owner = owner(
-            name = "activity-async-poison",
+        val deadlines = AndroidActivityTestDeadlines()
+        val owner = AndroidActivityAsyncOwner(
+            startTimeoutMs = 200L,
+            deadlines = deadlines,
+            elapsedMs = deadlines::now,
+            ownerName = "activity-async-poison",
             runningTimeoutMs = 25L,
         )
         val firstRelease = CountDownLatch(1)
         val secondRelease = CountDownLatch(1)
-        val firstTerminal = TerminalCapture()
-        owner.admit(1L, "first", firstTerminal::capture) {
-            awaitIgnoringInterrupts(firstRelease)
-        }
-        assertEquals(
-            AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
-            firstTerminal.await().kind,
-        )
+        try {
+            val firstEntered = CountDownLatch(1)
+            val firstTerminal = TerminalCapture()
+            owner.admit(1L, "first", firstTerminal::capture) {
+                firstEntered.countDown()
+                awaitIgnoringInterrupts(firstRelease)
+            }
+            assertTrue(firstEntered.await(1, TimeUnit.SECONDS))
+            deadlines.advanceBy(25L)
+            assertEquals(
+                AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
+                firstTerminal.await().kind,
+            )
 
-        val secondTerminal = TerminalCapture()
-        owner.admit(2L, "second", secondTerminal::capture) {
-            awaitIgnoringInterrupts(secondRelease)
+            val secondEntered = CountDownLatch(1)
+            val secondTerminal = TerminalCapture()
+            owner.admit(2L, "second", secondTerminal::capture) {
+                secondEntered.countDown()
+                awaitIgnoringInterrupts(secondRelease)
+            }
+            assertTrue(secondEntered.await(1, TimeUnit.SECONDS))
+            deadlines.advanceBy(25L)
+            assertEquals(
+                AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
+                secondTerminal.await().kind,
+            )
+            assertEquals(AndroidActivityAsyncOwnerState.Poisoned, owner.snapshot().state)
+            assertEquals(1L, owner.snapshot().laneExhaustionCount)
+            assertTrue(
+                owner.admit(3L, "rejected", {}, {}) is AndroidActivityAsyncAdmission.Rejected,
+            )
+        } finally {
+            firstRelease.countDown()
+            secondRelease.countDown()
+            owner.close()
         }
-        assertEquals(
-            AndroidActivityAsyncTerminalKind.RunningDeadlineExceededOutcomeUnknown,
-            secondTerminal.await().kind,
-        )
-        assertEquals(AndroidActivityAsyncOwnerState.Poisoned, owner.snapshot().state)
-        assertEquals(1L, owner.snapshot().laneExhaustionCount)
-        assertTrue(
-            owner.admit(3L, "rejected", {}, {}) is AndroidActivityAsyncAdmission.Rejected,
-        )
-
-        firstRelease.countDown()
-        secondRelease.countDown()
-        owner.close()
     }
 
     @Test

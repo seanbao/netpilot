@@ -170,8 +170,23 @@ func TestRouteNativeGroupInspectionPureModesAndCaches(t *testing.T) {
 			if out.Name != option.Name || out.SelectionMode != group.mode || out.RawSelected != group.selected || out.Strategy != group.strategy || !out.DisableUDP || out.EmptyFallbackUsed || out.EmptyFallback != first || !reflect.DeepEqual(out.EffectiveMembers, []C.Proxy{first, second}) || len(out.Providers) != 1 || out.Providers[0].Version != pd.Version() || len(out.SemanticsSHA256) != 71 {
 				t.Fatalf("incorrect inspection: %+v", out)
 			}
+			rechecked, err := group.inspector.ReinspectRouteNativeGroup(&out)
+			if err != nil || !reflect.DeepEqual(rechecked, out) || &rechecked.EffectiveMembers[0] != &out.EffectiveMembers[0] || &rechecked.Providers[0] != &out.Providers[0] {
+				t.Fatal("unfiltered reinspection failed to compare detached input in place")
+			}
+			base, embedded := group.inspector.RouteNativeGroupAnchors()
+			if base != group.base || embedded != group.base.Base {
+				t.Fatal("wrong live group identity")
+			}
 			out.EffectiveMembers[0] = second
+			if _, err := group.inspector.ReinspectRouteNativeGroup(&out); err == nil {
+				t.Fatal("wrong member identity accepted")
+			}
+			out.EffectiveMembers[0] = first
 			out.Providers[0].Name = "mutated-copy"
+			if _, err := group.inspector.ReinspectRouteNativeGroup(&out); err == nil {
+				t.Fatal("changed provider accepted")
+			}
 			again, err := group.inspector.RouteNativeGroupInspection()
 			if err != nil || again.EffectiveMembers[0] != first || again.Providers[0].Name != pd.Name() || again.SemanticsSHA256 != out.SemanticsSHA256 {
 				t.Fatal("output aliases source or is unstable")
@@ -508,5 +523,52 @@ func TestRouteNativeGroupInspectionRealProviderAndExactCapacity(t *testing.T) {
 	out, err = s.RouteNativeGroupInspection()
 	if err != nil || len(out.EffectiveMembers) != 1 || out.EffectiveMembers[0] != wrapped || nested.selected.Load() != "unresolved-pin" || nested.providerVersions != nil || nested.providerProxies != nil {
 		t.Fatalf("nested identity touched group: %+v %v", out, err)
+	}
+}
+
+func TestLiveGroupReinspectionReadsEveryProviderAndSetting(t *testing.T) {
+	first, second, _ := routeInspectionFixture(t)
+	a := routeInspectionProvider(t, "a", P.Inline, []C.Proxy{first})
+	b := routeInspectionProvider(t, "b", P.Inline, []C.Proxy{second})
+	auto, err := NewURLTest(GroupCommonOption{Name: "auto", URL: "https://probe.invalid/a?token=sensitive", ExpectedStatus: "200"}, URLTestOption{Tolerance: 8}, first, []P.ProxyProvider{a, b})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := auto.RouteNativeGroupInspection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := auto.routeSettingsDigest.Load()
+	if known == nil || known.settings.algorithm.TestURL != "" || known.digest != original.SemanticsSHA256 {
+		t.Fatal("private URL should never enter a stored settings key")
+	}
+	again, err := auto.ReinspectRouteNativeGroup(&original)
+	if err != nil || !reflect.DeepEqual(again, original) || auto.routeSettingsDigest.Load() != known {
+		t.Fatal("unchanged live read recomputed canonical settings")
+	}
+	// A new publication can have the same provider name, type, version,
+	// count, proxy name and algorithm, while replacing the actual object.
+	other := routeInspectionProxy(t, "second", "ss")
+	for _, members := range [][]C.Proxy{{other}, {first}, {second, first}} {
+		auto.providers[1] = routeInspectionProvider(t, "b", P.Inline, members)
+		if _, err := auto.ReinspectRouteNativeGroup(&original); err == nil {
+			t.Fatal("replacement or inserted member was not rejected")
+		}
+	}
+	auto.providers[1] = b
+	before := original.SemanticsSHA256
+	for _, change := range []func(){
+		func() { auto.testUrl = "https://probe.invalid/b" },
+		func() { auto.tolerance++ },
+		func() { auto.expectedStatus = "204" },
+		func() { auto.selected.Store("first") },
+	} {
+		change()
+		result, err := auto.ReinspectRouteNativeGroup(&original)
+		cold, checkErr := auto.RouteNativeGroupInspection()
+		if err != nil || checkErr != nil || result.SemanticsSHA256 == before || !reflect.DeepEqual(cold, result) {
+			t.Fatal("reinspection ignored a live algorithm change")
+		}
+		before = result.SemanticsSHA256
 	}
 }

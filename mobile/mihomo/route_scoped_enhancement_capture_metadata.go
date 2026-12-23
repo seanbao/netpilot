@@ -47,10 +47,10 @@ func ScopedEnhancementCaptureMetadataJSON() (encoded string, err error) {
 		return "", ErrScopedEnhancementUnavailable
 	}
 	defer scopedEnhancementInstallMu.Unlock()
-	if !operations.TryLock() {
+	if !operations.TryRLock() {
 		return "", ErrScopedEnhancementUnavailable
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	if !state.mu.TryRLock() {
 		return "", ErrScopedEnhancementUnavailable
 	}
@@ -85,7 +85,7 @@ func scopedEnhancementCaptureMetadataLocked(set *installedScopedEnhancementSet, 
 	if p.core == nil || p.set != set || !p.installed.Load() || p.retired.Load() || p.expired.Load() ||
 		native == nil || catalog == nil || owner == nil || dns == nil || native.inspection == nil || catalog.catalog == nil ||
 		native != first.native || catalog != native.catalog || owner != first.owner || owner != native.owner || dns != first.dns ||
-		native.revoked || dns.revoked.Load() || !state.initialized || !state.configLoaded || state.tun == nil || state.tun != owner.tun || state.tun != catalog.tun {
+		native.revoked.Load() || dns.revoked.Load() || !state.initialized || !state.configLoaded || state.tun == nil || state.tun != owner.tun || state.tun != catalog.tun {
 		return zero, false
 	}
 	b, h, network := p.binding, native.header, first.context.Network

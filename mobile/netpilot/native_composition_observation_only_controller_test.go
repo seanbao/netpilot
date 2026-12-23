@@ -478,11 +478,8 @@ func observationOnlyPersistActual(t *testing.T, f *compositionChainFixture, requ
 			t.Fatal("ordinary batch includes an attempt without its original current private witness")
 		}
 	}
-	persisted, err := native.PersistOrdinaryRouteObservationsJSON(batch.BufferEpoch, batch.BatchToken, int64(batch.LastSequence))
-	if err != nil {
-		t.Fatal("actual ordinary persistence", err)
-	}
-	var receipt struct {
+	type ordinaryReceipt struct {
+		Retry        bool   `json:"retry"`
 		BufferEpoch  string `json:"buffer_epoch"`
 		BatchToken   string `json:"batch_token"`
 		LastSequence uint64 `json:"last_sequence"`
@@ -492,10 +489,37 @@ func observationOnlyPersistActual(t *testing.T, f *compositionChainFixture, requ
 			ReasonCode  string `json:"reason_code"`
 		} `json:"rows"`
 	}
-	if err := json.Unmarshal([]byte(persisted), &receipt); err != nil || receipt.BufferEpoch != batch.BufferEpoch || receipt.BatchToken != batch.BatchToken || receipt.LastSequence != batch.LastSequence || len(receipt.Rows) != len(batch.Entries) {
-		t.Fatal("exact ordinary persistence receipt", err)
+	var receipt ordinaryReceipt
+	retried := false
+	for {
+		persisted, err := native.PersistOrdinaryRouteObservationsJSON(batch.BufferEpoch, batch.BatchToken, int64(batch.LastSequence))
+		if err != nil {
+			t.Fatal("actual ordinary persistence", err)
+		}
+		receipt = ordinaryReceipt{}
+		if err := json.Unmarshal([]byte(persisted), &receipt); err != nil || receipt.BufferEpoch != batch.BufferEpoch ||
+			receipt.BatchToken != batch.BatchToken || receipt.LastSequence != batch.LastSequence {
+			t.Fatal("exact ordinary persistence receipt", err)
+		}
+		if !receipt.Retry {
+			break
+		}
+		// Exercise the Host's next drain only on an explicit no-receipt
+		// response. No replay of the TLS exchange or refresh of its owner.
+		if retried || receipt.Rows != nil {
+			t.Fatal("unsettled retry or synthetic receipts")
+		}
+		frozen, err := native.ReadRouteAttemptObservationWitness(128)
+		if err != nil || frozen == nil || !reflect.DeepEqual(frozen.Facts(), facts) || !reflect.DeepEqual(frozen.SourceFacts(), witness.SourceFacts()) {
+			t.Fatal("ordinary retry changed the original pending batch", err)
+		}
+		t.Log("retrying exact pending ordinary batch")
+		retried = true
 	}
-	accepted := 0
+	if len(receipt.Rows) != len(batch.Entries) {
+		t.Fatal("ordinary persistence did not settle all entries")
+	}
+	accepted, confirmed := 0, 0
 	var baselineEvents []appservice.RuntimeTargetEvent
 	for i, row := range receipt.Rows {
 		if row.Sequence != batch.Entries[i].Sequence {
@@ -525,9 +549,11 @@ func observationOnlyPersistActual(t *testing.T, f *compositionChainFixture, requ
 		}
 		if row.Disposition == "accepted" {
 			accepted++
+		} else if row.Disposition == "duplicate" && row.ReasonCode == "ordinary_already_recorded" {
+			confirmed++
 		}
 	}
-	if requireAccepted && accepted == 0 {
+	if requireAccepted && accepted == 0 && (!retried || confirmed == 0) {
 		t.Fatal("no actual ordinary row accepted")
 	}
 	if len(baselineEvents) != 0 {

@@ -205,7 +205,9 @@ func withFakeIP(skipper *fakeip.Skipper, fakePool *fakeip.Pool, fakePool6 *fakei
 			q := r.Question[0]
 
 			host := strings.TrimRight(q.Name, ".")
-			if skipper.ShouldSkipped(host) {
+			// The root is a valid DNS question but has no host identity.
+			// Preserve the resolver's answer without allocating an empty key.
+			if host == "" || q.Qclass != D.ClassINET || skipper.ShouldSkipped(host) {
 				return next(ctx, r)
 			}
 

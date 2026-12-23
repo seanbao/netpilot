@@ -8,7 +8,20 @@ internal class AndroidRuntimeProbeEnvironmentProvider(
     private val currentContext: () -> AndroidRoutingNetworkContext?,
     private val isInteractive: () -> Boolean,
     private val isDeviceIdle: () -> Boolean,
+    private val isPowerSave: () -> Boolean = { true },
 ) {
+    // Existing manual checks have different semantics. This predicate is
+    // used only by a separately authorized background TLS comparison.
+    fun backgroundHandshakeAllowed(generation: Long, revision: Long): Boolean {
+        val physical = currentContext() ?: return false
+        return generation == physical.androidNetworkGeneration &&
+            revision == physical.revision &&
+            !physical.metered &&
+            (physical.transport == AndroidRoutingNetworkTransport.WIFI ||
+                physical.transport == AndroidRoutingNetworkTransport.ETHERNET) &&
+            isInteractive() && !isDeviceIdle() && !isPowerSave() && currentContext() == physical
+    }
+
     fun snapshot(
         contextID: String,
         plannedContext: AndroidRoutingNetworkContext?,
@@ -32,6 +45,7 @@ internal class AndroidRuntimeProbeEnvironmentProvider(
                 currentContext = AndroidRoutingNetworkContextAuthority::snapshot,
                 isInteractive = powerManager::isInteractive,
                 isDeviceIdle = powerManager::isDeviceIdleMode,
+                isPowerSave = powerManager::isPowerSaveMode,
             )
         }
     }

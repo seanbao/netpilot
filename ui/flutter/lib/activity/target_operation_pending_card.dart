@@ -57,7 +57,9 @@ class TargetOperationPendingCard extends StatelessWidget {
       builder: (context, _) {
         String text(String zh, String en) => targetText(context, zh, en);
         final pending = coordinator.pending;
-        if (coordinator.initialized &&
+        // A global warning is for a real unresolved action or read error.
+        // The action page still explains why its controls are loading.
+        if ((coordinator.initialized || (compact && !newCheckEntry)) &&
             pending == null &&
             coordinator.storageError == null) {
           return const SizedBox.shrink();
@@ -342,10 +344,10 @@ class TargetOperationPendingCard extends StatelessWidget {
                                         const SizedBox(height: 8),
                                         Text(pending.isEnhancementGrant
                                             ? pending.isEnhancementGrantConfirm
-                                                ? text('操作：确认增强授权',
-                                                    'Action: confirm enhancement permission')
-                                                : text('操作：撤销增强授权',
-                                                    'Action: revoke enhancement permission')
+                                                ? text('确认换线授权',
+                                                    'Confirm rerouting permission')
+                                                : text('撤销换线授权',
+                                                    'Revoke rerouting permission')
                                             : pending.isEnhancementCache
                                                 ? pending
                                                         .isEnhancementCacheClear
@@ -415,7 +417,7 @@ class TargetOperationPendingCard extends StatelessWidget {
                                           Text(
                                               '${text('直连 → 代理', 'DIRECT → proxy')}: ${pending.enhancementGrantPermissions.directToProxy}'),
                                           Text(
-                                              '${text('主动验证 / 并发尝试', 'Active probe / hedging')}: ${pending.enhancementGrantPermissions.activeProbe} / ${pending.enhancementGrantPermissions.hedge}'),
+                                              '${text('后台比较 / 握手竞速', 'Background comparison / handshake race')}: ${pending.enhancementGrantPermissions.backgroundHandshake} / ${pending.enhancementGrantPermissions.hedge}'),
                                           Text(text(
                                               '这些是原审阅的历史信息，不是当前权限、执行或访问成功证明。恢复这里只查询原操作，不会重新授权。',
                                               'This is historical review metadata, not proof of current permission, execution or successful access. Recovery only queries the original action; it cannot grant permission again.')),

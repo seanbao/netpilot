@@ -758,8 +758,67 @@ extension HomeTunnelActions on HomeController {
 
   bool get supportsPathProbes => _bridge.supportsPathProbes;
 
+  bool? get startupChecksEnabled => _startupChecksEnabled;
+  bool get savingStartupChecks => _savingStartupChecks;
+
+  void _acceptStartupChecks(bool enabled, int generation) {
+    _startupChecksEnabled = enabled;
+    _startupChecksGeneration = generation;
+    if (!enabled) {
+      _startupCheckRevision++;
+      _assignStartupSelfTestState(startupSelfTestResetUpdate());
+    }
+  }
+
+  /// Null only re-reads the actual preference after an uncertain write.
+  /// The UI never retries a write on its own or changes tunnel permissions.
+  Future<void> updateStartupChecks(bool? enabled) async {
+    if (!isActive ||
+        !supportsPathProbes ||
+        _savingStartupChecks ||
+        enabled != null && enabled == _startupChecksEnabled) {
+      return;
+    }
+    _commit(() {
+      _savingStartupChecks = true;
+      if (enabled == false) {
+        _startupCheckRevision++;
+        _assignStartupSelfTestState(startupSelfTestResetUpdate());
+      }
+    });
+    try {
+      final result = enabled == null
+          ? await _bridge.loadUiPreferences()
+          : await _bridge.setStartupSelfTestEnabled(enabled);
+      if (result.generation < _startupChecksGeneration ||
+          enabled != null && result.startupSelfTestDisabled == enabled) {
+        throw StateError('Startup check setting was not confirmed');
+      }
+      if (!isActive) return;
+      _acceptStartupChecks(!result.startupSelfTestDisabled, result.generation);
+      // Turning the switch back on is consent for the next connection.
+      _skipStartupCheckOwner = startupSelfTestOwnerForStatus(
+        profileId: _workspace.profile?.id ?? '',
+        status: _tunnelStatus,
+      );
+    } catch (_) {
+      if (isActive) _startupChecksEnabled = null;
+    } finally {
+      _commit(() => _savingStartupChecks = false);
+    }
+  }
+
   void _maybeRunStartupSelfTest(TunnelStatusView status) {
-    if (!supportsPathProbes) return;
+    if (!supportsPathProbes ||
+        _startupChecksEnabled != true ||
+        _savingStartupChecks) {
+      return;
+    }
+    final skipped = _skipStartupCheckOwner;
+    if (skipped != null &&
+        startupSelfTestOwnerMatchesStatus(owner: skipped, status: status)) {
+      return;
+    }
     _startupSelfTestAction.maybeStart(
       status: status,
       currentProfile: () => _workspace.profile,
@@ -780,6 +839,11 @@ extension HomeTunnelActions on HomeController {
     String key,
     StartupSelfTestOwnerV1 owner,
   ) {
+    final revision = _startupCheckRevision;
+    bool current() =>
+        isActive &&
+        _startupChecksEnabled == true &&
+        _startupCheckRevision == revision;
     return _startupSelfTestAction.run(
       profile: profile,
       key: key,
@@ -787,10 +851,12 @@ extension HomeTunnelActions on HomeController {
       currentRuntimeConfig: () => _workspace.runtimeConfig,
       probeUrl: () => defaultPathProbeUrl,
       maxPaths: _startupSelfTestPathLimit,
-      isActive: () => isActive,
+      isActive: current,
       currentState: () => _startupSelfTestSnapshot,
       applyWorkspace: (workspace) => _commit(() => _workspace = workspace),
-      applyState: _applyStartupSelfTestState,
+      applyState: (update, {required notify}) {
+        if (current()) _applyStartupSelfTestState(update, notify: notify);
+      },
     );
   }
 

@@ -194,6 +194,9 @@ internal object AndroidControlV1HostCommandCanonicalizer {
             "quick_settings_hint_acknowledged" to request
                 .takeIf(UpdateUiPreferencesRequest::hasQuickSettingsHintAcknowledged)
                 ?.quickSettingsHintAcknowledged,
+            "startup_self_test_disabled" to request
+                .takeIf(UpdateUiPreferencesRequest::hasStartupSelfTestDisabled)
+                ?.startupSelfTestDisabled,
             "profile_introduction_sha256" to request
                 .takeIf(UpdateUiPreferencesRequest::hasProfileIntroductionSha256)
                 ?.profileIntroductionSha256,

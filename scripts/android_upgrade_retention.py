@@ -356,6 +356,14 @@ def read_projection(root: Path) -> dict[str, Any]:
         preferences = db.execute("SELECT language_tag, smart_routing, quick_settings_hint_acknowledged FROM platform_preferences WHERE singleton=1").fetchone()
         if preferences is None:
             raise RetentionError("Host UI preferences are unavailable")
+        # Pre-v14 digests cover the legacy default (automatic checks enabled).
+        # A saved opt-out must survive upgrades without invalidating old proofs.
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 14:
+            flag = db.execute("SELECT startup_self_test_disabled FROM platform_preferences WHERE singleton=1").fetchone()
+            if flag not in ((0,), (1,)):
+                raise RetentionError("invalid startup check preference")
+            if flag == (1,):
+                preferences += ("startup_self_test_disabled",)
         host_identity = db.execute("SELECT host_lineage FROM platform_meta WHERE singleton=1").fetchone()
         handoff = db.execute("SELECT state, legacy_smart_routing, legacy_preferences_generation, "
                             "legacy_host_lineage, legacy_host_generation, core_mutation_logical_id, "
@@ -585,11 +593,13 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
     try:
         try:
             from scripts.targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
+                Protocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
+                HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         except ModuleNotFoundError:
             from targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
+                Protocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
+                HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         repo = Path(__file__).resolve().parents[1]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
@@ -599,6 +609,15 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
             "sha256:" + reader.SCHEMA_SHA: (reader, descriptor)
             for reader, descriptor in (
                 (Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                (HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
+                (HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
+                (HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),
+                (HistoricalPreHandshakeProtocol, historical / "pre-background-handshake-f83f.schema.pb"),
+                (HistoricalPreRaceSkipProtocol, historical / "pre-race-skip-f9c3.schema.pb"),
+                (HistoricalPreDirectFamilyProtocol, historical / "pre-direct-family-c938.schema.pb"),
+                (HistoricalPreSelectionDetailProtocol, historical / "pre-selection-detail-d71f.schema.pb"),
+                (HistoricalPreMonitorBatchProtocol, historical / "pre-monitor-batch-3677.schema.pb"),
+                (HistoricalPreTLSRaceProtocol, historical / "pre-tls-race-a7de.schema.pb"),
                 (HistoricalPreLiveSelectorsProtocol, historical / "pre-live-selectors-25f7.schema.pb"),
                 (HistoricalPreSelectorOverridesProtocol, historical / "pre-selector-overrides-fa17.schema.pb"),
                 (HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),

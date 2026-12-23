@@ -223,7 +223,7 @@ void main() {
                         onInspectLine: (line) => selected = line,
                         onBrowseNodes: () {},
                         onBrowseLines: () => opened++,
-                        onOpenMap: () {},
+                        onExpandSelection: (focus) async => focus,
                       )))))));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -1924,8 +1924,7 @@ void main() {
     Finder inside(Finder view, String label) =>
         find.descendant(of: view, matching: find.text(label));
     final winsSheet = _sheet.last;
-    expect(
-        inside(winsSheet, 'Verified reroutes this session: 1'), findsOneWidget);
+    expect(inside(winsSheet, '1 reroute this session'), findsOneWidget);
     expect(inside(winsSheet, 'Backup path'), findsOneWidget);
     expect(inside(winsSheet, 'Gateway → Direct'), findsOneWidget);
     Navigator.of(tester.element(winsSheet)).pop();
@@ -1979,7 +1978,7 @@ void main() {
     expect(wins.hitTestable(), findsOneWidget);
     await tester.tap(wins);
     await tester.pumpAndSettle();
-    expect(inside(_sheet, 'Verified reroutes this session: 2'), findsOneWidget);
+    expect(inside(_sheet, '2 reroutes this session'), findsOneWidget);
     expect(inside(_sheet, 'Approved route'), findsOneWidget);
     expect(inside(_sheet, 'Transfer history'), findsNothing);
     Navigator.of(tester.element(_sheet)).pop();
@@ -2044,7 +2043,7 @@ void main() {
                       throughput: (upBytesPerSec: 0, downBytesPerSec: rate))),
         ]))));
     await tester.pumpAndSettle();
-    final link = find.text('View all 2 decisions ›');
+    final link = find.text('View 2 recent decisions ›');
     await tester.ensureVisible(link);
     await tester.pumpAndSettle();
     expect(link.hitTestable(), findsOneWidget);
@@ -2053,7 +2052,7 @@ void main() {
     final sheet = find.byType(BottomSheet);
     Finder inside(String text) =>
         find.descendant(of: sheet, matching: find.text(text));
-    expect(inside('Verified reroutes this session: 2'), findsOneWidget);
+    expect(inside('2 reroutes this session'), findsOneWidget);
     expect(inside('Peak measured download: 10.0 Mbps'), findsNothing);
     expect(inside('Approved trials: 1'), findsOneWidget);
     expect(inside('Exit A → Direct'), findsOneWidget);
@@ -2074,7 +2073,7 @@ void main() {
     await tester.tap(reroutes);
     await tester.pumpAndSettle();
     expect(inside('NetPilot routes'), findsOneWidget);
-    expect(inside('View all 2 decisions ›'), findsOneWidget);
+    expect(inside('View 2 recent decisions ›'), findsOneWidget);
     Navigator.of(tester.element(sheet)).pop();
     await tester.pumpAndSettle();
     await tester.ensureVisible(link);
@@ -2085,7 +2084,7 @@ void main() {
     snapshot = first;
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    expect(inside('Verified reroutes this session: 2'), findsOneWidget);
+    expect(inside('2 reroutes this session'), findsOneWidget);
     producer = 'rm1:${'e' * 32}:1';
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
@@ -2149,21 +2148,21 @@ void main() {
         findsOneWidget);
     final circuit =
         tester.widget<AccessPathCircuit>(find.byType(AccessPathCircuit));
-    final grids = tester
-        .widgetList<IntrinsicHeight>(find.descendant(
-            of: find.byType(HomeLiveConnections),
-            matching: find.byType(IntrinsicHeight)))
-        .toList();
-    expect(grids, isNotEmpty);
+    // A single exit no longer needs an intrinsic-height placeholder.
+    // Check identity of the actual grid and of every keyed node tile.
+    final grid = find.byKey(const ValueKey('live-exit-grid'));
+    final beforeGrid = tester.widget<Column>(grid);
+    final tiles =
+        find.descendant(of: grid, matching: find.byType(KeyedSubtree));
+    final beforeTiles = tester.widgetList<KeyedSubtree>(tiles).toList();
+    expect(beforeTiles, isNotEmpty);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(tester.widget<AccessPathCircuit>(find.byType(AccessPathCircuit)),
         same(circuit));
-    expect(
-        tester.widgetList<IntrinsicHeight>(find.descendant(
-            of: find.byType(HomeLiveConnections),
-            matching: find.byType(IntrinsicHeight))),
-        grids);
+    expect(tester.widget<Column>(grid), same(beforeGrid));
+    expect(tester.widgetList<KeyedSubtree>(tiles),
+        orderedEquals(beforeTiles.map(same)));
     expect(
         find.text('22 active now · 1 rerouted this session'), findsOneWidget);
     expect(find.text('↑ 200.0 KB'), findsOneWidget);

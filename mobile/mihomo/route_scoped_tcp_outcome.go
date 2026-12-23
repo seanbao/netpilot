@@ -26,7 +26,6 @@ var scopedTCPOutcomeQueue = struct {
 	udpRows     []*ScopedEnhancementUDPOutcome
 	udpPending  map[*tunnel.RouteScopedUDPAssociation]*scopedEnhancementUDPRetention
 	retirements []*scopedEnhancementChainRetirement
-	temporary   map[*tunnel.RouteScopedTCPFlow]*nativeTemporaryScopedFlow
 	wake        chan struct{}
 	dropped     atomic.Uint64
 }{wake: make(chan struct{}, 1)}
@@ -34,7 +33,7 @@ var scopedTCPOutcomeQueue = struct {
 // Caller holds mu. UDP shares the existing bounded control queue; enabling
 // another protocol does not double retained outcomes or add a second worker.
 func scopedEnhancementOutcomeQueueLengthLocked() int {
-	return len(scopedTCPOutcomeQueue.rows) + len(scopedTCPOutcomeQueue.udpRows) + len(scopedTCPOutcomeQueue.udpPending) + len(scopedTCPOutcomeQueue.retirements) + len(scopedTCPOutcomeQueue.temporary)
+	return len(scopedTCPOutcomeQueue.rows) + len(scopedTCPOutcomeQueue.udpRows) + len(scopedTCPOutcomeQueue.udpPending) + len(scopedTCPOutcomeQueue.retirements)
 }
 
 // Admission reserves one bounded slot for each real native/Core flow. Close
@@ -42,10 +41,15 @@ func scopedEnhancementOutcomeQueueLengthLocked() int {
 // event queue or contended source reader cannot lose its terminal observation.
 var scopedTCPTerminalSlots [MaxScopedEnhancementTCPOutcomeQueue]atomic.Pointer[scopedEnhancementEstablishedFlow]
 
+// Scheduling hint only. Refilling a just-acknowledged low slot must not
+// starve a waiting terminal at the other end of the fixed array.
+var scopedTCPDrainStart atomic.Uint32
+
 // This pointer is minted only from native actor custody. The fields contain
 // no payload/URL, permission or install protocol. Serialized facts and a
 // literal witness cannot attest that a real leaf/socket was attempted.
 type ScopedEnhancementTCPOutcome struct {
+	retained             *scopedEnhancementEstablishedFlow
 	session              *ScopedEnhancementExecution
 	native               *tunnel.RouteScopedTCPOutcome
 	facts                appservice.RuntimeEnhancementTargetOutcome
@@ -61,7 +65,8 @@ func (o *ScopedEnhancementTCPOutcome) AcknowledgeCommittedTargetObservation() {
 }
 
 func (o *ScopedEnhancementTCPOutcome) TargetObservationPending() bool {
-	return o != nil && o.native != nil && o.facts.Kind == "adapter_error" && o.facts.Flow == nil && o.facts.Trial == nil && !o.committedObservation.Load()
+	return o != nil && o.native != nil && o.facts.Kind == "adapter_error" && o.facts.Flow == nil && o.facts.Trial == nil &&
+		!o.committedObservation.Load() && !o.session.observationSourceRetired(currentRouteAuthorityOwner.Load())
 }
 
 func (*ScopedEnhancementTCPOutcome) MarshalJSON() ([]byte, error) {
@@ -86,6 +91,44 @@ func (o *ScopedEnhancementTCPOutcome) Current() bool {
 	}
 	return o != nil && o.session != nil && o.native != nil && o.native.Current() && o.session.Current() &&
 		o.native.Facts().Permit == o.session.facts && o.facts.Query.DNSContextID == o.session.dns.source.DNSContextID
+}
+
+// The control consumer may wait only on explicitly busy source locks. A
+// wrapper's denial still belongs to the wrapper and a closing flow keeps
+// its original delivery deadline on both sides of the check.
+func (o *ScopedEnhancementTCPOutcome) CurrentForLearning(ctx context.Context, original appservice.RuntimeEnhancementTargetOutcomeWitness) bool {
+	if ctx == nil || ctx.Err() != nil || original == nil {
+		return false
+	}
+	if _, bounded := ctx.Deadline(); !bounded || original != o {
+		return original.Current()
+	}
+	if o == nil || o.session == nil || o.native == nil {
+		return false
+	}
+	if o.facts.Flow != nil {
+		closed := o.facts.Kind == "transport_closed"
+		return (!closed || o.TerminalObservationPending()) && o.native.EstablishedFlow() != nil &&
+			o.native.CurrentForLearning(ctx) && o.facts.Flow.CurrentWithContext(ctx) &&
+			o.native.Facts().Permit == o.session.facts && (!closed || o.TerminalObservationPending()) && ctx.Err() == nil
+	}
+	if !o.native.CurrentForLearning(ctx) {
+		return false
+	}
+	current, _ := o.session.CurrentWithContextFor(ctx, o.session)
+	return current && o.native.Facts().Permit == o.session.facts &&
+		o.facts.Query.DNSContextID == o.session.dns.source.DNSContextID && ctx.Err() == nil
+}
+
+// TargetTCPSelectionTicket identifies the original native attempt's selection.
+// An established flow can outlive its dial permission. Returning its original
+// ticket does not renew that permission or reconstruct it from a route label.
+func (o *ScopedEnhancementTCPOutcome) TargetTCPSelectionTicket() *appservice.RuntimeEnhancementTargetSelectionTicket {
+	if o == nil || o.native == nil {
+		return nil
+	}
+	ticket, _ := o.native.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	return ticket
 }
 
 func (o *ScopedEnhancementTCPOutcome) TargetTCPResponseTimeout() (time.Duration, bool) {
@@ -126,7 +169,7 @@ func (o *ScopedEnhancementTCPOutcome) ResponseStartTiming() (appservice.RuntimeE
 		exchange, _ = o.native.ShortExchangeWaiting()
 	}
 	return appservice.RuntimeEnhancementResponseStartTiming{AttemptID: o.facts.AttemptID, CandidateIdentity: o.facts.CandidateIdentity,
-		Elapsed: elapsed, ShortExchangeElapsed: exchange, StartedAtUnixMS: started, FinishedAtUnixMS: finished}, valid
+		Elapsed: elapsed, InitialDataElapsed: o.native.InitialDataWaiting(), PayloadElapsed: o.native.PayloadWaiting(), ShortExchangeElapsed: exchange, StartedAtUnixMS: started, FinishedAtUnixMS: finished}, valid
 }
 
 // The deadline belongs to the actual native Close, never to dequeue/retry or
@@ -145,7 +188,33 @@ func (o *ScopedEnhancementTCPOutcome) TerminalObservationRetryUntilUnixMS() int6
 func (o *ScopedEnhancementTCPOutcome) TerminalObservationPending() bool {
 	until := o.TerminalObservationRetryUntilUnixMS()
 	return until > 0 && o.native.EstablishedFlow().ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention) &&
-		!o.facts.Flow.TerminalSettled()
+		!o.facts.Flow.TerminalSettled() && !o.session.observationSourceRetired(currentRouteAuthorityOwner.Load())
+}
+
+// RetryUnconfirmedTerminal runs only after the controller offered the real
+// receipt to Core. A permanently rejected Close must not occupy the writer
+// for the rest of the two-second retry period. It is never acknowledged.
+// A transient failure keeps exactly the same slot, source and retry limit.
+func (o *ScopedEnhancementTCPOutcome) RetryUnconfirmedTerminal() bool {
+	if !o.TerminalObservationPending() {
+		if o != nil && o.retained != nil && !o.retained.acknowledged.Load() {
+			o.RetireFinishedTerminal()
+		}
+		return false
+	}
+	r := o.retained
+	if r == nil || r.native != o.native.EstablishedFlow() || r.flow != o.facts.Flow || r.session != o.session ||
+		r.slot < 0 || r.slot >= len(scopedTCPTerminalSlots) {
+		return true
+	}
+	reason := r.flow.TerminalRejection()
+	if reason == appservice.RuntimeTerminalUnconfirmed {
+		return true
+	}
+	if scopedTCPTerminalSlots[r.slot].CompareAndSwap(r, nil) && !r.flow.TerminalSettled() {
+		observedRoutes.recordTerminalRejection(reason)
+	}
+	return false
 }
 
 // Diagnostic opt-in only: no Current/claim or deadline validation is performed.
@@ -200,6 +269,18 @@ func (o *ScopedEnhancementTCPOutcome) Facts() appservice.RuntimeEnhancementTarge
 	return copy
 }
 
+// ObserveTerminalDeferral tracks exact closed carriers in a contended batch.
+// The same retained carrier can be retried several times before settlement.
+func (o *ScopedEnhancementTCPOutcome) ObserveTerminalDeferral() {
+	if o == nil || o.facts.Kind != "transport_closed" || o.facts.Flow == nil || o.native == nil {
+		return
+	}
+	if r := o.retained; r != nil && r.native == o.native.EstablishedFlow() && r.flow == o.facts.Flow && r.session == o.session &&
+		!r.flow.TerminalSettled() && r.deferred.CompareAndSwap(false, true) {
+		observedRoutes.terminalDeferred.Add(1)
+	}
+}
+
 // Successful terminal persistence is a distinct scalar acknowledgement. A
 // stale Current(), expired lease or dropped callback is never a commit ACK.
 func (o *ScopedEnhancementTCPOutcome) AcknowledgeSettledTargetOutcome() {
@@ -207,12 +288,18 @@ func (o *ScopedEnhancementTCPOutcome) AcknowledgeSettledTargetOutcome() {
 		o.facts.Flow == nil || !o.facts.Flow.TerminalSettled() {
 		return
 	}
-	o.session.flowMu.Lock()
-	if retained := o.session.flows[o.native.EstablishedFlow()]; retained.flow == o.facts.Flow {
-		releaseScopedTCPTerminalSlot(retained)
-		delete(o.session.flows, o.native.EstablishedFlow())
+	// The same raw terminal can be retried or its slot reclaimed after Core
+	// publishes settlement. Count it once and release only the original slot.
+	if r := o.retained; r != nil && r.native == o.native.EstablishedFlow() && r.flow == o.facts.Flow && r.session == o.session &&
+		r.acknowledged.CompareAndSwap(false, true) {
+		observedRoutes.terminalSettled.Add(1)
+		if r.deferred.Load() {
+			observedRoutes.terminalRecovered.Add(1)
+		}
+		observedRoutes.recordQuiet(o.TargetTCPSelectionTicket(), o.facts)
+		releaseScopedTCPTerminalSlot(r)
+		backgroundChecks.schedule(o)
 	}
-	o.session.flowMu.Unlock()
 	// Core's published terminal ACK is already proven above. Resource-map
 	// reclamation is independent: it cannot erase this true confirmation.
 	// No validation, claim or authority is added; repeat ACK stays once-only.
@@ -266,7 +353,8 @@ func (s *ScopedEnhancementExecution) ObserveRouteScopedTCPOutcome(native *tunnel
 	o := &ScopedEnhancementTCPOutcome{session: s, native: native, facts: appservice.RuntimeEnhancementTargetOutcome{
 		Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind, ErrorKind: f.ErrorKind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, ElapsedMS: f.ElapsedMS,
-		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, AdapterChain: append([]string(nil), f.AdapterChain...),
+		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, ClosedDownloadActivity: f.ClosedDownloadActivity,
+		ClosedPromptDelivery: f.ClosedPromptDelivery, TLSReplyExcluded: f.TLSReplyExcluded, AdapterChain: append([]string(nil), f.AdapterChain...),
 		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}}
 	if chain, ok := native.ObservationCustody().(*scopedEnhancementNativeChainCustody); ok && chain.session == s {
 		o.facts.NativeChain = chain
@@ -340,26 +428,148 @@ type scopedEnhancementFlowAdmission struct {
 }
 
 type scopedEnhancementEstablishedFlow struct {
-	flow    *appservice.RuntimeEnhancementTargetFlow
-	facts   appservice.RuntimeEnhancementTargetOutcome
-	session *ScopedEnhancementExecution
-	native  *tunnel.RouteScopedTCPFlow
-	slot    int
+	// At most one early response per existing reserved slot. Close can
+	// supersede it with the original contiguous windows. No socket waits
+	// for space in the ordinary sample queue.
+	firstReply   atomic.Pointer[tunnel.RouteScopedTCPOutcome]
+	acknowledged atomic.Bool
+	deferred     atomic.Bool // Diagnostic only. Does not affect claims or retention.
+	flow         *appservice.RuntimeEnhancementTargetFlow
+	facts        appservice.RuntimeEnhancementTargetOutcome
+	session      *ScopedEnhancementExecution
+	native       *tunnel.RouteScopedTCPFlow
+	slot         int
 }
 
-func releaseScopedTCPTerminalSlot(retained scopedEnhancementEstablishedFlow) {
-	if retained.slot < 0 || retained.slot >= len(scopedTCPTerminalSlots) {
-		return
+func releaseScopedTCPTerminalSlot(r *scopedEnhancementEstablishedFlow) {
+	if r != nil && r.slot >= 0 && r.slot < len(scopedTCPTerminalSlots) {
+		scopedTCPTerminalSlots[r.slot].CompareAndSwap(r, nil)
 	}
-	prior := scopedTCPTerminalSlots[retained.slot].Load()
-	if prior != nil && prior.native == retained.native && prior.flow == retained.flow {
-		scopedTCPTerminalSlots[retained.slot].CompareAndSwap(prior, nil)
+}
+
+// RetireFinishedTerminal lets the consumer release its original slot even
+// when the final check ran out of time and no further traffic wakes a drain.
+// Only a closed, exact native receipt can retire a slot. This never grants
+// an ACK, moves the Close deadline or requests another observation.
+func (o *ScopedEnhancementTCPOutcome) RetireFinishedTerminal() bool {
+	if o == nil || o.facts.Kind != "transport_closed" || o.native == nil {
+		return false
 	}
+	r := o.retained
+	if r == nil || r.native == nil || r.native != o.native.EstablishedFlow() || r.native.TerminalOutcome() != o.native ||
+		r.flow == nil || r.flow != o.facts.Flow || r.session != o.session || r.slot < 0 || r.slot >= len(scopedTCPTerminalSlots) {
+		return false
+	}
+	closed := r.native.ClosedAtUnixMS()
+	return closed > 0 && r.retireTerminal(closed)
+}
+
+// A physical handoff can withdraw DNS custody without replacing the TUN
+// or owner. The old capture is never reactivated. Missing information, a
+// busy source lock or an ordinary planning refresh proves no such thing.
+// Sample owner only after acquiring the row or holding its queue lock.
+func (s *ScopedEnhancementExecution) observationSourceRetired(owner *routeAuthorityOwner) bool {
+	return s != nil && (s.owner != nil && s.owner != owner || s.dns != nil && s.dns.revoked.Load())
+}
+
+// Drain and consumer retirement share the same owner, timing and counting
+// rules. Only the CAS winner can account for an unconfirmed observation.
+func (retained *scopedEnhancementEstablishedFlow) retireTerminal(closed int64) bool {
+	// Read the owner after the retained slot. An earlier snapshot could
+	// mistake a concurrently published successor's slot for a retired one.
+	owner := currentRouteAuthorityOwner.Load()
+	// Stop/replacement or handoff withdrew this exact source. Release
+	// only an already closed slot; never close an active old stream or
+	// turn source withdrawal into a durable terminal acknowledgement.
+	if retained.session.observationSourceRetired(owner) {
+		if closed > 0 {
+			scopedTCPTerminalSlots[retained.slot].CompareAndSwap(retained, nil)
+		} else if retained.firstReply.Load() != nil {
+			// The old socket may stay open. Its undeliverable reply must
+			// not occupy the next owner's drain budget or keep waking it.
+			retained.firstReply.Store(nil)
+		}
+		return true
+	}
+	settled := retained.flow.TerminalSettled()
+	if settled || closed > 0 && (retained.flow.ClosedOutsideLearningWindow(closed) ||
+		!retained.native.ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention)) {
+		if scopedTCPTerminalSlots[retained.slot].CompareAndSwap(retained, nil) && !settled && !retained.flow.TerminalSettled() {
+			// Count at the one successful expired-slot removal. Owner
+			// retirement above is separate from this close deadline.
+			recordUnsettledScopedClose(retained)
+		}
+		stage := tunnel.ObservationMobileTerminalExpired
+		if settled {
+			stage = tunnel.ObservationMobileTerminalSettled
+		}
+		retained.native.PublishObservationDiagnosticOnce(stage, tunnel.RouteScopedObservationState{
+			ConnectionClosedKnown: true, ConnectionClosed: closed > 0, ObservationAdmittedKnown: true, ObservationAdmitted: true})
+		return true
+	}
+	return false
+}
+
+// Progress needs the exact original handle only for a sampled window.
+// The bounded terminal array is the sole registry. No second session map
+// or lock can drop a concurrent admission, and no packet lookup is added.
+func scopedTCPFlowFor(s *ScopedEnhancementExecution, f *tunnel.RouteScopedTCPFlow) *scopedEnhancementEstablishedFlow {
+	for i := range scopedTCPTerminalSlots {
+		r := scopedTCPTerminalSlots[i].Load()
+		if r != nil && r.native == f && r.session == s && r.flow != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// Only a successful slot removal may count an unconfirmed close. Separate
+// long-lived connections outside the original observation horizon from
+// eligible records that could not be delivered within the retry budget.
+func recordUnsettledScopedClose(r *scopedEnhancementEstablishedFlow) {
+	if r.flow.ClosedOutsideLearningWindow(r.native.ClosedAtUnixMS()) {
+		observedRoutes.terminalOutsideWindow.Add(1)
+	} else {
+		observedRoutes.terminalExpired.Add(1)
+	}
+}
+
+// Reserve before Core admission. Empty reservations cannot be drained.
+// A successful exchange publishes a fully initialized immutable carrier.
+func reserveScopedTCPFlow(s *ScopedEnhancementExecution, f *tunnel.RouteScopedTCPFlow) *scopedEnhancementEstablishedFlow {
+	r := &scopedEnhancementEstablishedFlow{native: f, session: s}
+	for i := range scopedTCPTerminalSlots {
+		slot := &scopedTCPTerminalSlots[i]
+		prior := slot.Load()
+		if prior != nil && (prior.flow == nil || !prior.flow.TerminalSettled() &&
+			(prior.native.ClosedAtUnixMS() <= 0 || prior.native.ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention))) {
+			continue
+		}
+		r.slot = i
+		if slot.CompareAndSwap(prior, r) {
+			if prior != nil && !prior.flow.TerminalSettled() {
+				recordUnsettledScopedClose(prior)
+			}
+			return r
+		}
+	}
+	return nil
 }
 
 func (w *scopedEnhancementFlowAdmission) NativeCurrent() bool {
 	return w != nil && w.session != nil && w.native != nil && w.native.NativeCurrent() && w.session.observationNativeCurrent() &&
 		w.native.Facts().Permit == w.session.facts
+}
+
+func (w *scopedEnhancementFlowAdmission) NativeCurrentWithContextFor(ctx context.Context, original interface{ NativeCurrent() bool }) bool {
+	if ctx == nil || ctx.Err() != nil || original == nil {
+		return false
+	}
+	if _, bounded := ctx.Deadline(); !bounded || original != w {
+		return original.NativeCurrent()
+	}
+	return w != nil && w.session != nil && w.native != nil && w.native.NativeCurrent() &&
+		w.session.observationNativeCurrentWithContext(ctx) && w.native.Facts().Permit == w.session.facts && ctx.Err() == nil
 }
 
 // This is a denial-only observation of the originally qualified automatic
@@ -408,7 +618,7 @@ func (s *ScopedEnhancementExecution) observationNativeCurrent() bool {
 // Pure native custody only: never re-enter a Core lease while Core holds its
 // own lock. Only the two known native lock-busy returns may await this caller.
 func (s *ScopedEnhancementExecution) observationNativeCurrentWithContext(ctx context.Context) bool {
-	for {
+	for attempt := 0; ; attempt++ {
 		current, busy := s.observationNativeCurrentOnce(ctx)
 		if !busy || ctx == nil {
 			return current
@@ -416,12 +626,8 @@ func (s *ScopedEnhancementExecution) observationNativeCurrentWithContext(ctx con
 		if _, bounded := ctx.Deadline(); !bounded {
 			return current
 		}
-		timer := time.NewTimer(100 * time.Microsecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if yieldForNativeSource(ctx, attempt) != nil {
 			return false
-		case <-timer.C:
 		}
 	}
 }
@@ -430,7 +636,7 @@ func (s *ScopedEnhancementExecution) observationNativeCurrentOnce(ctx context.Co
 	if ctx == nil || ctx.Err() != nil || s == nil || s.owner == nil || s.dns == nil || s.dns.revoked.Load() || !ruleauthority.IsCurrent(s.facts.Source) {
 		return false, false
 	}
-	if !operations.TryLock() {
+	if !operations.TryRLock() {
 		return false, true
 	}
 	owner, dns := currentRouteAuthorityOwner.Load(), dnsCapture
@@ -439,14 +645,14 @@ func (s *ScopedEnhancementExecution) observationNativeCurrentOnce(ctx context.Co
 		dns.source.NetworkContextID == s.dnsNetworkContextID && dns.source.DNSContextID == s.dnsContextID &&
 		dns.source.AndroidNetworkGeneration == s.context.Network.AndroidNetworkGeneration && dns.source.NetworkGeneration == s.context.Network.Generation && dns.source.DNSEpoch == s.context.Network.DNSEpoch
 	if valid && !state.mu.TryRLock() {
-		operations.Unlock()
+		operations.RUnlock()
 		return false, true
 	}
 	if valid {
 		valid = state.initialized && state.configLoaded && state.tun == owner.tun
 		state.mu.RUnlock()
 	}
-	operations.Unlock()
+	operations.RUnlock()
 	return valid && ctx.Err() == nil, false
 }
 
@@ -506,57 +712,24 @@ func (s *ScopedEnhancementExecution) AdmitRouteScopedTCPFlow(native *tunnel.Rout
 		facts.Trial = trial.trial
 	}
 	facts.Selection = scopedEnhancementSelectionFacts(f.Selection)
-	if !s.flowMu.TryLock() {
-		stage = tunnel.ObservationMobileFlowLockBusy
-		return false
-	}
-	defer s.flowMu.Unlock()
-	// A terminal observer can be dropped after actual source invalidation or
-	// transient contention. Reclaim only authentically closed native sockets
-	// after the existing original control retry budget, not active streams.
-	for prior := range s.flows {
-		if prior.ClosedAtUnixMS() > 0 && !prior.ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention) {
-			releaseScopedTCPTerminalSlot(s.flows[prior])
-			delete(s.flows, prior)
-		}
-	}
-	if len(s.flows) >= MaxScopedEnhancementTCPOutcomeQueue {
-		stage = tunnel.ObservationMobileFlowCapacityFull
-		return false
-	}
-	// Reserve capacity before Core admission; a rejected capacity reservation
-	// must not leave an otherwise unreachable Core flow handle behind.
-	reservation := &scopedEnhancementEstablishedFlow{native: native, session: s, slot: -1}
-	for i := range scopedTCPTerminalSlots {
-		prior := scopedTCPTerminalSlots[i].Load()
-		if prior != nil && prior.flow != nil {
-			if prior.flow.TerminalSettled() || prior.native.ClosedAtUnixMS() > 0 && !prior.native.ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention) {
-				scopedTCPTerminalSlots[i].CompareAndSwap(prior, nil)
-			}
-		}
-		if scopedTCPTerminalSlots[i].CompareAndSwap(nil, reservation) {
-			// Do not mutate a published reservation. Its replacement below has
-			// the immutable index and complete admitted Core handle.
-			reservation = &scopedEnhancementEstablishedFlow{native: native, session: s, slot: i}
-			break
-		}
-	}
-	if reservation.slot < 0 {
+	reservation := reserveScopedTCPFlow(s, native)
+	if reservation == nil {
+		native.NoteObservationSlotFull()
+		observedRoutes.flowSlotMisses.Add(1)
 		stage = tunnel.ObservationMobileFlowSlotFull
 		return false
 	}
+	defer releaseScopedTCPTerminalSlot(reservation)
 	flow, err := handle.learner.AdmitEstablishedFlow(&scopedEnhancementFlowAdmission{session: s, native: native, facts: facts})
 	if err != nil || flow == nil {
 		stage = tunnel.ObservationMobileFlowCoreDeclined
-		scopedTCPTerminalSlots[reservation.slot].Store(nil)
 		return false
 	}
-	if s.flows == nil {
-		s.flows = make(map[*tunnel.RouteScopedTCPFlow]scopedEnhancementEstablishedFlow)
-	}
 	retained := &scopedEnhancementEstablishedFlow{flow: flow, facts: facts, session: s, native: native, slot: reservation.slot}
-	scopedTCPTerminalSlots[reservation.slot].Store(retained)
-	s.flows[native] = *retained
+	if !scopedTCPTerminalSlots[reservation.slot].CompareAndSwap(reservation, retained) {
+		stage = tunnel.ObservationMobileFlowSlotFull
+		return false
+	}
 	stage, admitted = tunnel.ObservationMobileCoreFlowAdmitted, true
 	if facts.Selection != nil {
 		s.adoptSelection(native, flow)
@@ -580,35 +753,42 @@ func (s *ScopedEnhancementExecution) RetryRouteScopedTCPFlowObservation() bool {
 }
 
 func (s *ScopedEnhancementExecution) ObserveRouteScopedTCPFlowOutcome(native *tunnel.RouteScopedTCPOutcome) {
-	if s != nil && native != nil && native.EstablishedFlow() != nil && native.Facts().Kind == "transport_closed" {
-		// No live Core/native check or flow-map lock on Close. Drain authenticates
-		// the exact original admission and Core independently fences ingestion.
-		select {
-		case scopedTCPOutcomeQueue.wake <- struct{}{}:
-		default:
+	if s == nil || native == nil || native.EstablishedFlow() == nil {
+		return
+	}
+	flow := native.EstablishedFlow()
+	if flow.TerminalOutcome() != native {
+		retained := scopedTCPFlowFor(s, flow)
+		if retained == nil {
+			return
 		}
-		return
+		if !native.FirstComparisonProgress() {
+			if retained.flow.Current() && native.Claim() {
+				enqueueScopedEnhancementTCPOutcome(scopedEnhancementFlowOutcome(s, native, retained), nil)
+			}
+			return
+		}
+		// The native claim validates this exact producer. As on Close, leave
+		// the potentially contended Core source read to the existing consumer.
+		if !native.Claim() || !retained.firstReply.CompareAndSwap(nil, native) {
+			return
+		}
 	}
-	if s == nil || native == nil || native.EstablishedFlow() == nil || !native.Current() || !s.flowMu.TryLock() {
-		return
+	select {
+	case scopedTCPOutcomeQueue.wake <- struct{}{}:
+	default:
 	}
-	retained := s.flows[native.EstablishedFlow()]
-	s.flowMu.Unlock()
-	flow := retained.flow
-	if flow == nil || !flow.Current() || !native.Claim() {
-		return
-	}
-	enqueueScopedEnhancementTCPOutcome(scopedEnhancementFlowOutcome(s, native, retained), nil)
 }
 
-func scopedEnhancementFlowOutcome(s *ScopedEnhancementExecution, native *tunnel.RouteScopedTCPOutcome, retained scopedEnhancementEstablishedFlow) *ScopedEnhancementTCPOutcome {
+func scopedEnhancementFlowOutcome(s *ScopedEnhancementExecution, native *tunnel.RouteScopedTCPOutcome, retained *scopedEnhancementEstablishedFlow) *ScopedEnhancementTCPOutcome {
 	f := native.Facts()
 	// Retain the exact query from opened admission. Never re-resolve a target
 	// or consult a renewed/expired catalog while reporting an old stream.
 	query := retained.facts.Query
 	facts := appservice.RuntimeEnhancementTargetOutcome{Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, StartedUnixNS: f.StartedUnixNS, ObservedUnixNS: f.ObservedUnixNS, ElapsedMS: f.ElapsedMS,
-		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, AdapterChain: append([]string(nil), f.AdapterChain...),
+		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, ClosedDownloadActivity: f.ClosedDownloadActivity,
+		ClosedPromptDelivery: f.ClosedPromptDelivery, TLSReplyExcluded: f.TLSReplyExcluded, AdapterChain: append([]string(nil), f.AdapterChain...),
 		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP, Flow: retained.flow}
 	facts.NativeChain = retained.facts.NativeChain
 	for _, window := range f.Windows {
@@ -620,7 +800,7 @@ func scopedEnhancementFlowOutcome(s *ScopedEnhancementExecution, native *tunnel.
 		facts.Trial = trial.trial
 	}
 	facts.Selection = scopedEnhancementSelectionFacts(f.Selection)
-	return &ScopedEnhancementTCPOutcome{session: s, native: native, facts: facts}
+	return &ScopedEnhancementTCPOutcome{session: s, native: native, facts: facts, retained: retained}
 }
 
 func scopedEnhancementSelectionFacts(f tunnel.RouteScopedTCPSelectionFacts) *appservice.RuntimeEnhancementTargetSelectionFacts {
@@ -649,53 +829,73 @@ func DrainScopedEnhancementTCPOutcomes(limit int) []appservice.RuntimeEnhancemen
 	// starve Close behind four full batches. Existing ordinary facts included
 	// in this batch stay before terminal; missing older windows are never filled
 	// and remain fail-closed under Core's original sequence/gap qualification.
-	terminals := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, 0, limit)
+	priority := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, 0, limit)
+	var replies [MaxScopedEnhancementTCPOutcomeDrain]*scopedEnhancementEstablishedFlow
+	nr := 0
 	remaining := 0
-	for i := range scopedTCPTerminalSlots {
+	start := int(scopedTCPDrainStart.Load())
+	var resume int
+	for offset := range scopedTCPTerminalSlots {
+		i := (start + offset) % len(scopedTCPTerminalSlots)
 		retained := scopedTCPTerminalSlots[i].Load()
 		if retained == nil || retained.flow == nil {
 			continue
 		}
 		closed := retained.native.ClosedAtUnixMS()
-		// Read the owner after the retained slot. An earlier snapshot could
-		// mistake a concurrently published successor's slot for a retired one.
-		owner := currentRouteAuthorityOwner.Load()
-		// Stop/replacement permanently withdraws this exact owner. Release
-		// only an already closed slot; never close an active old stream or
-		// turn source withdrawal into a durable terminal acknowledgement.
-		if closed > 0 && retained.session != nil && retained.session.owner != nil &&
-			(owner == nil || retained.session.owner != owner) {
-			scopedTCPTerminalSlots[i].CompareAndSwap(retained, nil)
+		if retained.retireTerminal(closed) {
 			continue
 		}
-		settled := retained.flow.TerminalSettled()
-		if settled || closed > 0 && !retained.native.ClosedObservationWithin(ScopedEnhancementClosedTerminalRetention) {
-			scopedTCPTerminalSlots[i].CompareAndSwap(retained, nil)
-			stage := tunnel.ObservationMobileTerminalExpired
-			if settled {
-				stage = tunnel.ObservationMobileTerminalSettled
-			}
-			retained.native.PublishObservationDiagnosticOnce(stage, tunnel.RouteScopedObservationState{
-				ConnectionClosedKnown: true, ConnectionClosed: closed > 0, ObservationAdmittedKnown: true, ObservationAdmitted: true})
-			continue
-		}
-		if len(terminals) >= limit {
+		if len(priority) >= limit {
 			remaining++
 			break
 		}
 		terminal := retained.native.TerminalOutcome()
+		if terminal == nil && closed == 0 && retained.firstReply.Load() != nil {
+			if nr < limit {
+				replies[nr] = retained
+				nr++
+			} else {
+				remaining++
+			}
+		}
 		if terminal != nil {
 			claimed := terminal.ClaimTerminalObservation()
 			stage := tunnel.ObservationMobileTerminalClaimDeclined
 			if claimed {
+				observedRoutes.terminalClaimed.Add(1)
 				stage = tunnel.ObservationMobileTerminalClaimed
-				terminals = append(terminals, scopedEnhancementFlowOutcome(retained.session, terminal, *retained))
+				priority = append(priority, scopedEnhancementFlowOutcome(retained.session, terminal, retained))
+				resume = i + 1
 			}
 			retained.native.PublishObservationDiagnosticOnce(stage, tunnel.RouteScopedObservationState{
 				ConnectionClosedKnown: true, ConnectionClosed: closed > 0, ObservationAdmittedKnown: true, ObservationAdmitted: true,
 				TerminalCapturedKnown: true, TerminalCaptured: true, TerminalClaimedKnown: true, TerminalClaimed: claimed,
 				StageAcceptedKnown: true, StageAccepted: claimed})
 		}
+	}
+	// Prioritize terminal custody. Only still-open original slots can use
+	// the remaining budget; a concurrent scan, Close, or owner change cannot
+	// turn this hint into a second receipt. Core validates before ingestion.
+	terminalCount := len(priority)
+	for _, r := range replies[:nr] {
+		if len(priority) == limit {
+			remaining++
+			break
+		}
+		if scopedTCPTerminalSlots[r.slot].Load() != r || r.session == nil || r.session.owner == nil || r.session.observationSourceRetired(currentRouteAuthorityOwner.Load()) {
+			continue
+		}
+		if pending := r.firstReply.Swap(nil); pending != nil && r.native.ClosedAtUnixMS() == 0 {
+			priority = append(priority, scopedEnhancementFlowOutcome(r.session, pending, r))
+			resume = r.slot + 1
+		}
+	}
+	// A concurrent drain may have moved ahead. The cursor never authorizes
+	// delivery: every row still requires the original atomic claim.
+	if remaining != 0 && len(priority) == limit {
+		scopedTCPDrainStart.CompareAndSwap(uint32(start), uint32(resume%len(scopedTCPTerminalSlots)))
+	} else if start != 0 && remaining == 0 {
+		scopedTCPDrainStart.CompareAndSwap(uint32(start), 0)
 	}
 	scopedTCPOutcomeQueue.mu.Lock()
 	// Producers cannot append a successor's row between this owner sample
@@ -704,31 +904,29 @@ func DrainScopedEnhancementTCPOutcomes(limit int) []appservice.RuntimeEnhancemen
 	// Ordinary facts from a verified retired owner cannot be handed to the
 	// successor's learner. Missing/inert test carriers do not prove owner
 	// loss; their existing Core authentication guards still reject them.
-	live := scopedTCPOutcomeQueue.rows[:0]
-	for _, row := range scopedTCPOutcomeQueue.rows {
-		if row != nil && row.session != nil && row.session.owner != nil &&
-			(owner == nil || row.session.owner != owner) {
+	// Early evidence precedes later ordinary windows. A first reply can
+	// arrive between the slot scan and this queue read: leave any later
+	// progress on that flow for the next drain rather than inventing a gap.
+	rows := scopedTCPOutcomeQueue.rows
+	result := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, 0, min(limit, len(rows)+len(priority)))
+	result = append(result, priority[terminalCount:]...)
+	keep := rows[:0]
+	for _, row := range rows {
+		if row != nil && row.session.observationSourceRetired(owner) {
 			continue
 		}
-		live = append(live, row)
+		if len(result)+terminalCount >= limit || row != nil && row.facts.Kind == "transport_progress" &&
+			row.retained != nil && row.retained.firstReply.Load() != nil && row.retained.native.ClosedAtUnixMS() == 0 {
+			keep = append(keep, row)
+			continue
+		}
+		result = append(result, row)
 	}
-	for i := len(live); i < len(scopedTCPOutcomeQueue.rows); i++ {
-		scopedTCPOutcomeQueue.rows[i] = nil
-	}
-	scopedTCPOutcomeQueue.rows = live
-	n := min(limit-len(terminals), len(scopedTCPOutcomeQueue.rows))
-	result := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, n, n+len(terminals))
-	for i := 0; i < n; i++ {
-		result[i] = scopedTCPOutcomeQueue.rows[i]
-	}
-	copy(scopedTCPOutcomeQueue.rows, scopedTCPOutcomeQueue.rows[n:])
-	for i := len(scopedTCPOutcomeQueue.rows) - n; i < len(scopedTCPOutcomeQueue.rows); i++ {
-		scopedTCPOutcomeQueue.rows[i] = nil
-	}
-	scopedTCPOutcomeQueue.rows = scopedTCPOutcomeQueue.rows[:len(scopedTCPOutcomeQueue.rows)-n]
-	remaining += len(scopedTCPOutcomeQueue.rows)
+	clear(rows[len(keep):])
+	scopedTCPOutcomeQueue.rows = keep
+	remaining += len(keep)
 	scopedTCPOutcomeQueue.mu.Unlock()
-	result = append(result, terminals...)
+	result = append(result, priority[:terminalCount]...)
 	if remaining != 0 {
 		select {
 		case scopedTCPOutcomeQueue.wake <- struct{}{}:
@@ -831,15 +1029,32 @@ func (o *ScopedEnhancementTCPOutcome) TargetTLSHelloRace() (appservice.RuntimeEn
 	if o == nil || o.native == nil {
 		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
 	}
-	r := o.native.TLSHelloReceipt()
+	return o.helloObservation(o.native.TLSHelloReceipt(), false)
+}
+
+// A HelloRetryRequest proves that the pair raced. It cannot supply a
+// completion time, health observation or winner preference.
+func (o *ScopedEnhancementTCPOutcome) TargetTLSHelloRetry() (appservice.RuntimeEnhancementTLSHelloRace, *appservice.RuntimeEnhancementTargetSelectionTicket) {
+	if o == nil || o.native == nil {
+		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
+	}
+	return o.helloObservation(o.native.TLSHelloParticipation(), true)
+}
+
+func (o *ScopedEnhancementTCPOutcome) helloObservation(r *tunnel.RouteScopedTLSHelloReceipt, retry bool) (appservice.RuntimeEnhancementTLSHelloRace, *appservice.RuntimeEnhancementTargetSelectionTicket) {
 	if r == nil || !r.BelongsTo(o.session) || !o.Current() {
 		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
 	}
 	wait, normal := r.TLSHelloWait()
 	t, ok := o.native.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
-	if !normal || !ok || wait < 0 {
+	if normal == retry || !ok || wait < 0 {
 		return appservice.RuntimeEnhancementTLSHelloRace{}, nil
 	}
 	ids := r.CandidateIdentities()
-	return appservice.RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1], WinnerCandidateIdentity: r.WinnerIdentity(), WinnerAttemptID: r.AttemptID(), ClientHelloToServerHelloUS: uint64(wait.Microseconds()), ObservedAtUnixMS: r.CleanupAcknowledgedAt().UnixMilli()}, t
+	return appservice.RuntimeEnhancementTLSHelloRace{
+		PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1],
+		WinnerCandidateIdentity: r.WinnerIdentity(), WinnerAttemptID: r.AttemptID(),
+		ClientHelloToServerHelloUS: uint64(wait.Microseconds()), ObservedAtUnixMS: r.CleanupAcknowledgedAt().UnixMilli(),
+		UnansweredLeadMS: r.UnansweredLead().Milliseconds(),
+	}, t
 }

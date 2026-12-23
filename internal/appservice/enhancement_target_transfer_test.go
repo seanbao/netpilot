@@ -60,8 +60,7 @@ func scopedTransferOpened(t *testing.T, l *RuntimeEnhancementTargetLearner, leas
 	}
 	return f
 }
-func scopedTransferWindow(t *testing.T, l *RuntimeEnhancementTargetLearner, f *RuntimeEnhancementTargetFlow, clock *atomic.Int64, seq int64, elapsed time.Duration, down int64) RuntimeEnhancementTargetOutcome {
-	t.Helper()
+func scopedProgressWindowFacts(f *RuntimeEnhancementTargetFlow, clock *atomic.Int64, seq int64, elapsed time.Duration, down int64) RuntimeEnhancementTargetOutcome {
 	p := f.private
 	start := p.facts.StartedUnixNS
 	up, download := int64(0), int64(0)
@@ -78,7 +77,13 @@ func scopedTransferWindow(t *testing.T, l *RuntimeEnhancementTargetLearner, f *R
 	facts.ObservedUnixNS = observed
 	facts.ObservedAtUnixMS = observed / 1_000_000
 	facts.Windows = []RuntimeEnhancementTransferWindow{{Sequence: seq, StartedUnixNS: start, ObservedUnixNS: observed, ElapsedNS: int64(elapsed), UploadStartBytes: up, UploadEndBytes: up + 100, DownloadStartBytes: download, DownloadEndBytes: download + down}}
-	w := &enhancementLearningTestWitness{lease: p.lease, current: true, facts: facts}
+	return facts
+}
+
+func scopedTransferWindow(t *testing.T, l *RuntimeEnhancementTargetLearner, f *RuntimeEnhancementTargetFlow, clock *atomic.Int64, seq int64, elapsed time.Duration, down int64) RuntimeEnhancementTargetOutcome {
+	t.Helper()
+	facts := scopedProgressWindowFacts(f, clock, seq, elapsed, down)
+	w := &enhancementLearningTestWitness{lease: f.private.lease, current: true, facts: facts}
 	before := scopedTransferIngestDiagnosticForTest(f)
 	ingestStarted := time.Now()
 	result, e := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{w})
@@ -86,7 +91,7 @@ func scopedTransferWindow(t *testing.T, l *RuntimeEnhancementTargetLearner, f *R
 	if e != nil || result.Accepted != 1 {
 		after := scopedTransferIngestDiagnosticForTest(f)
 		t.Fatalf("real scoped window seq %d (ingest elapsed %s, budget %s, logical now %d, source until %d): %+v %v; diagnostic before=%+v after=%+v",
-			seq, ingestElapsed, runtimeEnhancementCollectionBudget, clock.Load(), p.lease.Binding().ValidUntilUnixMS, result, e, before, after)
+			seq, ingestElapsed, runtimeEnhancementCollectionBudget, clock.Load(), f.private.lease.Binding().ValidUntilUnixMS, result, e, before, after)
 	}
 	return facts
 }
@@ -1562,5 +1567,57 @@ func TestScopedTransferTrustedTerminalRecoveryNeverRefillsOriginalTrial(t *testi
 	if !ok || again.Trial != health.Trial || again.Trial.Metadata() != metadata || svc.stateStore().versionLocked() != version ||
 		len(learner.private.cache.view.Load().entries[terminals[0].Flow.private.key].transfer.Decision.Samples) != 3 {
 		t.Fatal("duplicate old recovered windows refilled/reissued trial or counted samples again", again)
+	}
+}
+
+func TestScopedTransferCompactedHealthCannotBlockARealTerminal(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, l, lease, q, _, clock := enhancementLearningFixtureWithStore(t, store)
+	defer svc.Close()
+	makeClose := func(i int) *enhancementLearningTestWitness {
+		f := scopedTransferOpened(t, l, lease, q, clock, fmt.Sprintf("closing-%03d", i), q.Candidates[0].Identity, nil)
+		x := scopedTransferRetainedTailForTest(f, 1)
+		x.UploadBytes, x.DownloadBytes = 392, 1200
+		x.Windows[0].UploadEndBytes, x.Windows[0].DownloadEndBytes = 392, 1200
+		clock.Store(x.ObservedAtUnixMS + 1)
+		return &enhancementLearningTestWitness{lease: lease, current: true, facts: x}
+	}
+	old := makeClose(0)
+	key := old.facts.Flow.private.key
+	newer := make([]RuntimeEnhancementTargetOutcomeWitness, 24)
+	for i := range newer {
+		newer[i] = makeClose(i + 1)
+	}
+	if got, err := l.IngestPending(t.Context(), newer); err != nil || got.Accepted != len(newer) {
+		t.Fatal(got, err)
+	}
+	snapshot := cloneScopedCacheEvidence(l.private.cache.view.Load().entries[key].snapshot)
+	if !slices.ContainsFunc(snapshot.Records, func(r routing.TargetEvidenceRecord) bool {
+		return r.Key.Level == routing.TargetEvidenceBidirectional && r.DiscardThroughUnixMS >= old.facts.ObservedAtUnixMS
+	}) {
+		t.Fatal("fixture did not advance the exact path's health watermark")
+	}
+	events := []RuntimeEnhancementTargetOutcomeWitness{old}
+	invalid := cloneScopedTransferFacts(old.facts)
+	invalid.CandidateIdentity = "unrelated"
+	if got, err := l.IngestPending(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: invalid}}); err != nil || got.Accepted != 0 || old.facts.Flow.TerminalSettled() {
+		t.Fatal("invalid receipt was settled", got, err)
+	}
+	prior := learningCounts.compactedHealth.Load()
+	if got, err := l.IngestPending(t.Context(), events); err != nil || got.Accepted != 1 || !old.facts.Flow.TerminalSettled() || learningCounts.compactedHealth.Load() <= prior {
+		t.Fatal("late terminal was held for a permanently discarded health event", got, err)
+	}
+	if !reflect.DeepEqual(l.private.cache.view.Load().entries[key].snapshot, snapshot) {
+		t.Fatal("late receipt modified newer health or its watermark")
+	}
+	if got, err := l.IngestPending(t.Context(), events); err != nil || got.Accepted != 0 {
+		t.Fatal("replayed a settled receipt", got, err)
+	}
+	successor := makeClose(99)
+	if got, err := l.IngestPending(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{successor}); err != nil || got.Accepted != 1 || !successor.facts.Flow.TerminalSettled() {
+		t.Fatal("new receipt starved", got, err)
 	}
 }

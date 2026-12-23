@@ -437,6 +437,30 @@ void main() {
       expect(grants.slots.first, historical);
     });
   }
+  for (final groupFirst in [true, false]) {
+    test(
+        'matching rule owns temporary route even with a group, group first = $groupFirst',
+        () async {
+      final routes = ScopedTemporaryRoutes();
+      final grants = ScopedTemporaryGrants(routes);
+      grants.owner.record.scope = pb.EnhancementGrantScope(
+          rule: grants.owner.record.scope.target.rule.deepCopy());
+      final group = grants.owner.deepCopy()
+        ..record.recordId = 'egr1:${'d' * 32}'
+        ..record.scope = pb.EnhancementGrantScope(
+            group: pb.EnhancementGrantGroupBinding(
+                name: routes.template.scoped.originalAdapter));
+      grants.slots.insert(groupFirst ? 0 : 1, group);
+      final actual = await readTemporaryTargetScopedReference(
+          client: grants,
+          loadSource: grants.loadSource,
+          profile: routes.profile,
+          target: routes.target,
+          configurationRevision: routes.configuration,
+          nowMs: () => routes.now);
+      expect(actual, routes.reference);
+    });
+  }
   for (final reason in [
     'missing',
     'inactive-target',
@@ -571,21 +595,38 @@ void main() {
     expect(h.mutations.sends.length, 2);
     expect(tester.takeException(), isNull);
   });
-  testWidgets(
-      'missing authorization exposes existing review action and creates no route',
-      (tester) async {
-    final h = ScopedJourney();
-    addTearDown(h.dispose);
-    h.grants.slots.clear();
-    await h.operations.refresh();
-    await tester.pumpWidget(h.app());
-    await tester.pumpAndSettle();
-    await tap(tester, const Key('temporary-open-authorization'));
-    expect(h.authorizations, 1);
-    expect(h.routes.previewRequests, isEmpty);
-    expect(h.mutations.sends, isEmpty);
-    expect(h.store.creates, 0);
-  });
+  for (final language in AppLanguage.values) {
+    for (final conflicting in [false, true]) {
+      testWidgets(
+          'temporary permission help distinguishes missing and conflicting scopes without sending $language $conflicting',
+          (tester) async {
+        final h = ScopedJourney();
+        addTearDown(h.dispose);
+        if (conflicting) {
+          h.grants.slots.add(h.grants.owner.deepCopy());
+        } else {
+          h.grants.slots.clear();
+        }
+        await h.operations.refresh();
+        await tester.pumpWidget(h.app(language: language));
+        await tester.pumpAndSettle();
+        final t = AppStrings(language);
+        expect(t.reroutingPermissionConflict,
+            isNot(t.reroutingPermissionUnavailable));
+        expect(
+            find.text(conflicting
+                ? t.reroutingPermissionConflict
+                : t.reroutingPermissionUnavailable),
+            findsOneWidget);
+        expect(find.text(t.reviewReroutingPermission), findsOneWidget);
+        await tap(tester, const Key('temporary-open-authorization'));
+        expect(h.authorizations, 1);
+        expect(h.routes.previewRequests, isEmpty);
+        expect(h.mutations.sends, isEmpty);
+        expect(h.store.creates, 0);
+      });
+    }
+  }
   for (final missing in ['candidate', 'identity', 'both']) {
     testWidgets(
         'incomplete scripted F13 tuple fails before listing when missing $missing',

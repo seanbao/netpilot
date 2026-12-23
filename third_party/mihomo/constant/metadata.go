@@ -220,6 +220,17 @@ type Metadata struct {
 	RouteSource       string `json:"routeSource,omitempty"`
 	RouteChangeReason string `json:"routeChangeReason,omitempty"`
 	RouteGrantSHA256  string `json:"routeGrantSha256,omitempty"`
+	// Display evidence only. No identities, authority, or rankings are derived
+	// from these fields, even when the chosen exit matches the original.
+	RouteSelectionBasis         string `json:"routeSelectionBasis,omitempty"`
+	RouteCandidateCount         uint8  `json:"routeCandidateCount,omitempty"`
+	RouteDirectCandidate        bool   `json:"routeDirectCandidate,omitempty"`
+	RouteDirectRaced            bool   `json:"routeDirectRaced,omitempty"`
+	RouteServerHelloUS          int64  `json:"routeServerHelloUs,omitempty"`
+	RouteDirectMissingIPVersion uint8  `json:"routeDirectMissingIpVersion,omitempty"`
+	RouteTLSRaceSkip            string `json:"routeTLSRaceSkip,omitempty"`
+	RouteSelectionDetail        string `json:"routeSelectionDetail,omitempty"`
+	RoutePriorDeliveryGapMS     uint32 `json:"routePriorDeliveryGapMs,omitempty"`
 	// Read-only receipt for this exact scoped attempt. Never serialized.
 	RecordedStallFallback func() bool `json:"-"`
 	// Structural authority is captured across the real match, never supplied by

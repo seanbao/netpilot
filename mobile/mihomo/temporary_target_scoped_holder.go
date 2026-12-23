@@ -45,13 +45,6 @@ var installedTemporaryScopedHolder atomic.Pointer[nativeTemporaryScopedHolder]
 var temporaryScopedInstallMu sync.Mutex
 var temporaryScopedInstallSequence atomic.Uint64
 
-func signalScopedLeaseMaintenance() {
-	select {
-	case scopedTCPOutcomeQueue.wake <- struct{}{}:
-	default:
-	}
-}
-
 func (TemporaryTargetScopedExecutionCollection) MarshalJSON() ([]byte, error) {
 	return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 }
@@ -87,12 +80,12 @@ func (h *nativeTemporaryScopedHolder) sourceCurrent() bool {
 	if h == nil || h.owner == nil || h.dns == nil || h.native == nil || h.dns.revoked.Load() || h.retired.Load() ||
 		time.Now().UnixMilli() < h.native.header.IssuedAtUnixMS || time.Now().UnixMilli() >= h.native.header.ValidUntilUnixMS ||
 		time.Now().Before(h.native.created) || !time.Now().Before(h.native.deadline) ||
-		!ruleauthority.IsCurrent(h.native.header.Source) || !operations.TryLock() {
+		!ruleauthority.IsCurrent(h.native.header.Source) || !operations.TryRLock() {
 		return false
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	installed := h.installed.Load() && installedTemporaryScopedHolder.Load() == h
-	if currentRouteAuthorityOwner.Load() != h.owner || dnsCapture != h.dns || !installed && currentRouteNativeInspection != h.native || h.native.revoked ||
+	if currentRouteAuthorityOwner.Load() != h.owner || dnsCapture != h.dns || !installed && currentRouteNativeInspection != h.native || h.native.revoked.Load() ||
 		h.native.catalog != currentRouteAuthorityRead || h.native.owner != h.owner || h.owner.OwnerEpoch != h.binding.Publication.OwnerEpoch ||
 		h.native.header.CaptureID != h.binding.CaptureID || h.native.header.CatalogCaptureID != h.binding.CatalogCaptureID ||
 		h.native.header.Source != (ruleauthority.Source{NativeEpoch: h.binding.Publication.NativeEpoch, RuleRevision: h.binding.Publication.RuleRevision, ProxyRevision: h.binding.Publication.ProxyRevision}) ||
@@ -117,18 +110,6 @@ func (h *nativeTemporaryScopedHolder) authorityCurrent() bool {
 		return h.stateCore.Current()
 	}
 	return h.core != nil && h.core.Current()
-}
-func (h *nativeTemporaryScopedHolder) allocationCurrentFor(permit *nativeTemporaryScopedPermit, lease *appservice.RuntimeTemporaryTargetScopedExecutionLease) bool {
-	return h.allocationReadStatusFor(permit, lease) == appservice.RuntimeScopedCurrentReady
-}
-func (h *nativeTemporaryScopedHolder) allocationReadStatusFor(permit *nativeTemporaryScopedPermit, lease *appservice.RuntimeTemporaryTargetScopedExecutionLease) appservice.RuntimeScopedCurrentStatus {
-	// The complete cohort authenticates publication/empty ACK. Future sockets
-	// consume their original exact target-slot lease. Another target's change
-	// or metadata deadline cannot revoke this independent target's custody.
-	if h == nil || !h.installed.Load() || installedTemporaryScopedHolder.Load() != h || !h.owns(permit, lease) || !h.sourceCurrent() {
-		return appservice.RuntimeScopedCurrentUnavailable
-	}
-	return lease.CurrentReadStatus()
 }
 func (h *nativeTemporaryScopedHolder) owns(permit *nativeTemporaryScopedPermit, lease *appservice.RuntimeTemporaryTargetScopedExecutionLease) bool {
 	if h == nil || permit == nil || lease == nil {
@@ -200,13 +181,13 @@ func PrepareTemporaryTargetScopedStateCollection(ctx context.Context, state *app
 }
 
 func prepareTemporaryTargetScopedHolder(ctx context.Context, core *appservice.RuntimeTemporaryTargetScopedExecutionCollection, stateCore *appservice.RuntimeTemporaryTargetScopedStateCollection, b appservice.RuntimeTemporaryTargetScopedExecutionCollectionBinding, leases []*appservice.RuntimeTemporaryTargetScopedExecutionLease, slots []appservice.RuntimeTemporaryTargetScopedStateSlot, expected *nativeTemporaryScopedHolder) (*TemporaryTargetScopedExecutionCollection, error) {
-	if b.CollectionEpoch == 0 || len(leases) > 16 || !operations.TryLock() {
+	if b.CollectionEpoch == 0 || len(leases) > 16 || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	h := &nativeTemporaryScopedHolder{core: core, stateCore: stateCore, slots: append([]appservice.RuntimeTemporaryTargetScopedStateSlot(nil), slots...), expected: expected, binding: b, leases: append([]*appservice.RuntimeTemporaryTargetScopedExecutionLease(nil), leases...),
 		owner: currentRouteAuthorityOwner.Load(), dns: dnsCapture, native: currentRouteNativeInspection,
 		reference: temporaryScopedNativeReference("installation", []any{temporaryScopedInstallSequence.Add(1), b})}
-	operations.Unlock()
+	operations.RUnlock()
 	if !h.sourceCurrent() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
@@ -227,8 +208,7 @@ func prepareTemporaryTargetScopedHolder(ctx context.Context, core *appservice.Ru
 		for _, candidate := range p.facts.Candidates {
 			found = found || reflect.DeepEqual(candidate, *r.Source.SelectedCandidate)
 		}
-		bound := p.permit.execution.Load()
-		if !found || bound != nil && bound != lease || bound == nil && !p.permit.execution.CompareAndSwap(nil, lease) {
+		if !found || !p.permit.bind(lease, r) {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
 		p.permit.holder.CompareAndSwap(nil, h)
@@ -258,7 +238,7 @@ func InstallTemporaryTargetScopedExecutionCollection(ctx context.Context, next, 
 		return appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	for _, p := range h.prepared {
-		if !p.NativeCurrent() || !p.permit.execution.Load().Current() {
+		if !p.NativeCurrent() || !p.permit.executionLease().Current() {
 			return appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
 	}
@@ -270,7 +250,6 @@ func InstallTemporaryTargetScopedExecutionCollection(ctx context.Context, next, 
 	if prior != nil {
 		prior.retired.Store(true)
 	}
-	signalScopedLeaseMaintenance()
 	return nil
 }
 
@@ -280,7 +259,6 @@ func clearInstalledTemporaryTargetScopedHolder() {
 		prior.retired.Store(true)
 	}
 	temporaryScopedInstallMu.Unlock()
-	signalScopedLeaseMaintenance()
 	AcknowledgeRuntimeTemporaryTargetObservation(RuntimeTemporaryTargetObservationSequence())
 }
 
@@ -339,11 +317,11 @@ func ReadRuntimeTemporaryTargetScopedExecution(ctx context.Context, profile stri
 	// This optional Core read runs before the caller takes its Core status
 	// mutex. Retain only actual eligible original actors; a changed A cannot
 	// make its stale lease abort the status projection for unchanged B.
-	for _, lease := range h.leases {
-		if lease != nil && lease.Current() {
-			w.installed = append(w.installed, lease)
-		}
+	current, err := currentRepairLeases(h.leases)
+	if err != nil {
+		return nil, err
 	}
+	w.installed = current
 	w.facts.ObservedAtUnixMS = time.Now().UnixMilli()
 	if !w.NativeCurrent() || ctx.Err() != nil {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
@@ -389,22 +367,19 @@ func selectTemporaryTargetScopedRoute(ctx context.Context, r tunnel.RouteResolut
 	if match == nil {
 		return tunnel.RouteResolutionSelection{}, false
 	}
-	if !match.permit.Current() {
+	// SelectContext calls this branch's original permit before and after
+	// joining its actual native chain. Fence the installation around that
+	// operation without traversing the same native graph twice more.
+	if match.permit == nil || !h.nativeCurrent() {
 		return tunnel.RouteResolutionSelection{}, true
 	}
-	rc := match.permit.execution.Load().Record()
-	if rc == nil || rc.Source.SelectedCandidate == nil {
+	choice := match.permit.choice.Load()
+	if choice == nil || !h.owns(match.permit, choice.lease) || choice.verified != "" && (r.DestinationIsFakeIP || r.DestinationIP != choice.verified || r.OriginalDestinationIP != choice.verified) {
 		return tunnel.RouteResolutionSelection{}, true
 	}
-	if len(rc.Source.VerifiedAddresses) != 0 {
-		if len(rc.Source.VerifiedAddresses) != 1 || r.DestinationIsFakeIP ||
-			r.DestinationIP != rc.Source.VerifiedAddresses[0].Address || r.OriginalDestinationIP != rc.Source.VerifiedAddresses[0].Address {
-			return tunnel.RouteResolutionSelection{}, true
-		}
-	}
-	branch := match.branches[rc.Source.SelectedCandidate.CandidateReference]
+	branch := match.branches[choice.candidate.CandidateReference]
 	selection := branch.SelectContext(ctx, r)
-	if selection == nil || !match.permit.Current() || ctx.Err() != nil {
+	if selection == nil || ctx.Err() != nil || !h.nativeCurrent() || match.permit.choice.Load() != choice {
 		return tunnel.RouteResolutionSelection{}, true
 	}
 	return tunnel.RouteResolutionSelection{ScopedExecution: selection, DiagnosticReason: "confirmed_temporary_scoped_native_branch"}, true

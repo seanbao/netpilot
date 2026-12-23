@@ -5,9 +5,20 @@ package desktophost
 import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"testing"
 	"time"
 )
+
+func TestMonitorCarriesObservedSkipReasonOnKeptRoute(t *testing.T) {
+	m := &C.Metadata{NetWork: C.TCP, Host: "target.test", RouteSource: "yaml", RouteOriginalAdapter: "Gateway",
+		RouteCandidateCount: 3, RouteDirectCandidate: true, RouteSelectionBasis: "original", RouteTLSRaceSkip: "non_tls"}
+	event := statistic.ConnectionMonitorEvent{TrackerInfo: &statistic.TrackerInfo{Metadata: m, Start: time.Now(), Chain: C.Chain{"leaf", "Gateway"}}, State: "active"}
+	d := connectionObservation("p", event).GetRouteDecision()
+	if d.GetTlsRaceSkip() != pb.RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_NON_TLS || d.GetDirectRaced() {
+		t.Fatal("lost serial reason", d)
+	}
+}
 
 func TestMonitorSuspectRequiresSustainedUnansweredTCP(t *testing.T) {
 	for _, tc := range []struct {

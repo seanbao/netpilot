@@ -819,6 +819,64 @@ enum RuntimeRouteChangeReason {
   RUNTIME_ROUTE_CHANGE_REASON_TRIAL = 3;
 }
 
+// Display-only evidence about the actor returned for one connection. A
+// candidate is not a dial. Only TLS_RACE implies overlapping handshakes.
+enum RuntimeRouteSelectionBasis {
+  RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED = 0;
+  RUNTIME_ROUTE_SELECTION_BASIS_SCOPED = 1;
+  RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL = 2;
+  RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE = 3;
+  RUNTIME_ROUTE_SELECTION_BASIS_RANKED = 4;
+  RUNTIME_ROUTE_SELECTION_BASIS_STABLE = 5;
+  RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE = 6;
+  RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK = 7;
+  RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION = 8;
+  RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER = 9;
+  RUNTIME_ROUTE_SELECTION_BASIS_FIXED = 10;
+  // Download sampling, trial completion and comparison retention are
+  // distinct from score hysteresis. None implies a race on this connection.
+  RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING = 11;
+  RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED = 12;
+  RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED = 13;
+}
+
+// A closed, display-only description of the decision on the winning socket.
+// Absence (including older senders) never implies a comparison or a win.
+// No name, rule, key, time of day, peer address or raw native error is valid.
+enum RuntimeSelectionDetail {
+  RUNTIME_SELECTION_DETAIL_UNSPECIFIED = 0;
+  RUNTIME_SELECTION_DETAIL_COLD = 1;
+  RUNTIME_SELECTION_DETAIL_LEARNING = 2;
+  RUNTIME_SELECTION_DETAIL_WAITING = 3;
+  RUNTIME_SELECTION_DETAIL_COOLDOWN = 4;
+  RUNTIME_SELECTION_DETAIL_BUDGET = 5;
+  RUNTIME_SELECTION_DETAIL_WINDOW = 6;
+  RUNTIME_SELECTION_DETAIL_OPENING = 7;
+  RUNTIME_SELECTION_DETAIL_DISCOVERY = 8;
+  RUNTIME_SELECTION_DETAIL_CONFIRMATION = 9;
+  RUNTIME_SELECTION_DETAIL_RECHECK = 10;
+  RUNTIME_SELECTION_DETAIL_RECENT = 11;
+  RUNTIME_SELECTION_DETAIL_HISTORY = 12;
+  RUNTIME_SELECTION_DETAIL_SERVICE = 13;
+  RUNTIME_SELECTION_DETAIL_STALLED = 14;
+  RUNTIME_SELECTION_DETAIL_BULK = 15;
+  RUNTIME_SELECTION_DETAIL_DATAGRAM = 16;
+  RUNTIME_SELECTION_DETAIL_QUIC_TRIAL = 17;
+  RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY = 18;
+  RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON = 19;
+  RUNTIME_SELECTION_DETAIL_EARLY_REVIEW = 20;
+  // A paced measurement leaves the ordinary decision in place. No claim
+  // about the relative performance of an untested exit is implied.
+  RUNTIME_SELECTION_DETAIL_BATCH_WAIT = 21;
+  RUNTIME_SELECTION_DETAIL_COST_GUARD = 22;
+  RUNTIME_SELECTION_DETAIL_SHORT_PAIR = 23;
+  RUNTIME_SELECTION_DETAIL_INTERACTIVE = 24;
+  RUNTIME_SELECTION_DETAIL_SEGMENTS = 25;
+  RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED = 26;
+  RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED = 27;
+  RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT = 28;
+}
+
 message RuntimeRouteDecision {
   string original_adapter = 1;
   string original_leaf = 2;
@@ -826,6 +884,24 @@ message RuntimeRouteDecision {
   // Identifies the permission used by this recorded connection. A fresh
   // permission read and the normal revoke CAS are required before any edit.
   string grant_sha256 = 4;
+  // These fields never authorize a dial or contribute to learning. Zero
+  // candidates means there is no record of the set on this connection.
+  RuntimeRouteSelectionBasis selection_basis = 5;
+  uint32 candidate_count = 6;
+  bool direct_candidate = 7;
+  bool direct_raced = 8;
+  // Winner only. Zero means no timing. No result for the losing path is implied.
+  uint64 server_hello_us = 9;
+  // 4 or 6 only if DIRECT was qualified but filtered by the network
+  // available to this selection. Zero gives no address-family explanation.
+  uint32 direct_missing_ip_version = 10;
+  // Optional diagnostic from the selection or handshake on this TCP flow.
+  // Absence cannot establish why the candidate paths did not overlap.
+  RuntimeTLSRaceSkip tls_race_skip = 11;
+  RuntimeSelectionDetail selection_detail = 12;
+  // Lower bound across the earlier independent short exchanges, in ms.
+  // Never a prediction, live saving, or route authorization. Zero = absent.
+  uint32 prior_delivery_gap_ms = 13;
 }
 
 message RuntimeObservation {
@@ -1852,6 +1928,9 @@ message UiPreferences {
   // UI-only checkpoint for the last unfinished import guide. An empty value
   // means there is no pending guide. No profile identifier or YAML is stored.
   optional string profile_introduction_sha256 = 6;
+  // Local opt-out. An absent field on older hosts preserves automatic checks.
+  // This never controls manual tests, grant permissions, or traffic routing.
+  optional bool startup_self_test_disabled = 7;
 }
 
 enum ExperienceMode {
@@ -1906,6 +1985,8 @@ message UpdateUiPreferencesRequest {
   optional bool quick_settings_hint_acknowledged = 5;
   // Omit to preserve the checkpoint, or set an empty string to clear it.
   optional string profile_introduction_sha256 = 6;
+  // Missing = leave unchanged. Explicit false re-enables startup checks.
+  optional bool startup_self_test_disabled = 7;
 }
 
 message UpdateUiPreferencesResponse {
@@ -2408,4 +2489,21 @@ message RuntimeEnhancementTLSHelloRace {
   string winner_attempt_id = 4;
   uint64 client_hello_to_server_hello_us = 5;
   int64 observed_at_unix_ms = 6;
+}
+
+// No host, extension, application identity, payload or free-form error.
+// Never supplies route authority or a speed measurement.
+enum RuntimeTLSRaceSkip {
+  RUNTIME_TLS_RACE_SKIP_UNSPECIFIED = 0;
+  RUNTIME_TLS_RACE_SKIP_DISABLED = 1;
+  RUNTIME_TLS_RACE_SKIP_NO_STANDBY = 2;
+  RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN = 3;
+  RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE = 4;
+  RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD = 5;
+  RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH = 6;
+  RUNTIME_TLS_RACE_SKIP_NON_TLS = 7;
+  RUNTIME_TLS_RACE_SKIP_INCOMPLETE = 8;
+  RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO = 9;
+  RUNTIME_TLS_RACE_SKIP_TRAILING_DATA = 10;
+  RUNTIME_TLS_RACE_SKIP_PRIMARY_READY = 11;
 }

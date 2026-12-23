@@ -48,6 +48,7 @@ type scopedSOCKSFixture struct {
 	allowedTCP        map[string]bool
 	allowedUDP        map[string]bool
 	beforeTCPReply    func()
+	respondTCP        func(net.Conn)
 	tcpTargets        []string
 	bodyChunkSize     int
 	bodyChunkInterval time.Duration
@@ -190,7 +191,12 @@ func (s *scopedSOCKSFixture) serve(c net.Conn) {
 		s.tcpConnects.Add(1)
 		s.mu.Lock()
 		s.tcpTargets = append(s.tcpTargets, addr.String())
+		respond := s.respondTCP
 		s.mu.Unlock()
+		if respond != nil {
+			respond(c)
+			return
+		}
 		done := make(chan struct{})
 		go func() { _, _ = io.Copy(upstream, c); close(done) }()
 		_, _ = io.Copy(c, upstream)
@@ -327,6 +333,11 @@ func scopedTCPExchangeDestination(t *testing.T, host string, port uint16, destin
 
 func scopedTCPExchangeDestinationContext(t *testing.T, ctx context.Context, host string, port uint16, destination netip.Addr) ([]byte, *C.Metadata, error) {
 	t.Helper()
+	return scopedTCPExchangeWithTimeout(t, ctx, host, port, destination, 3*time.Second)
+}
+
+func scopedTCPExchangeWithTimeout(t *testing.T, ctx context.Context, host string, port uint16, destination netip.Addr, timeout time.Duration) ([]byte, *C.Metadata, error) {
+	t.Helper()
 	client, ingress := net.Pipe()
 	m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: destination, DstPort: port,
 		SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 32101}
@@ -338,7 +349,7 @@ func scopedTCPExchangeDestinationContext(t *testing.T, ctx context.Context, host
 	}
 	done := make(chan struct{})
 	go func() { tunnel.Tunnel.HandleTCPConnContext(ctx, ingress, m); close(done) }()
-	_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+	_ = client.SetDeadline(time.Now().Add(timeout))
 	_, writeErr := fmt.Fprintf(client, "GET /fixture HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host)
 	r, err := http.ReadResponse(bufio.NewReader(client), nil)
 	var body []byte
@@ -671,7 +682,7 @@ func (h *scopedUDPPreferenceHealth) ReadScopedEnhancementHealth(_ *appservice.Ru
 	return snapshot, now < snapshot.ValidUntilUnixMS
 }
 
-func TestScopedEnhancementActualOverlappingGroupRuleDeclines(t *testing.T) {
+func TestScopedEnhancementActualRuleOwnsOverlapAndBlocksGroupWhenUnavailable(t *testing.T) {
 	f, socks, planning := scopedSocketFixture(t)
 	if _, _, err := scopedTCPExchange(t, "scope.example"); err == nil {
 		t.Fatal("expected actual original target failure")
@@ -697,8 +708,9 @@ func TestScopedEnhancementActualOverlappingGroupRuleDeclines(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := socks.tcpConnects.Load()
-	if body, m, err := scopedTCPExchange(t, "scope.example"); err == nil || len(body) != 0 || m.RouteScopedExecution != nil || socks.tcpConnects.Load() != before {
-		t.Fatal("group/install order swallowed an overlapping actual rule grant")
+	if body, m, err := scopedTCPExchange(t, "scope.example"); err != nil || !bytes.Equal(body, socks.body) || m.RouteScopedExecution == nil ||
+		m.RouteGrantSHA256 != rule.Binding().RecordSHA256 || socks.tcpConnects.Load() != before+1 {
+		t.Fatal("matching rule did not exclusively own the connection", err)
 	}
 	set := installedScopedEnhancements.Load()
 	var groupSession, ruleSession *ScopedEnhancementExecution
@@ -721,7 +733,7 @@ func TestScopedEnhancementActualOverlappingGroupRuleDeclines(t *testing.T) {
 	if ruleSession.Current() || !groupSession.Current() {
 		t.Fatal("isolated rule-current failure fixture did not preserve current group")
 	}
-	if body, m, err := scopedTCPExchange(t, "scope.example"); err == nil || len(body) != 0 || m.RouteScopedExecution != nil || socks.tcpConnects.Load() != before {
+	if body, m, err := scopedTCPExchange(t, "scope.example"); err == nil || len(body) != 0 || m.RouteScopedExecution != nil || socks.tcpConnects.Load() != before+1 {
 		t.Fatal("current group swallowed a retained exact rule after rule Current failure")
 	}
 }

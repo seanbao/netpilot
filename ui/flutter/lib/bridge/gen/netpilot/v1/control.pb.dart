@@ -3444,6 +3444,7 @@ class PlanRuntimePathsRequest extends $pb.GeneratedMessage {
     RuntimePathPlanningSnapshot? snapshot,
     $core.String? host,
     RuntimePathPlanningContext? context,
+    $core.Iterable<$core.String>? additionalHosts,
   }) {
     final $result = create();
     if (snapshot != null) {
@@ -3455,6 +3456,9 @@ class PlanRuntimePathsRequest extends $pb.GeneratedMessage {
     }
     if (context != null) {
       $result.context = context;
+    }
+    if (additionalHosts != null) {
+      $result.additionalHosts.addAll(additionalHosts);
     }
     return $result;
   }
@@ -3475,6 +3479,7 @@ class PlanRuntimePathsRequest extends $pb.GeneratedMessage {
     ..aOS(2, _omitFieldNames ? '' : 'host')
     ..aOM<RuntimePathPlanningContext>(3, _omitFieldNames ? '' : 'context',
         subBuilder: RuntimePathPlanningContext.create)
+    ..pPS(4, _omitFieldNames ? '' : 'additionalHosts')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -3546,6 +3551,11 @@ class PlanRuntimePathsRequest extends $pb.GeneratedMessage {
   void clearContext() => $_clearField(3);
   @$pb.TagNumber(3)
   RuntimePathPlanningContext ensureContext() => $_ensure(2);
+
+  /// Only with an empty host and exact context. Up to 16 distinct nonempty
+  /// hosts from one monitor drain share the policy-only read's snapshot.
+  @$pb.TagNumber(4)
+  $pb.PbList<$core.String> get additionalHosts => $_getList(3);
 }
 
 class RuntimePathMatchKey extends $pb.GeneratedMessage {
@@ -3788,6 +3798,7 @@ class PlanRuntimePathsResponse extends $pb.GeneratedMessage {
     $core.String? policySha256,
     $core.int? eligibleCandidateCount,
     $core.String? networkContextId,
+    $core.Iterable<RuntimeHostPlan>? additionalPlans,
   }) {
     final $result = create();
     if (profileId != null) {
@@ -3844,6 +3855,9 @@ class PlanRuntimePathsResponse extends $pb.GeneratedMessage {
     if (networkContextId != null) {
       $result.networkContextId = networkContextId;
     }
+    if (additionalPlans != null) {
+      $result.additionalPlans.addAll(additionalPlans);
+    }
     return $result;
   }
   PlanRuntimePathsResponse._() : super();
@@ -3898,6 +3912,9 @@ class PlanRuntimePathsResponse extends $pb.GeneratedMessage {
     ..a<$core.int>(17, _omitFieldNames ? '' : 'eligibleCandidateCount',
         $pb.PbFieldType.OU3)
     ..aOS(18, _omitFieldNames ? '' : 'networkContextId')
+    ..pc<RuntimeHostPlan>(
+        19, _omitFieldNames ? '' : 'additionalPlans', $pb.PbFieldType.PM,
+        subBuilder: RuntimeHostPlan.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -4141,6 +4158,91 @@ class PlanRuntimePathsResponse extends $pb.GeneratedMessage {
   $core.bool hasNetworkContextId() => $_has(17);
   @$pb.TagNumber(18)
   void clearNetworkContextId() => $_clearField(18);
+
+  /// Same order and authority as additional_hosts. Each result is a leaf.
+  @$pb.TagNumber(19)
+  $pb.PbList<RuntimeHostPlan> get additionalPlans => $_getList(18);
+}
+
+class RuntimeHostPlan extends $pb.GeneratedMessage {
+  factory RuntimeHostPlan({
+    $core.String? host,
+    PlanRuntimePathsResponse? plan,
+  }) {
+    final $result = create();
+    if (host != null) {
+      $result.host = host;
+    }
+    if (plan != null) {
+      $result.plan = plan;
+    }
+    return $result;
+  }
+  RuntimeHostPlan._() : super();
+  factory RuntimeHostPlan.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory RuntimeHostPlan.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RuntimeHostPlan',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOS(1, _omitFieldNames ? '' : 'host')
+    ..aOM<PlanRuntimePathsResponse>(2, _omitFieldNames ? '' : 'plan',
+        subBuilder: PlanRuntimePathsResponse.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  RuntimeHostPlan clone() => RuntimeHostPlan()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  RuntimeHostPlan copyWith(void Function(RuntimeHostPlan) updates) =>
+      super.copyWith((message) => updates(message as RuntimeHostPlan))
+          as RuntimeHostPlan;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static RuntimeHostPlan create() => RuntimeHostPlan._();
+  RuntimeHostPlan createEmptyInstance() => create();
+  static $pb.PbList<RuntimeHostPlan> createRepeated() =>
+      $pb.PbList<RuntimeHostPlan>();
+  @$core.pragma('dart2js:noInline')
+  static RuntimeHostPlan getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<RuntimeHostPlan>(create);
+  static RuntimeHostPlan? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.String get host => $_getSZ(0);
+  @$pb.TagNumber(1)
+  set host($core.String v) {
+    $_setString(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasHost() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearHost() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  PlanRuntimePathsResponse get plan => $_getN(1);
+  @$pb.TagNumber(2)
+  set plan(PlanRuntimePathsResponse v) {
+    $_setField(2, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasPlan() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearPlan() => $_clearField(2);
+  @$pb.TagNumber(2)
+  PlanRuntimePathsResponse ensurePlan() => $_ensure(1);
 }
 
 class BuildRoutePlanSnapshotRequest extends $pb.GeneratedMessage {
@@ -30979,6 +31081,7 @@ class EnhancementGrantPermissionIntent extends $pb.GeneratedMessage {
     $core.bool? proxyToDirect,
     $core.bool? activeProbe,
     $core.bool? hedge,
+    $core.bool? backgroundHandshake,
   }) {
     final $result = create();
     if (withinOriginalGroup != null) {
@@ -30998,6 +31101,9 @@ class EnhancementGrantPermissionIntent extends $pb.GeneratedMessage {
     }
     if (hedge != null) {
       $result.hedge = hedge;
+    }
+    if (backgroundHandshake != null) {
+      $result.backgroundHandshake = backgroundHandshake;
     }
     return $result;
   }
@@ -31019,6 +31125,7 @@ class EnhancementGrantPermissionIntent extends $pb.GeneratedMessage {
     ..aOB(4, _omitFieldNames ? '' : 'proxyToDirect')
     ..aOB(5, _omitFieldNames ? '' : 'activeProbe')
     ..aOB(6, _omitFieldNames ? '' : 'hedge')
+    ..aOB(7, _omitFieldNames ? '' : 'backgroundHandshake')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -31111,6 +31218,20 @@ class EnhancementGrantPermissionIntent extends $pb.GeneratedMessage {
   $core.bool hasHedge() => $_has(5);
   @$pb.TagNumber(6)
   void clearHedge() => $_clearField(6);
+
+  /// Explicit permission to contact a recently visited endpoint. The
+  /// older active_probe preference alone never authorizes a background dial.
+  @$pb.TagNumber(7)
+  $core.bool get backgroundHandshake => $_getBF(6);
+  @$pb.TagNumber(7)
+  set backgroundHandshake($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasBackgroundHandshake() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearBackgroundHandshake() => $_clearField(7);
 }
 
 class EnhancementGrantGroupBinding extends $pb.GeneratedMessage {
@@ -31719,6 +31840,7 @@ class EnhancementGrantPermissions extends $pb.GeneratedMessage {
     $core.bool? proxyToDirect,
     $core.bool? activeProbe,
     $core.bool? hedge,
+    $core.bool? backgroundHandshake,
   }) {
     final $result = create();
     if (withinOriginalGroup != null) {
@@ -31738,6 +31860,9 @@ class EnhancementGrantPermissions extends $pb.GeneratedMessage {
     }
     if (hedge != null) {
       $result.hedge = hedge;
+    }
+    if (backgroundHandshake != null) {
+      $result.backgroundHandshake = backgroundHandshake;
     }
     return $result;
   }
@@ -31761,6 +31886,7 @@ class EnhancementGrantPermissions extends $pb.GeneratedMessage {
     ..aOB(4, _omitFieldNames ? '' : 'proxyToDirect')
     ..aOB(5, _omitFieldNames ? '' : 'activeProbe')
     ..aOB(6, _omitFieldNames ? '' : 'hedge')
+    ..aOB(7, _omitFieldNames ? '' : 'backgroundHandshake')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -31852,6 +31978,20 @@ class EnhancementGrantPermissions extends $pb.GeneratedMessage {
   $core.bool hasHedge() => $_has(5);
   @$pb.TagNumber(6)
   void clearHedge() => $_clearField(6);
+
+  /// Explicit permission to contact a recently visited endpoint. The
+  /// older active_probe preference alone never authorizes a background dial.
+  @$pb.TagNumber(7)
+  $core.bool get backgroundHandshake => $_getBF(6);
+  @$pb.TagNumber(7)
+  set backgroundHandshake($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasBackgroundHandshake() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearBackgroundHandshake() => $_clearField(7);
 }
 
 class EnhancementGrantGroupChoice extends $pb.GeneratedMessage {

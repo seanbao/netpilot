@@ -58,8 +58,9 @@ override ANDROID_BIND_STANDARD_TAGS := foss,with_gvisor,cmfa
 override ANDROID_BIND_FULL_TAGS := foss,with_gvisor,cmfa
 override ANDROID_BIND_LDFLAGS := -s -w
 ANDROID_RELEASE_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-# The public ARM64 APK has its own upgrade sequence. Flutter adds the ABI offset.
-ANDROID_ARM64_RELEASE_BUILD_NUMBER := 6323
+# The build itself always uses pubspec.yaml. Advance this floor after distribution,
+# including signed trials that must upgrade in place.
+ANDROID_PREVIOUS_ARM64_VERSION_CODE ?= 8367
 ANDROID_RELEASE_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-release.apk
 ANDROID_DEBUG_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-debug.apk
 ANDROID_DEBUG_X64_GRADLE_APK ?= ui/flutter/build/app/outputs/apk/debug/app-debug.apk
@@ -126,17 +127,21 @@ test-mihomo-patch:
 	@test "$$(go list -m -f '{{with .Replace}}{{.Dir}}{{end}}' github.com/metacubex/mihomo)" = "$$(pwd)/third_party/mihomo" || { echo "Mihomo local patch replacement is not active" >&2; exit 1; }
 	cd third_party/mihomo && go test -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
 	cd third_party/mihomo && go test -count=1 ./adapter/provider
+	cd third_party/mihomo && go test -count=1 ./common/queue ./common/singledo ./component/fakeip ./component/profile/cachefile
 	cd third_party/mihomo && go test -count=1 ./component/resource -run '^TestFetcherClose'
 	cd third_party/mihomo && go test -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && go test -count=1 ./component/mmdb
-	cd third_party/mihomo && go test -count=1 ./dns
+	cd third_party/mihomo && go test -count=1 ./dns ./component/resolver
+	cd third_party/mihomo && go test -count=1 ./component/http ./component/proxydialer
+	cd third_party/mihomo && go test -count=1 ./listener/sing_tun
 	cd third_party/mihomo && go test -count=1 ./hub ./hub/route
 	cd third_party/mihomo && go test -count=1 ./hub/executor
 	cd third_party/mihomo && go test -count=1 ./tunnel/statistic
 	cd third_party/mihomo && go test -count=1 ./tunnel
-	go test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
+	go test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilot(SystemAccept|TCPNat)'
+	go test -count=1 github.com/metacubex/sing-tun/ping -run '^TestNetpilotEcho'
 	go test -count=1 github.com/metacubex/sing-tun/internal/gtcpip/...
-	cd third_party/mihomo && go test -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
+	cd third_party/mihomo && go test -count=1 ./component/dialer ./component/sniffer ./transport/anytls/session ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
 	go test -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 .PHONY: test-transfer-native
@@ -150,17 +155,21 @@ test-datagram-native:
 test-mihomo-patch-race:
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./adapter/provider
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./common/queue ./common/singledo ./component/fakeip ./component/profile/cachefile
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/resource -run '^TestFetcherClose'
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/mmdb
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./dns ./component/resolver
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/http ./component/proxydialer
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./listener/sing_tun
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub ./hub/route
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./hub/executor
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel/statistic
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel
-	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
+	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilot(SystemAccept|TCPNat)'
+	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun/ping -run '^TestNetpilotEcho'
 	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun/internal/gtcpip/...
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/dialer ./component/sniffer ./transport/anytls/session ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
 	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 test-go-portability:
@@ -334,6 +343,11 @@ verify-debug-apk-arm64:
 
 release-apk: release-apk-arm64
 
+.PHONY: check-release-version
+check-release-version:
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_release.py \
+		--check-arm64-after "$(ANDROID_PREVIOUS_ARM64_VERSION_CODE)"
+
 release-signing-env:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/assert_android_release_signing_environment.py --verify-key
 
@@ -341,22 +355,20 @@ verify-release-apk:
 	$(ENV) && python3 scripts/assert_android_release.py \
 		--apk "$(ANDROID_RELEASE_APK)" \
 		--expected-abi arm64-v8a \
-		--expected-build-number "$(ANDROID_ARM64_RELEASE_BUILD_NUMBER)" \
 		--require-compressed-native \
 		--flutter-split-per-abi
 	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_APK)"
 
-release-apk-arm64: release-signing-env
+release-apk-arm64: check-release-version release-signing-env
 	$(MAKE) android-aar-arm64
 	$(ENV) && cd ui/flutter && \
 		NETPILOT_ANDROID_AAR_ABI=arm64-v8a \
 		NETPILOT_ANDROID_AAR_VARIANT=standard \
 		ORG_GRADLE_PROJECT_netpilotCompactApk=true \
-		flutter build apk --release --split-per-abi --target-platform android-arm64 \
-			--build-number="$(ANDROID_ARM64_RELEASE_BUILD_NUMBER)"
+		flutter build apk --release --split-per-abi --target-platform android-arm64
 	$(MAKE) verify-release-apk
 
-release-apk-full: release-signing-env
+release-apk-full: check-release-version release-signing-env
 	$(MAKE) android-aar-full-arm64
 	$(ENV) && cd ui/flutter && \
 		NETPILOT_ANDROID_AAR_ABI=arm64-v8a \

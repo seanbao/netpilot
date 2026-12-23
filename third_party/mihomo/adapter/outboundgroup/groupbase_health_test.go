@@ -89,3 +89,37 @@ func TestGroupFailureWindowStartsWithCurrentFailure(t *testing.T) {
 		t.Fatal("the first failure in the new window was discarded")
 	}
 }
+
+// A DNS outage can involve the whole group. Avoid repeated full sweeps, but
+// allow an initial check so a bad proxy hostname can still fail over.
+func TestLookupFailureCoalescesFastFailedChecksWithoutHidingRefusal(t *testing.T) {
+	group := NewGroupBase(GroupBaseOption{Name: "dns-failure", MaxFailedTimes: 1, TestTimeout: 5000})
+	var checks atomic.Int32
+	check := func() { checks.Add(1) }
+	waitIdle := func() {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			group.failedTestMux.Lock()
+			checking := group.failedTesting
+			group.failedTestMux.Unlock()
+			if !checking {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("health check stalled")
+	}
+	for i := 0; i < 12; i++ {
+		group.onDialFailed(C.Http, &net.DNSError{Err: "connection refused", IsTemporary: true}, check)
+		waitIdle()
+	}
+	if n := checks.Load(); n != 1 {
+		t.Errorf("%d sweeps in one DNS outage", n)
+	}
+	group.onDialFailed(C.Http, errors.New("connection refused"), check)
+	waitIdle()
+	if n := checks.Load(); n != 2 {
+		t.Errorf("real refusal must still recheck: %d", n)
+	}
+}

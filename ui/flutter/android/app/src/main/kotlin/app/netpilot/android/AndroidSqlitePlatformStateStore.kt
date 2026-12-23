@@ -826,7 +826,7 @@ private class AndroidPlatformStateSQLiteOpenHelper(
                 AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, schemaSQL)
             }
             6 -> AndroidPlatformStateSqliteSchema.migrateV6ToV7(db, schemaSQL)
-            7, 8, 9, 10, 11, 12 -> Unit
+            7, 8, 9, 10, 11, 12, 13 -> Unit
             else -> throw AndroidPlatformStateStoreCorruptException(
                 "unsupported platform-state SQLite upgrade $oldVersion -> $newVersion",
             )
@@ -848,6 +848,9 @@ private class AndroidPlatformStateSQLiteOpenHelper(
         }
         if (db.version == 12) {
             AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, schemaSQL)
+        }
+        if (db.version == 13) {
+            AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, schemaSQL)
         }
     }
 

@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,31 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
 )
+
+// An independent reader on the actual database. Join only the live index,
+// never the previous generation or a row left in the table for undo.
+type committedScopedRow struct {
+	Key       json.RawMessage
+	Snapshot  routing.TargetEvidenceSnapshot
+	Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
+}
+
+func committedScopedTarget(t *testing.T, db *sql.DB) committedScopedRow {
+	t.Helper()
+	var digest string
+	var payload []byte
+	err := db.QueryRow(`SELECT e.digest,e.payload FROM core_business_state b
+ JOIN core_target_evidence e ON e.digest=json_extract(CAST(b.payload AS TEXT),'$.runtime_target_evidence_index.active[0]')
+ WHERE b.singleton=1 AND json_array_length(CAST(b.payload AS TEXT),'$.runtime_target_evidence_index.active')=1`).Scan(&digest, &payload)
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(payload)) != digest {
+		t.Fatal("expected exactly one valid current evidence row", err)
+	}
+	var entry committedScopedRow
+	if err := json.Unmarshal(payload, &entry); err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
 
 // The negative first check is the actual Mobile operations-lock boundary,
 // not a fabricated positive Current. All facts/lease and every later check
@@ -55,34 +82,69 @@ func (w *scopedNonFlowContendedReceipt) Current() bool {
 	return w.original.Current()
 }
 
+type scopedSettlementCase uint8
+
+const (
+	scopedPriorHealth scopedSettlementCase = iota
+	scopedFirstTerminal
+	scopedSlowHandoff
+	scopedPriorFailure
+	scopedReclaimAfterACK
+	scopedFirstIngestDiagnostic
+	scopedCommitAfterExpiry
+)
+
 func TestScopedActualPostPersistNonFlowWithdrawalKeepsPriorSameKeyHealth(t *testing.T) {
-	testScopedActualPostPersistWithdrawal(t, false)
+	testScopedActualPostPersistWithdrawal(t, scopedPriorHealth)
 }
 
 func TestScopedActualFirstTerminalPostPersistWithdrawalRetriesOriginalWithinDeadline(t *testing.T) {
-	testScopedActualPostPersistWithdrawal(t, true)
+	testScopedActualPostPersistWithdrawal(t, scopedFirstTerminal)
 }
 
 func TestScopedActualFirstTerminalSlowPostPersistHandoffKeepsOriginalClosedCustody(t *testing.T) {
 	// Test-controlled post-persist handoff delay, not a storage/phone benchmark.
-	testScopedActualPostPersistWithdrawal(t, true, false, false, false, true)
+	testScopedActualPostPersistWithdrawal(t, scopedSlowHandoff)
 }
 
 func TestScopedActualCommittedFailureThenFirstTerminalWithdrawalProducesHealthEmpty(t *testing.T) {
-	testScopedActualPostPersistWithdrawal(t, true, true)
+	testScopedActualPostPersistWithdrawal(t, scopedPriorFailure)
 }
 
 func TestScopedActualPublishedACKDiagnosticSurvivesResourceMapReclamation(t *testing.T) {
-	testScopedActualPostPersistWithdrawal(t, true, false, true)
+	testScopedActualPostPersistWithdrawal(t, scopedReclaimAfterACK)
 }
 
 func TestScopedActualFirstIngestReturnDiagnosticCopiesUnsettledOriginalReceipt(t *testing.T) {
-	testScopedActualPostPersistWithdrawal(t, true, false, false, true)
+	testScopedActualPostPersistWithdrawal(t, scopedFirstIngestDiagnostic)
 }
 
-func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, committedFailure ...bool) {
+func TestScopedActualCommitPastCloseDeadlineCannotPublishACK(t *testing.T) {
+	testScopedActualPostPersistWithdrawal(t, scopedCommitAfterExpiry)
+}
+
+// The successful retry has to fit inside the real, non-renewable Close
+// budget. Use a private tmpfs directory where available so unrelated disk
+// flushes don't turn the post-commit withdrawal into an expiry. Both SQLite
+// connections still use the same file, journal and production sync policy.
+func scopedSettlementDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		if dir, err := os.MkdirTemp("/dev/shm", "netpilot-settlement-*"); err == nil {
+			t.Cleanup(func() {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Error(err)
+				}
+			})
+			return dir
+		}
+	}
+	return t.TempDir()
+}
+
+func testScopedActualPostPersistWithdrawal(t *testing.T, scenario scopedSettlementCase) {
 	drainScopedTCPQueueForTest()
-	dir := t.TempDir()
+	dir := scopedSettlementDir(t)
 	service, err := appservice.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -116,9 +178,15 @@ func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, com
 	if err = InstallScopedEnhancementExecutionCollection(context.Background(), native, nil); err != nil {
 		t.Fatal(err)
 	}
-	body, _, err := scopedTCPExchange(t, "scope.example")
+	// The configured SOCKS listener is deliberately closed. Only a real
+	// scoped decision can reach the live alternative. Preserve evidence if
+	// admission expires before this settlement test ever has an ACK to test.
+	applied, planned, late, declined := tunnel.ScopedDecisionCounts()
+	body, meta, err := scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 1 || socks.httpRequests.Load() != 1 {
-		t.Fatal("original full cold body", err)
+		a, p, l, d := tunnel.ScopedDecisionCounts()
+		t.Fatalf("cold transfer: err=%v scoped=%t candidates=%d applied=%d planExpired=%d applyExpired=%d declined=%d connects=%d requests=%d",
+			err, meta.RouteScopedExecution != nil, meta.RouteCandidateCount, a-applied, p-planned, l-late, d-declined, socks.tcpConnects.Load(), socks.httpRequests.Load())
 	}
 	var original appservice.RuntimeEnhancementTargetOutcomeWitness
 	var accepted []appservice.RuntimeEnhancementTargetOutcomeWitness
@@ -137,8 +205,8 @@ func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, com
 	}
 	facts := original.Facts()
 	binding := original.Lease().Binding()
-	if firstTerminal {
-		testScopedActualFirstTerminalRetry(t, learner, accepted, original, dir, socks, len(committedFailure) != 0 && committedFailure[0], len(committedFailure) > 1 && committedFailure[1], len(committedFailure) > 2 && committedFailure[2], len(committedFailure) > 3 && committedFailure[3])
+	if scenario != scopedPriorHealth {
+		testScopedActualFirstTerminalRetry(t, learner, accepted, original, dir, socks, scenario)
 		return
 	}
 	if result, err := learner.Ingest(context.Background(), accepted); err != nil || result.Accepted != 2 {
@@ -155,23 +223,7 @@ func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, com
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	readRaw := func() (json.RawMessage, int, int) {
-		var payload []byte
-		if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&payload); err != nil {
-			t.Fatal("read-only actual SQLite predicate", err)
-		}
-		var state struct {
-			Cache struct {
-				Entries []struct {
-					Key       json.RawMessage
-					Snapshot  routing.TargetEvidenceSnapshot
-					Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
-				}
-			} `json:"runtime_scoped_target_cache"`
-		}
-		if err := json.Unmarshal(payload, &state); err != nil || len(state.Cache.Entries) != 1 {
-			t.Fatal("exact original raw target entry", err)
-		}
-		entry := state.Cache.Entries[0]
+		entry := committedScopedTarget(t, db)
 		events, adoptions := 0, 0
 		for _, record := range entry.Snapshot.Records {
 			for _, event := range record.Events {
@@ -242,23 +294,7 @@ func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, com
 	}
 	terminalFacts, terminalBinding := terminal.Facts(), terminal.Lease().Binding()
 	terminalRaw := func() bool {
-		var payload []byte
-		if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&payload); err != nil {
-			t.Fatal(err)
-		}
-		var state struct {
-			Cache struct {
-				Entries []struct {
-					Key       json.RawMessage
-					Snapshot  routing.TargetEvidenceSnapshot
-					Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
-				}
-			} `json:"runtime_scoped_target_cache"`
-		}
-		if err := json.Unmarshal(payload, &state); err != nil || len(state.Cache.Entries) != 1 {
-			t.Fatal("actual FLOW ledger", err)
-		}
-		entry := state.Cache.Entries[0]
+		entry := committedScopedTarget(t, db)
 		if !reflect.DeepEqual(entry.Key, priorKey) {
 			t.Fatal("FLOW changed exact source/target key")
 		}
@@ -312,7 +348,10 @@ func testScopedActualPostPersistWithdrawal(t *testing.T, firstTerminal bool, com
 // This is the first completed flow: no earlier completed health seal exists.
 // The retry is the same genuine opaque terminal within its unchanged deadline,
 // not another business request, fabricated positive Current or renewed receipt.
-func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.RuntimeEnhancementTargetLearner, rows []appservice.RuntimeEnhancementTargetOutcomeWitness, original appservice.RuntimeEnhancementTargetOutcomeWitness, dir string, socks *scopedSOCKSFixture, committedFailure, reclaimMap, ingestDiagnostic, slowHandoff bool) {
+func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.RuntimeEnhancementTargetLearner, rows []appservice.RuntimeEnhancementTargetOutcomeWitness, original appservice.RuntimeEnhancementTargetOutcomeWitness, dir string, socks *scopedSOCKSFixture, scenario scopedSettlementCase) {
+	committedFailure := scenario == scopedPriorFailure
+	ingestDiagnostic := scenario == scopedFirstIngestDiagnostic
+	slowHandoff := scenario == scopedSlowHandoff
 	var terminal appservice.RuntimeEnhancementTargetOutcomeWitness
 	var opened []appservice.RuntimeEnhancementTargetOutcomeWitness
 	for _, row := range rows {
@@ -378,30 +417,16 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	durable := func() bool {
-		var payload []byte
-		if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&payload); err != nil {
-			t.Fatal(err)
-		}
-		var state struct {
-			Cache struct {
-				Entries []struct {
-					Snapshot  routing.TargetEvidenceSnapshot
-					Adoptions []appservice.RuntimeEnhancementTargetTransferAdoption
-				}
-			} `json:"runtime_scoped_target_cache"`
-		}
-		if err := json.Unmarshal(payload, &state); err != nil || len(state.Cache.Entries) != 1 {
-			t.Fatal("first terminal actual ledger", err)
-		}
+		entry := committedScopedTarget(t, db)
 		events, adoptions := 0, 0
-		for _, record := range state.Cache.Entries[0].Snapshot.Records {
+		for _, record := range entry.Snapshot.Records {
 			for _, event := range record.Events {
 				if event.RequestID == facts.AttemptID && event.AttemptID == fmt.Sprintf("%s:%d", facts.AttemptID, facts.Windows[0].Sequence) && event.ObservedAtUnixMS == facts.ObservedAtUnixMS {
 					events++
 				}
 			}
 		}
-		for _, row := range state.Cache.Entries[0].Adoptions {
+		for _, row := range entry.Adoptions {
 			if row.AttemptID == facts.AttemptID && row.CandidateIdentity == facts.CandidateIdentity && row.Stage == "transport_closed" && row.ObservedAtUnixMS == facts.ObservedAtUnixMS {
 				adoptions++
 			}
@@ -410,6 +435,13 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 	}
 	if durable() || !terminal.Current() {
 		t.Fatal("first terminal pre-write identity/deadline")
+	}
+	if scenario == scopedCommitAfterExpiry {
+		testScopedLateTerminalCommit(t, learner, terminal.(*ScopedEnhancementTCPOutcome), db, deadline, durable)
+		if !durable() || settledDiagnostics.Load() != 0 || socks.tcpConnects.Load() != 1 || socks.httpRequests.Load() != 1 {
+			t.Fatal("late commit lost its raw evidence, published an ACK or replayed business")
+		}
+		return
 	}
 	witness := &scopedNonFlowContendedReceipt{original: terminal, postPersist: durable}
 	if slowHandoff {
@@ -444,8 +476,11 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 		}
 		return
 	}
-	if err != appservice.ErrRuntimeEnhancementTargetLearning || result.Accepted != 0 || !witness.checked.Load() || !durable() || facts.Flow.TerminalSettled() || !terminal.Current() {
-		t.Fatal("first terminal final-fence negative/retention", result, err)
+	stored, checked := durable(), witness.checked.Load()
+	acknowledged, current := facts.Flow.TerminalSettled(), terminal.Current()
+	if err != appservice.ErrRuntimeEnhancementTargetLearning || result.Accepted != 0 || !checked || !stored || acknowledged || !current {
+		t.Fatalf("first terminal final-fence: accepted=%d checked=%t stored=%t settled=%t current=%t remaining_ms=%d/%d err=%v",
+			result.Accepted, checked, stored, acknowledged, current, deadline-startedUnixNS/1e6, deadline-finishedUnixNS/1e6, err)
 	}
 	if ingestDiagnostic {
 		observed, ok := terminal.(interface {
@@ -528,15 +563,18 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 	}) {
 		t.Fatal("original terminal ACK did not publish its candidate's bidirectional success", settled)
 	}
-	if reclaimMap {
-		// Storage-neutral resource-cleanup negative, not a claimed phone GC
-		// experiment. The socket, SQLite commit and opaque Core ACK are real.
+	if scenario == scopedReclaimAfterACK {
+		// Reclaim exactly this slot between Core settlement and the two
+		// delivery attempts below. An absent slot would make this a no-op.
 		actual := terminal.(*ScopedEnhancementTCPOutcome)
-		actual.session.flowMu.Lock()
-		retained := actual.session.flows[actual.native.EstablishedFlow()]
+		retained := scopedTCPFlowFor(actual.session, actual.native.EstablishedFlow())
+		if retained == nil || retained != actual.retained {
+			t.Fatal("missing original terminal slot before reclamation")
+		}
 		releaseScopedTCPTerminalSlot(retained)
-		delete(actual.session.flows, actual.native.EstablishedFlow())
-		actual.session.flowMu.Unlock()
+		if scopedTCPFlowFor(actual.session, actual.native.EstablishedFlow()) != nil {
+			t.Fatal("original slot still registered before the ACK diagnostic")
+		}
 	}
 	ack.AcknowledgeSettledTargetOutcome()
 	ack.AcknowledgeSettledTargetOutcome()
@@ -567,6 +605,55 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 		}
 	}
 }
+
+// Pin a real read transaction until the original socket's Close budget has
+// elapsed. In rollback-journal mode this holds up COMMIT, not the receipt
+// before Ingest. The independent reader must see the write afterwards.
+func testScopedLateTerminalCommit(t *testing.T, learner *appservice.RuntimeEnhancementTargetLearner, terminal *ScopedEnhancementTCPOutcome, db *sql.DB, deadline int64, durable func() bool) {
+	t.Helper()
+	reader, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback()
+	var present int
+	if err := reader.QueryRow("SELECT singleton FROM core_business_state WHERE singleton = 1").Scan(&present); err != nil || present != 1 {
+		t.Fatal("could not establish competing SQLite reader", err)
+	}
+	if !terminal.Current() {
+		t.Fatal("terminal expired before the competing reader was ready")
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(time.Until(time.UnixMilli(deadline+2)), func() { released <- reader.Rollback() })
+	rows := []appservice.RuntimeEnhancementTargetOutcomeWitness{terminal}
+	result, err := learner.Ingest(context.Background(), rows)
+	returned := time.Now().UnixMilli()
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if returned < deadline || err != appservice.ErrRuntimeEnhancementTargetLearning || result.Accepted != 0 {
+		t.Fatalf("commit across Close deadline: remaining_ms=%d accepted=%d err=%v", deadline-returned, result.Accepted, err)
+	}
+	if !durable() {
+		t.Fatal("late commit was not visible to the independent reader before retry")
+	}
+	facts := terminal.Facts()
+	if terminal.Current() || terminal.TerminalObservationPending() || facts.Flow.TerminalSettled() {
+		t.Fatal("expired terminal became live or settled")
+	}
+	if _, usable := learner.Read(terminal.Lease(), facts.Query, returned); usable {
+		t.Fatal("expired terminal published health")
+	}
+	result, _ = learner.Ingest(context.Background(), rows)
+	if result.Accepted != 0 || facts.Flow.TerminalSettled() || terminal.TerminalObservationRetryUntilUnixMS() != deadline {
+		t.Fatal("retry renewed or acknowledged the expired receipt")
+	}
+	terminal.AcknowledgeSettledTargetOutcome()
+	if !terminal.RetireFinishedTerminal() || scopedTCPFlowFor(terminal.session, terminal.native.EstablishedFlow()) != nil {
+		t.Fatal("expired receipt was not retired")
+	}
+}
+
 func (w *scopedNonFlowContendedReceipt) Lease() *appservice.RuntimeEnhancementExecutionLease {
 	return w.original.Lease()
 }

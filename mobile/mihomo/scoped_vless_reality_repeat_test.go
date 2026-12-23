@@ -216,6 +216,9 @@ func testScopedVLESSRealityFallback(t *testing.T, crossGroup bool) {
 			for _, row := range rows {
 				facts := row.Facts()
 				if facts.Kind == "adapter_error" {
+					if facts.ErrorKind != "dns_failure" {
+						t.Fatal("DIRECT DNS refusal mislabeled as remote transport failure", facts.ErrorKind)
+					}
 					if facts.AttemptID == receipt.AttemptID() || facts.UploadBytes != 0 || facts.DownloadBytes != 0 {
 						t.Fatal("failed branch shared the business attempt", facts)
 					}

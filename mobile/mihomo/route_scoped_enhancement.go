@@ -17,6 +17,11 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+// ScopedSetupWindow covers selection validation and the outer dial deadline.
+// A plan must be usable for the entire setup, including any TLS race. The
+// traffic itself has no extra timeout and an old lease is never extended.
+const ScopedSetupWindow = max(C.DefaultTCPTimeout, C.DefaultUDPTimeout) + tunnel.MaxRouteScopedValidationDuration
+
 var ErrScopedEnhancementUnavailable = errors.New("scoped enhancement: current committed native execution is unavailable")
 
 // This input is trusted in-process planning context, not consent. Candidate
@@ -95,9 +100,7 @@ type ScopedEnhancementExecution struct {
 	lastUnixMS                        atomic.Int64
 	retired                           atomic.Bool
 	lastTLSHelloRace                  atomic.Pointer[tunnel.RouteScopedTLSHelloReceipt]
-	flowMu                            sync.Mutex
-	flows                             map[*tunnel.RouteScopedTCPFlow]scopedEnhancementEstablishedFlow
-	chainMu                           sync.Mutex
+	chainMu                           sync.RWMutex
 	chainGuards                       map[routing.TargetIdentity]scopedEnhancementRetainedChainGuard
 }
 
@@ -123,6 +126,7 @@ func PrepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 // A collection shares one bounded immutable object projection while preparing
 // its independent branches. It is never retained as execution authority.
 type scopedEnhancementNativeProjection struct {
+	core                *appservice.RuntimeEnhancementExecutionCollection
 	native              *routeNativeInspectionSession
 	objects             map[string]tunnel.RouteNativeObject
 	roots               []tunnel.RouteNativeRoot
@@ -131,7 +135,21 @@ type scopedEnhancementNativeProjection struct {
 }
 
 func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.RuntimeEnhancementExecutionLease, planning ScopedEnhancementPlanningContext, projection *scopedEnhancementNativeProjection) (*ScopedEnhancementExecution, error) {
-	if ctx == nil || ctx.Err() != nil || lease == nil || !lease.Current() {
+	if ctx == nil || ctx.Err() != nil || lease == nil {
+		return nil, ErrScopedEnhancementUnavailable
+	}
+	// A collection has already joined all these exact leases to one
+	// publication. Its final check follows preparation of the entire set.
+	// Standalone sessions still need their own before and after checks.
+	inCollection := projection != nil
+	if inCollection {
+		if !projection.core.ContainsLease(lease) {
+			return nil, ErrScopedEnhancementUnavailable
+		}
+	} else if ok, reason := lease.CurrentWithContextAndReason(context.Background()); !ok {
+		if reason == "lease_validator_busy" && ctx.Err() == nil {
+			return nil, errScopedControlBusy
+		}
 		return nil, ErrScopedEnhancementUnavailable
 	}
 	b := lease.Binding()
@@ -182,8 +200,8 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 	}
 	// Never call Core Current while holding operations: its trusted source facet
 	// also needs this lock. Native binding preparation happens outside it too.
-	if !operations.TryLock() {
-		return nil, ErrScopedEnhancementUnavailable
+	if !operations.TryRLock() {
+		return nil, errScopedControlBusy
 	}
 	s.native, s.dns, s.owner = currentRouteNativeInspection, dnsCapture, currentRouteAuthorityOwner.Load()
 	dnsNetworkContextID := planning.Network.OpaqueID
@@ -205,11 +223,15 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		s.facts.Source = s.native.header.Source
 		s.dnsNetworkContextID, s.dnsContextID = s.dns.source.NetworkContextID, s.dns.source.DNSContextID
 	}
-	operations.Unlock()
-	if !valid || !s.Current() {
+	operations.RUnlock()
+	if !valid {
 		return nil, ErrScopedEnhancementUnavailable
 	}
-	if b.Scope.Kind == "target" {
+	// Retain the exact rule occurrence for arbitration. Looking it up anew
+	// while choosing an owner could turn a temporary catalog failure into
+	// permission to use the whole group. Native admission still checks the
+	// live binding and ordinal independently before dialing.
+	if b.Scope.Kind == "rule" || b.Scope.Kind == "target" {
 		rows, err := s.native.catalog.catalog.Page(int(s.facts.ScopeBindingOrdinal), 1)
 		if err != nil || len(rows) != 1 || rows[0].RuleSpace != s.facts.RuleSpace || rows[0].RuleFingerprint != s.facts.RuleFingerprint || rows[0].OriginalAdapter != s.facts.OriginalAdapter {
 			return nil, ErrScopedEnhancementUnavailable
@@ -284,13 +306,32 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 					break
 				}
 			}
-			if !s.AllowsRouteScopedCandidateRoot(tunnel.RouteScopedNativeRootIdentity{Name: other.Name, Kind: other.Kind, RuntimeIdentity: other.RuntimeIdentity,
-				SemanticSHA256: other.SemanticSHA256, MemberSetSHA256: other.MemberSetSHA256}) {
+			identity := tunnel.RouteScopedNativeRootIdentity{Name: other.Name, Kind: other.Kind, RuntimeIdentity: other.RuntimeIdentity,
+				SemanticSHA256: other.SemanticSHA256, MemberSetSHA256: other.MemberSetSHA256}
+			if !s.AllowsRouteScopedCandidateRoot(identity) {
 				continue
 			}
 			member := other.ObjectID
 			if other.IsGroup {
 				member = scopedEnhancementSelectedMember(other, objects)
+				if s.AllowsRouteScopedBackupMembers(identity) {
+					// Prefer the current member for a cold first attempt. Each
+					// sibling is a separate branch, never a selector mutation.
+					if !other.Complete || member == "" || len(other.EffectiveMembers) > routing.MaxPolicyPaths ||
+						(other.SelectionMode != "selector" && other.SelectionMode != "native_auto") {
+						continue
+					}
+					branches = append(branches, candidateBranch{root: other, member: member})
+					for _, sibling := range other.EffectiveMembers {
+						if sibling != member {
+							branches = append(branches, candidateBranch{root: other, member: sibling})
+						}
+					}
+					continue
+				}
+				// Ordinary cross-root consent retains the group's live choice.
+				branches = append(branches, candidateBranch{root: other})
+				continue
 			}
 			if member != "" {
 				branches = append(branches, candidateBranch{root: other, member: member})
@@ -382,7 +423,7 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		}
 		s.networks[network.String()] = lane
 	}
-	if len(s.networks) == 0 || !s.Current() || ctx.Err() != nil {
+	if len(s.networks) == 0 || ctx.Err() != nil || !inCollection && !s.Current() {
 		return nil, ErrScopedEnhancementUnavailable
 	}
 	return s, nil
@@ -462,6 +503,20 @@ func (s *ScopedEnhancementExecution) AllowsRouteScopedCandidateRoot(root tunnel.
 		}
 	}
 	return false
+}
+
+// A single reviewed backup on a MATCH,DIRECT rule covers the first edge of
+// that specific group. This does not extend original-group, target-only or
+// nested group permissions. The tunnel verifies membership on the live chain.
+func (s *ScopedEnhancementExecution) AllowsRouteScopedBackupMembers(root tunnel.RouteScopedNativeRootIdentity) bool {
+	if s == nil || s.facts.ScopeKind != "rule" || s.facts.OriginalRootName != "DIRECT" || !s.facts.DirectToProxy ||
+		s.facts.WithinOriginalGroup || len(s.binding.Permissions.OtherGroups) != 1 || root.MemberSetSHA256 == "" {
+		return false
+	}
+	r := s.binding.Scope.Rule
+	return r != nil && r.RuleSpace == "main" && strings.EqualFold(r.Kind, "MATCH") &&
+		r.OriginalAdapterType == "direct" && r.OriginalAdapter == "DIRECT" && r.OriginalGroup == nil &&
+		s.binding.Permissions.OtherGroups[0].Name == root.Name && s.AllowsRouteScopedCandidateRoot(root)
 }
 
 func projectScopedEnhancementNative(ctx context.Context, native *routeNativeInspectionSession) (*scopedEnhancementNativeProjection, error) {
@@ -547,7 +602,7 @@ func (*ScopedEnhancementExecution) UnmarshalJSON([]byte) error {
 // Contention declines without retirement; a verified lifecycle/context change
 // permanently retires the exact session even after an A-B-A replacement.
 func (s *ScopedEnhancementExecution) Current() bool {
-	return s.current(nil)
+	return s.currentWithReason(nil)
 }
 
 // Diagnostic-only facet replaces one original Current invocation. It performs
@@ -559,7 +614,7 @@ func (s *ScopedEnhancementExecution) CurrentWithReasonFor(original tunnel.RouteS
 		return original.Current(), "unspecified"
 	}
 	reason := ""
-	current := s.currentWithReason(nil, &reason)
+	current := s.currentWithReason(&reason)
 	return current, reason
 }
 
@@ -600,7 +655,7 @@ func (s *ScopedEnhancementExecution) currentWithContextForValidationTrace(ctx co
 		return original.Current(), "unspecified"
 	}
 	lastBusy := ""
-	for {
+	for attempt := 0; ; attempt++ {
 		if ctx == nil {
 			return false, "scoped_current_context_done"
 		}
@@ -614,81 +669,128 @@ func (s *ScopedEnhancementExecution) currentWithContextForValidationTrace(ctx co
 			return false, "scoped_current_context_done"
 		}
 		reason := ""
-		current := s.currentWithContextReasonAndValidationTrace(ctx, nil, &reason, leaseReason, collection)
+		current := s.checkCurrent(ctx, &reason, leaseReason, collection)
 		if current || reason != "scoped_current_operations_busy" && reason != "scoped_current_state_busy" {
 			return current, reason
 		}
 		lastBusy = reason
-		// The timer only yields between unknown observations. Every attempt repeats
-		// the real complete source/permission check within the original deadline.
-		timer := time.NewTimer(100 * time.Microsecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			if ctx.Err() == context.DeadlineExceeded {
+		if err := yieldForNativeSource(ctx, attempt); err != nil {
+			if err == context.DeadlineExceeded {
 				return false, lastBusy
 			}
 			return false, "scoped_current_context_done"
-		case <-timer.C:
 		}
 	}
 }
 
-// Only the private collection control/status checker may pass the exact
-// opaque Core cohort it has just checked. Per-flow callers always pass nil.
-// Individual lease/source and actual mobile fences are never skipped.
-func (s *ScopedEnhancementExecution) current(checkedCohort *appservice.RuntimeEnhancementExecutionCollection) bool {
-	return s.currentWithReason(checkedCohort, nil)
+// The selector records only a failure observed by its own check.
+func (s *ScopedEnhancementExecution) currentWithReason(reason *string) bool {
+	return s.checkCurrent(nil, reason, nil, nil)
 }
 
-// A selector may retain the first failed predicate from its original Current
-// call. The optional local output never grants authority, repeats a check or
-// publishes shared failure state. Other Current callers do not collect it.
-func (s *ScopedEnhancementExecution) currentWithReason(checkedCohort *appservice.RuntimeEnhancementExecutionCollection, reason *string) bool {
-	return s.currentWithContextReason(nil, checkedCohort, reason)
-}
-
-func (s *ScopedEnhancementExecution) currentWithContextReason(ctx context.Context, checkedCohort *appservice.RuntimeEnhancementExecutionCollection, reason *string) bool {
-	return s.currentWithContextReasonAndLeaseTrace(ctx, checkedCohort, reason, nil)
-}
-
-func (s *ScopedEnhancementExecution) currentWithContextReasonAndLeaseTrace(ctx context.Context, checkedCohort *appservice.RuntimeEnhancementExecutionCollection, reason, leaseReason *string) bool {
-	return s.currentWithContextReasonAndValidationTrace(ctx, checkedCohort, reason, leaseReason, nil)
-}
-
-func (s *ScopedEnhancementExecution) currentWithContextReasonAndValidationTrace(ctx context.Context, checkedCohort *appservice.RuntimeEnhancementExecutionCollection, reason, leaseReason *string, collection *scopedCollectionContextTrace) bool {
-	declined := func(value string) bool {
-		if reason != nil {
-			*reason = value
-		}
+// Check mobile ownership before entering Core. No operations/state lock
+// crosses a validator callback. The exact member and its siblings share one
+// Core source, and Current rechecks every member after reading that source.
+func (s *ScopedEnhancementExecution) checkCurrent(ctx context.Context, reason, leaseReason *string, collection *scopedCollectionContextTrace) bool {
+	if !s.nativeCurrent(reason) {
 		return false
 	}
-	if s == nil {
-		return declined("scoped_current_nil")
+	if s.collection != nil {
+		if !s.collection.ContainsLease(s.lease) {
+			return declineScopedCurrent(reason, "scoped_current_lease_declined")
+		}
+		if ctx != nil {
+			current, cohortReason := false, ""
+			if collection != nil {
+				current, cohortReason, collection.point, collection.errorCode, collection.deadlineKnown, collection.deadline, collection.observedAt = s.collection.CurrentWithContextAndObservation(ctx)
+			} else {
+				current, cohortReason = s.collection.CurrentWithContext(ctx)
+			}
+			if !current {
+				return declineScopedCurrent(reason, cohortReason)
+			}
+		} else if reason == nil {
+			if !s.collection.Current() {
+				return false
+			}
+		} else {
+			current, cohortReason := s.collection.CurrentWithReason()
+			if !current {
+				if cohortReason == "" {
+					cohortReason = "scoped_current_cohort_declined"
+				}
+				return declineScopedCurrent(reason, cohortReason)
+			}
+		}
+	} else {
+		leaseCurrent := false
+		if ctx != nil {
+			if leaseReason != nil {
+				leaseCurrent, *leaseReason = s.lease.CurrentWithContextAndReason(ctx)
+			} else {
+				leaseCurrent = s.lease.CurrentWithContext(ctx)
+			}
+		} else {
+			leaseCurrent = s.lease.Current()
+		}
+		if !leaseCurrent {
+			return declineScopedCurrent(reason, "scoped_current_lease_declined")
+		}
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return declineScopedCurrent(reason, "scoped_current_context_done")
+	}
+	return s.finalCurrent(reason)
+}
+
+func (s *ScopedEnhancementExecution) finalCurrent(reason *string) bool {
 	if s.retired.Load() {
-		return declined("scoped_current_retired")
+		return declineScopedCurrent(reason, "scoped_current_final_retired")
 	}
-	if s.lease == nil {
-		return declined("scoped_current_lease_missing")
-	}
-	if s.dns == nil {
-		return declined("scoped_current_dns_missing")
+	if s.native.revoked.Load() {
+		return declineScopedCurrent(reason, "scoped_current_native_revoked")
 	}
 	if s.dns.revoked.Load() {
-		return declined("scoped_current_dns_revoked")
+		return declineScopedCurrent(reason, "scoped_current_final_dns_revoked")
 	}
 	if !scopedEnhancementInstallationCurrent(s.installation, time.Now().UnixMilli()) {
-		return declined("scoped_current_installation_inactive")
+		return declineScopedCurrent(reason, "scoped_current_final_installation_inactive")
 	}
-	if !operations.TryLock() {
-		return declined("scoped_current_operations_busy")
+	return true
+}
+
+// This is only the mobile half of the check. Both callers require the
+// corresponding Core lease or entire collection to pass in the same call.
+func (s *ScopedEnhancementExecution) nativeCurrent(reason *string) bool {
+	if s == nil {
+		return declineScopedCurrent(reason, "scoped_current_nil")
 	}
+	if s.retired.Load() {
+		return declineScopedCurrent(reason, "scoped_current_retired")
+	}
+	if s.lease == nil {
+		return declineScopedCurrent(reason, "scoped_current_lease_missing")
+	}
+	if s.dns == nil {
+		return declineScopedCurrent(reason, "scoped_current_dns_missing")
+	}
+	if s.dns.revoked.Load() {
+		return declineScopedCurrent(reason, "scoped_current_dns_revoked")
+	}
+	if !scopedEnhancementInstallationCurrent(s.installation, time.Now().UnixMilli()) {
+		return declineScopedCurrent(reason, "scoped_current_installation_inactive")
+	}
+	if !operations.TryRLock() {
+		return declineScopedCurrent(reason, "scoped_current_operations_busy")
+	}
+	// Sample the high-water mark before the clock. A concurrent reader
+	// may finish with a later timestamp while this reader is preempted.
+	floor := s.lastUnixMS.Load()
 	now := time.Now()
-	if now.Before(s.created) || !now.Before(s.deadline) || now.UnixMilli() < s.created.UnixMilli() || now.UnixMilli() >= s.binding.ValidUntilUnixMS || now.UnixMilli() < s.lastUnixMS.Load() {
-		operations.Unlock()
+	if now.Before(s.created) || !now.Before(s.deadline) || now.UnixMilli() < s.created.UnixMilli() || now.UnixMilli() >= s.binding.ValidUntilUnixMS || now.UnixMilli() < floor {
+		operations.RUnlock()
 		s.retired.Store(true)
-		return declined("scoped_current_clock_invalid")
+		return declineScopedCurrent(reason, "scoped_current_clock_invalid")
 	}
 	native, dns, owner := currentRouteNativeInspection, dnsCapture, currentRouteAuthorityOwner.Load()
 	if native != s.native && installedScopedEnhancementSessionLocked(s, now) {
@@ -707,7 +809,7 @@ func (s *ScopedEnhancementExecution) currentWithContextReasonAndValidationTrace(
 		failed = "scoped_current_owner_identity"
 	case native == nil:
 		failed = "scoped_current_native_missing"
-	case native.revoked:
+	case native.revoked.Load():
 		failed = "scoped_current_native_revoked"
 	case native.catalog != currentRouteAuthorityRead:
 		failed = "scoped_current_catalog_identity"
@@ -741,8 +843,8 @@ func (s *ScopedEnhancementExecution) currentWithContextReasonAndValidationTrace(
 		valid = true
 	}
 	if valid && !state.mu.TryRLock() {
-		operations.Unlock()
-		return declined("scoped_current_state_busy")
+		operations.RUnlock()
+		return declineScopedCurrent(reason, "scoped_current_state_busy")
 	}
 	if valid {
 		switch {
@@ -756,64 +858,23 @@ func (s *ScopedEnhancementExecution) currentWithContextReasonAndValidationTrace(
 		state.mu.RUnlock()
 	}
 	if valid {
-		s.lastUnixMS.Store(now.UnixMilli())
+		for floor < now.UnixMilli() && !s.lastUnixMS.CompareAndSwap(floor, now.UnixMilli()) {
+			floor = s.lastUnixMS.Load()
+		}
 	}
-	operations.Unlock()
+	operations.RUnlock()
 	if !valid {
 		s.retired.Store(true)
-		return declined(failed)
-	}
-	if s.collection != nil && s.collection != checkedCohort {
-		if ctx != nil {
-			current, cohortReason := false, ""
-			if collection != nil {
-				current, cohortReason, collection.point, collection.errorCode, collection.deadlineKnown, collection.deadline, collection.observedAt = s.collection.CurrentWithContextAndObservation(ctx)
-			} else {
-				current, cohortReason = s.collection.CurrentWithContext(ctx)
-			}
-			if !current {
-				return declined(cohortReason)
-			}
-		} else if reason == nil {
-			if !s.collection.Current() {
-				return false
-			}
-		} else {
-			current, cohortReason := s.collection.CurrentWithReason()
-			if !current {
-				if cohortReason == "" {
-					cohortReason = "scoped_current_cohort_declined"
-				}
-				return declined(cohortReason)
-			}
-		}
-	}
-	leaseCurrent := false
-	if ctx != nil {
-		if leaseReason != nil {
-			leaseCurrent, *leaseReason = s.lease.CurrentWithContextAndReason(ctx)
-		} else {
-			leaseCurrent = s.lease.CurrentWithContext(ctx)
-		}
-	} else {
-		leaseCurrent = s.lease.Current()
-	}
-	if !leaseCurrent {
-		return declined("scoped_current_lease_declined")
-	}
-	if ctx != nil && ctx.Err() != nil {
-		return declined("scoped_current_context_done")
-	}
-	if s.retired.Load() {
-		return declined("scoped_current_final_retired")
-	}
-	if s.dns.revoked.Load() {
-		return declined("scoped_current_final_dns_revoked")
-	}
-	if !scopedEnhancementInstallationCurrent(s.installation, time.Now().UnixMilli()) {
-		return declined("scoped_current_final_installation_inactive")
+		return declineScopedCurrent(reason, failed)
 	}
 	return true
+}
+
+func declineScopedCurrent(reason *string, value string) bool {
+	if reason != nil {
+		*reason = value
+	}
+	return false
 }
 
 func (s *ScopedEnhancementExecution) Select(resolution tunnel.RouteResolution) (selection tunnel.RouteResolutionSelection) {
@@ -821,13 +882,31 @@ func (s *ScopedEnhancementExecution) Select(resolution tunnel.RouteResolution) (
 }
 
 func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resolution tunnel.RouteResolution) (selection tunnel.RouteResolutionSelection) {
+	var ticket *appservice.RuntimeEnhancementTargetSelectionTicket
 	defer func() {
 		if recover() != nil {
 			selection = tunnel.RouteResolutionSelection{DiagnosticReason: "scoped_selector_panic"}
 		}
+		// Includes a concurrent renewal declining this handoff after Rank.
+		if selection.ScopedExecution == nil {
+			ticket.DiscardUnstartedSelection()
+		}
 	}()
 	if parent == nil || parent.Err() != nil || resolution.Network != C.TCP.String() && resolution.Network != C.UDP.String() {
 		return tunnel.RouteResolutionSelection{DiagnosticReason: "scoped_input_declined"}
+	}
+	// A scheduled replacement can start between checking the handoffs and
+	// publishing the next holder. Keep new TCP requests on their original
+	// matched path in that window instead of issuing a soon-retired actor.
+	if resolution.Network == C.TCP.String() && s != nil && s.installation != nil {
+		if s.installation.renewing.Load() != nil {
+			return tunnel.RouteResolutionSelection{DiagnosticReason: "scoped_renewal_in_progress"}
+		}
+		defer func() {
+			if selection.ScopedExecution != nil && s.installation.renewing.Load() != nil {
+				selection = tunnel.RouteResolutionSelection{DiagnosticReason: "scoped_renewal_in_progress"}
+			}
+		}()
 	}
 	// UDP is enabled only with the genuine Core learner/ticket pipeline, not
 	// a synthetic health reader or a TCP transfer trial/sequence.
@@ -846,6 +925,9 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 			selection.DiagnosticReason = scopedSelectionDeclineReason(ctx, stage)
 		}
 		if selection.ScopedExecution == nil {
+			if selection.DiagnosticReason == "scoped_target_prepare_setup_window" {
+				observedRoutes.setupWindowDeferred.Add(1)
+			}
 			selection.DiagnosticStage = stage
 			if stage == "scoped_source_check_declined" && currentReason != "" {
 				selection.DiagnosticStage = currentReason
@@ -954,7 +1036,6 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	}
 	var trial *appservice.RuntimeEnhancementTransferTrial
 	var comparisonID string
-	var ticket *appservice.RuntimeEnhancementTargetSelectionTicket
 	var ranked routing.ScopedNativeRankResult
 	readDiagnosticStage := ""
 	if learner != nil {
@@ -965,6 +1046,13 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 		}
 		w := &scopedEnhancementSelectionAdmission{session: s, selections: qualifiedSet,
 			facts: appservice.RuntimeEnhancementTargetSelectionAdmissionFacts{Query: query}}
+		if state := resolution.ScopedQUICInitial(); state != "" {
+			w.facts.QUICInitial = state
+			w.facts.QUICAddress = resolution.OriginalDestinationIP
+			if w.facts.QUICAddress == "" {
+				w.facts.QUICAddress = resolution.DestinationIP
+			}
+		}
 		for _, value := range qualifiedSet {
 			custody, ok := value.ObservationCustody().(*scopedEnhancementNativeChainCustody)
 			if !ok || custody.session != s {
@@ -976,8 +1064,11 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 		var prepareErr error
 		var prepareReason string
 		stage = "scoped_target_prepare_declined"
-		ranked, ticket, prepareReason, prepareErr = learner.PrepareSelectionWithReason(ctx, w)
+		ranked, ticket, prepareReason, prepareErr = learner.PrepareSelectionForSetup(ctx, w, ScopedSetupWindow)
 		if prepareErr != nil || ticket == nil {
+			if prepareReason == "store_capacity" {
+				observedRoutes.selectionSlotDeclined.Add(1)
+			}
 			stage = scopedSelectionPrepareDeclineStage(prepareReason)
 			return selection
 		}
@@ -1013,6 +1104,12 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	stage = "scoped_rank_result_declined"
 	if ticket == nil {
 		ranked, err = ranker.Rank(input)
+		// Readers without a Core ticket cannot rebuild a shorter history.
+		// Keep the configured path before any speculative connection opens.
+		if err == nil && ranked.Plan.ValidUntilUnixMS <= now+ScopedSetupWindow.Milliseconds() {
+			stage = "scoped_target_prepare_setup_window"
+			return selection
+		}
 	}
 	if err != nil || ctx.Err() != nil || len(ranked.OrderedCandidateIdentities) == 0 {
 		return selection
@@ -1035,7 +1132,7 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 			}
 		}
 		selected := tunnel.PrepareRouteScopedUDPSequence(ctx, ordered)
-		if selected == nil || ticket == nil || !tunnel.BindRouteScopedUDPSelectionTicket(ctx, selected, ticket) {
+		if selected == nil || ticket == nil || !tunnel.BindRankedRouteScopedUDPSelection(ctx, selected, ticket, string(ranked.Plan.ReasonCode)) {
 			return selection
 		}
 		return tunnel.RouteResolutionSelection{ScopedExecution: selected, DiagnosticReason: "confirmed_scoped_native_udp_rank", DiagnosticStage: readDiagnosticStage}
@@ -1107,7 +1204,7 @@ func scopedSelectionPrepareDeclineStage(reason string) string {
 		"candidate_chain_count", "original_candidate_missing", "chain_capture", "chain_candidate_missing", "chain_candidate_duplicate",
 		"rank_prepare", "target_match_key", "comparison_view_missing", "comparison_transfer_missing", "comparison_fence_missing",
 		"comparison_write_current", "comparison_changed", "store_busy", "store_prune", "store_capacity", "rank",
-		"post_rank_context_done", "post_rank_admission_current", "post_rank_lease_current", "rank_expired", "ticket_current",
+		"post_rank_context_done", "post_rank_admission_current", "post_rank_lease_current", "rank_expired", "setup_window", "ticket_current",
 		"publish_store_busy", "publish_store_prune", "publish_store_capacity":
 		return "scoped_target_prepare_" + reason
 	default:
@@ -1167,7 +1264,6 @@ func InstallScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 	for _, old := range replaced {
 		old.retired.Store(true)
 	}
-	signalScopedLeaseMaintenance()
 	return nil
 }
 
@@ -1186,7 +1282,6 @@ func ClearScopedEnhancementExecution(ownerEpoch string) {
 		installedScopedEnhancements.Store(next)
 		retireScopedEnhancementCollectionHandle(prior)
 	}
-	signalScopedLeaseMaintenance()
 }
 
 func clearInstalledScopedEnhancements() {
@@ -1198,19 +1293,20 @@ func clearInstalledScopedEnhancements() {
 			s.retired.Store(true)
 		}
 	}
-	signalScopedLeaseMaintenance()
 }
 
 // Explicit original user actions retain priority. The optional scoped lane
 // adds no names, shared templates, hedge, probe or global automatic flag.
 // Bounded pre-business fallback uses only its retained individually-qualified
 // same-occurrence/same-permit branches, never ordinary global fallback names.
-// Retained declarations are used ONLY to deny overlap before checking live
-// capabilities. A temporary failed Current/branch check must not let a group
-// swallow an exact rule declaration. Stale, unretired declarations therefore
-// conservatively block until explicit clear/reinstall. The atomic collection
-// control lane replaces all owned declarations together, never one at a time.
+// Decide which declaration owns this occurrence before any live capability
+// checks. A failed Current/branch check on that owner always keeps the
+// baseline. Never retry a broader scope, merge grants or infer precedence
+// from installation order.
 func SelectScopedEnhancementRoutePlan(resolution tunnel.RouteResolution) tunnel.RouteResolutionSelection {
+	// Only a concurrent scheduled refresh can signal this handoff.
+	// Read the route plan and all authority holders after the signal.
+	awaitScopedTCPRenewal(resolution)
 	baseline := selectInstalledRoutePlanBaseline(resolution)
 	if baseline.Enforce || baseline.FixedRecordID != "" || baseline.TemporaryRecordID != "" || baseline.PersistentRecordID != "" {
 		return baseline
@@ -1241,50 +1337,38 @@ func SelectScopedEnhancementRoutePlan(resolution tunnel.RouteResolution) tunnel.
 		return baseline
 	}
 	if set := installedScopedEnhancements.Load(); set != nil {
-		declarations := 0
-		specificity := 0
+		var owner *ScopedEnhancementExecution
+		highest, conflict := 0, false
 		for _, s := range set.sessions {
 			if ctx.Err() != nil {
 				baseline.DiagnosticReason = "scoped_budget_exhausted"
 				baseline.DiagnosticStage = "scoped_declaration_check_declined"
 				return baseline
 			}
-			if s.scopedDeclarationMatches(resolution) {
-				level := 1
-				if s.facts.ScopeKind == "target" {
-					level = 2
-				}
-				if level > specificity {
-					specificity, declarations = level, 0
-				}
-				if level < specificity {
-					continue
-				}
-				declarations++
+			if !s.scopedDeclarationMatches(resolution) {
+				continue
+			}
+			switch level := s.binding.Scope.Specificity(); {
+			case level > highest:
+				owner, highest, conflict = s, level, false
+			case level == highest:
+				conflict = true
 			}
 		}
-		if declarations > 1 {
+		if conflict {
 			baseline.DiagnosticReason = "scoped_declaration_conflict"
 			return baseline
 		}
-		for _, s := range set.sessions {
+		if owner != nil {
 			if ctx.Err() != nil {
 				baseline.DiagnosticReason = "scoped_budget_exhausted"
 				baseline.DiagnosticStage = "scoped_owner_check_declined"
 				return baseline
 			}
-			if !s.scopedDeclarationMatches(resolution) || specificity == 2 && s.facts.ScopeKind != "target" {
-				continue
-			}
-			scoped := s.SelectContext(ctx, resolution)
-			if scoped.ScopedExecution != nil {
-				if selected.ScopedExecution != nil {
-					return baseline
-				} // No group-over-rule or install-order precedence.
-				selected = scoped
-			} else if scoped.DiagnosticReason != "" {
-				baseline.DiagnosticReason = scoped.DiagnosticReason
-				baseline.DiagnosticStage = scoped.DiagnosticStage
+			selected = owner.SelectContext(ctx, resolution)
+			if selected.ScopedExecution == nil && selected.DiagnosticReason != "" {
+				baseline.DiagnosticReason = selected.DiagnosticReason
+				baseline.DiagnosticStage = selected.DiagnosticStage
 			}
 		}
 	}
@@ -1305,12 +1389,17 @@ func (s *ScopedEnhancementExecution) scopedDeclarationMatches(r tunnel.RouteReso
 	if s == nil || r.Mode != "rule" || r.MatchedAdapterDisposition != "route" || r.OriginalAdapter != s.facts.OriginalRootName {
 		return false
 	}
-	if s.facts.ScopeKind == "target" {
-		// An installed exact declaration is a denial fence even when its
-		// allocation lease/read source is stale. Do not borrow a broader grant's
-		// permissions while waiting for coherent explicit replacement/clear.
+	switch s.facts.ScopeKind {
+	case "group":
+		return !s.retired.Load() && r.AuthoritySource == s.facts.Source
+	case "rule", "target":
+		// A retained rule or target still blocks broader scopes while
+		// the source is stale. Only SelectContext can establish permission.
 		if !r.RuleIndexKnown || r.RuleIndex != s.scopeRuleIndex || r.RuleSpace != s.facts.RuleSpace || r.RuleFingerprint != s.facts.RuleFingerprint || r.OriginalAdapter != s.facts.OriginalAdapter {
 			return false
+		}
+		if s.facts.ScopeKind == "rule" {
+			return true
 		}
 		// This normalization is a KEY FOR DENIAL ONLY. It cannot authorize a
 		// host/DNS identity; SelectContext and every actual dial revalidate the
@@ -1322,17 +1411,6 @@ func (s *ScopedEnhancementExecution) scopedDeclarationMatches(r tunnel.RouteReso
 		}
 		i := target.Identity
 		return s.facts.Target == (tunnel.RouteScopedCanonicalTarget{Kind: string(i.Kind), Value: i.Value, Port: i.Port, Protocol: string(i.Protocol), Family: string(i.Family)})
-	}
-	if s.retired.Load() || r.AuthoritySource != s.facts.Source {
-		return false
-	}
-	switch s.facts.ScopeKind {
-	case "group":
-		return true
-	case "rule":
-		binding, ok := tunnel.LookupRouteAuthorityBinding(r)
-		return ok && binding.BindingOrdinal == s.facts.ScopeBindingOrdinal && r.RuleSpace == s.facts.RuleSpace &&
-			r.RuleFingerprint == s.facts.RuleFingerprint && r.OriginalAdapter == s.facts.OriginalAdapter
 	default:
 		return false
 	}

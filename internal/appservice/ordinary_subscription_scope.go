@@ -82,12 +82,15 @@ func (p *ordinarySubscriptionProof) matches(record *model.EnhancementGrantRecord
 		permissions.DirectToProxy == nil || permissions.ProxyToDirect == nil {
 		return false
 	}
-	// Daily failover grants authorize both group members and TLS hedging. The
-	// ordered group and every static member must still pass sameExit below.
-	if *permissions.WithinOriginalGroup != *permissions.Hedge || *permissions.WithinOriginalGroup && r.OriginalGroup == nil {
+	// The reviewed MATCH,DIRECT covers the members of one named backup.
+	// Keep either mode only if the complete ordered group passes sameExit.
+	direct := r.OriginalAdapter == "DIRECT"
+	directMatch := direct && r.OriginalAdapterType == "direct" && r.OriginalGroup == nil &&
+		strings.EqualFold(r.Kind, "MATCH") && !*permissions.WithinOriginalGroup
+	if (!directMatch && *permissions.WithinOriginalGroup != *permissions.Hedge) ||
+		(*permissions.WithinOriginalGroup && r.OriginalGroup == nil) {
 		return false
 	}
-	direct := r.OriginalAdapter == "DIRECT"
 	if *permissions.DirectToProxy != direct || *permissions.ProxyToDirect == direct || direct && len(permissions.OtherGroups) != 1 || !direct && len(permissions.OtherGroups) != 0 {
 		return false
 	}

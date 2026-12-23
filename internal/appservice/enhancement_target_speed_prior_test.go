@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,11 +39,25 @@ func speedTestCollection(t *testing.T, f *selectionFixture, proof string) {
 	}
 }
 
+func openSpeedTestStream(t *testing.T, f *selectionFixture, i int, id string, trial *RuntimeEnhancementTransferTrial) *RuntimeEnhancementTargetFlow {
+	t.Helper()
+	chain := f.admission.facts.CandidateChains[i].NativeChain
+	now := f.clock.Add(10)
+	facts := RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: f.query.Candidates[i].Identity, AttemptID: id,
+		Kind: "transport_opened", StartedAtUnixMS: now - 5, ObservedAtUnixMS: now, StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000,
+		AdapterChain: chain.Metadata().AdapterChain, RequestedAddress: f.query.SpeedDestination.OriginAddress, OriginAddress: f.query.SpeedDestination.OriginAddress, NativeChain: chain, Trial: trial}
+	flow, err := f.learner.AdmitEstablishedFlow(&scopedTransferTestAdmission{lease: f.lease, live: true, facts: facts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return flow
+}
+
 func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRate int64) *RuntimeEnhancementTargetFlow {
 	t.Helper()
 	var trial *RuntimeEnhancementTransferTrial
 	var last *RuntimeEnhancementTargetFlow
-	for i, c := range f.query.Candidates {
+	for i := range f.query.Candidates {
 		if i == 1 {
 			h, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
 			if !ok || h.Trial == nil {
@@ -50,16 +65,8 @@ func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRa
 			}
 			trial = h.Trial
 		}
-		chain := f.admission.facts.CandidateChains[i].NativeChain
 		for j := 0; j < 3; j++ {
-			now := f.clock.Add(10)
-			facts := RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: c.Identity, AttemptID: fmt.Sprintf("speed-%d-%d", i, j),
-				Kind: "transport_opened", StartedAtUnixMS: now - 5, ObservedAtUnixMS: now, StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000,
-				AdapterChain: chain.Metadata().AdapterChain, RequestedAddress: f.query.SpeedDestination.OriginAddress, OriginAddress: f.query.SpeedDestination.OriginAddress, NativeChain: chain, Trial: trial}
-			flow, err := f.learner.AdmitEstablishedFlow(&scopedTransferTestAdmission{lease: f.lease, live: true, facts: facts})
-			if err != nil {
-				t.Fatal(err)
-			}
+			flow := openSpeedTestStream(t, f, i, fmt.Sprintf("speed-%d-%d", i, j), trial)
 			last = flow
 			rate := baseRate
 			if i == 1 {
@@ -273,6 +280,17 @@ func TestSpeedPriorAdmissionUnknownAndDenied(t *testing.T) {
 		return speedLookupKeys(key, scope, d, until, f.clock.Load(), "branch", stable)
 	}
 	d := q.SpeedDestination
+	for _, protocol := range []routing.TargetProtocol{routing.TargetTCP, routing.TargetUDP} {
+		k := key
+		k.Target.Protocol = protocol
+		s, _ := speedScope(k)
+		actual := speedLookupKeys(k, s, d, q.Target.DNSValidUntilUnixMS, f.clock.Load(), "branch", true)
+		tier := routing.SpeedPriorTarget
+		legacy := speedPriorHash([]string{string(tier), string(k.Target.Kind) + "/" + k.Target.Value, strconv.Itoa(int(k.Target.Port)), string(protocol), speedPriorFamily(k, d)})
+		if len(actual) != 5 || actual[tier].hash == legacy {
+			t.Fatal("unqualified speed history remained active", protocol)
+		}
+	}
 	if _, ok := keys(d, f.clock.Load(), true)[routing.SpeedPriorCNAME]; ok {
 		t.Fatal("expired CNAME used")
 	}

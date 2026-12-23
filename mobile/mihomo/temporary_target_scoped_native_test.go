@@ -213,9 +213,7 @@ func temporaryScopedRealFixtureWithExtras(t *testing.T, socks *scopedSOCKSFixtur
 	t.Cleanup(func() {
 		clearInstalledTemporaryTargetScopedHolder()
 		installedTemporaryScopedHolder.Store(old)
-		scopedTCPOutcomeQueue.mu.Lock()
-		scopedTCPOutcomeQueue.temporary = nil
-		scopedTCPOutcomeQueue.mu.Unlock()
+		temporaryScopedUses.clearForTest()
 	})
 	body, m, err := temporaryScopedExchange(t)
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || m.RouteScopedExecution != nil {
@@ -539,9 +537,9 @@ func TestTemporaryScopedActualFirstBusinessWriteRevokeDoesNotReplay(t *testing.T
 	defer client.Close()
 	until := time.Now().Add(time.Second)
 	for {
-		scopedTCPOutcomeQueue.mu.Lock()
-		admitted := len(scopedTCPOutcomeQueue.temporary) == 1
-		scopedTCPOutcomeQueue.mu.Unlock()
+		temporaryScopedUses.mu.Lock()
+		admitted := temporaryScopedUses.occupiedForTest() == 1
+		temporaryScopedUses.mu.Unlock()
 		if admitted {
 			break
 		}

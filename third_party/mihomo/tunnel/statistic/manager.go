@@ -41,7 +41,11 @@ func (m *Manager) Join(c Tracker) {
 	id := c.ID()
 	m.deleteRecentlyClosed(id)
 	m.connections.Store(id, c)
-	m.monitor.signalActivity()
+	if info := c.Info(); info.engineSocket() {
+		m.monitor.noteEngineConnection(info)
+	} else {
+		m.monitor.signalActivity()
+	}
 	m.wake()
 }
 
@@ -309,7 +313,9 @@ func (m *Manager) rememberClosedInEpoch(id string, info *TrackerInfo, closedAt t
 	terminal := info.snapshot(&closedAt)
 	terminal.monitorEpoch = epoch
 	m.storeRecentlyClosed(id, terminal)
-	m.monitor.signalActivity()
+	if !terminal.engineSocket() {
+		m.monitor.signalActivity()
+	}
 	m.wake()
 }
 

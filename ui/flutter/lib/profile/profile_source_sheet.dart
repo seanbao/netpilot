@@ -108,9 +108,13 @@ Future<void> showProfileSourceSheet(
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: ExperienceInfoStrip(
-                      child: Text(t.isZh
-                          ? '断开 VPN 后可添加配置。'
-                          : 'Disconnect the VPN to add a profile.'),
+                      child: Text(t.isDesktop
+                          ? (t.isZh
+                              ? '断开后可添加配置。'
+                              : 'Disconnect to add a profile.')
+                          : t.isZh
+                              ? '断开 VPN 后可添加配置。'
+                              : 'Disconnect the VPN to add a profile.'),
                     ),
                   ),
                 layout.group(sheetContext, [

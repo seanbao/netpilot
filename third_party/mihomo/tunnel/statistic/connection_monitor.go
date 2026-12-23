@@ -23,15 +23,16 @@ const (
 // One Android connection monitor owns the latest cursor. Loss, reuse or a
 // mismatch requests a complete catchup without a second retained tracker set.
 type connectionMonitor struct {
-	mu         sync.Mutex
-	epoch      atomic.Uint64
-	startsAt   time.Time
-	cursor     string
-	sequence   uint64
-	scan       uint64
-	rows       map[string]connectionMonitorRow
-	nodeTotals map[string]NodeTraffic
-	idleWaiter atomic.Pointer[ConnectionMonitorWaiter]
+	mu                 sync.Mutex
+	epoch              atomic.Uint64
+	startsAt           time.Time
+	cursor             string
+	sequence           uint64
+	scan               uint64
+	rows               map[string]connectionMonitorRow
+	nodeTotals         map[string]NodeTraffic
+	idleWaiter         atomic.Pointer[ConnectionMonitorWaiter]
+	innerTCP, innerUDP atomic.Int64
 }
 
 // The Android poller arms before taking a snapshot. A change racing the snapshot
@@ -104,6 +105,19 @@ type ConnectionMonitorEvent struct {
 	StallFallbackRecorded bool   `json:"stallFallbackRecorded,omitempty"`
 }
 
+// Embedded monitors describe application requests. Keep bootstrap DNS,
+// proxydialers and other engine-created sockets in native snapshots and
+// lifecycle management, but not in application outcomes. A missing rule,
+// owner, SNI or basis is never by itself evidence of an internal socket.
+func (i *TrackerInfo) engineSocket() bool {
+	return i != nil && i.Metadata != nil && i.Metadata.Type == C.INNER
+}
+
+func (m *Manager) AppendEngineConnectionCounts(stats map[string]int64) {
+	stats["tcpEngineConnections"] = m.monitor.innerTCP.Load()
+	stats["udpEngineConnections"] = m.monitor.innerUDP.Load()
+}
+
 type ConnectionMonitorSnapshot struct {
 	Epoch       string                   `json:"epoch"`
 	Cursor      string                   `json:"cursor"`
@@ -144,7 +158,7 @@ func (m *Manager) snapshotConnectionMonitor(cursor string, now time.Time) *Conne
 	var events []ConnectionMonitorEvent
 	m.connections.Range(func(id string, tracker Tracker) bool {
 		info := tracker.Info()
-		if info.monitorEpoch != epoch {
+		if info.monitorEpoch != epoch || info.engineSocket() {
 			return true
 		}
 		row := monitor.rows[id]
@@ -169,7 +183,7 @@ func (m *Manager) snapshotConnectionMonitor(cursor string, now time.Time) *Conne
 		cutoff := now.Add(-recentlyClosedMaximumRetention)
 		m.recentlyClosed.Range(func(id string, closed *recentlyClosedTracker) bool {
 			info := closed.info
-			if info == nil || info.monitorEpoch != epoch || info.Start.Before(monitor.startsAt) || closed.closedAt.Before(cutoff) {
+			if info == nil || info.monitorEpoch != epoch || info.engineSocket() || info.Start.Before(monitor.startsAt) || closed.closedAt.Before(cutoff) {
 				return true
 			}
 			row := monitor.rows[id]
@@ -317,4 +331,13 @@ func monitorTrialBound(metadata *C.Metadata) bool {
 	_, attemptErr := strconv.ParseUint(attempt[1], 10, 64)
 	_, ownerErr := strconv.ParseUint(owner[2], 10, 63)
 	return attemptErr == nil && ownerErr == nil
+}
+
+func (m *connectionMonitor) noteEngineConnection(i *TrackerInfo) {
+	switch i.Metadata.NetWork {
+	case C.TCP:
+		m.innerTCP.Add(1)
+	case C.UDP:
+		m.innerUDP.Add(1)
+	}
 }

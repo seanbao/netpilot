@@ -50,15 +50,36 @@ func cloneRuntimeTemporaryTargetRoutes(value *runtimeTemporaryTargetRouteState) 
 	if value == nil {
 		return nil
 	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
+	clone := *value
+	clone.Records = cloneStateSlice(value.Records)
+	for i := range clone.Records {
+		row := &clone.Records[i]
+		row.Record.MatchScope = routing.CloneTemporaryTargetScope(row.Record.MatchScope)
+		if row.Scoped != nil {
+			record := *row.Scoped
+			record.Source = cloneRuntimeTemporaryTargetScopedContext(record.Source)
+			row.Scoped = &record
+		}
+		// Both use lists have omitempty in the durable schema.
+		if len(row.RecentUses) == 0 {
+			row.RecentUses = nil
+		} else {
+			row.RecentUses = cloneStateSlice(row.RecentUses)
+			for j, event := range row.RecentUses {
+				row.RecentUses[j] = cloneRecentEvent(event)
+			}
+		}
+		if len(row.ScopedRecentUses) == 0 {
+			row.ScopedRecentUses = nil
+		} else {
+			row.ScopedRecentUses = cloneStateSlice(row.ScopedRecentUses)
+			for j := range row.ScopedRecentUses {
+				use := &row.ScopedRecentUses[j]
+				use.AdapterChain = cloneStateSlice(use.AdapterChain)
+			}
+		}
 	}
-	var result runtimeTemporaryTargetRouteState
-	if err := json.Unmarshal(encoded, &result); err != nil {
-		panic(err)
-	}
-	return &result
+	return &clone
 }
 
 func validateRuntimeTemporaryTargetRoutes(state *stateFile) error {
@@ -180,6 +201,10 @@ func runtimeTemporaryTargetSlotRevision(state *runtimeTemporaryTargetRouteState,
 	if last != 0 {
 		epoch = last
 	}
+	return temporaryTargetSlotDigest(lineage, profileID, target, epoch)
+}
+
+func temporaryTargetSlotDigest(lineage, profileID string, target routing.TargetIdentity, epoch uint64) string {
 	encoded, _ := json.Marshal(struct {
 		Lineage, Slot string
 		Revision      uint64

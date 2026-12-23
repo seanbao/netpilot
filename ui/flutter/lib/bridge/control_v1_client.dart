@@ -148,6 +148,7 @@ abstract interface class NetPilotControlV1ClientPort {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   });
@@ -495,6 +496,7 @@ abstract class NetPilotControlV1ClientPortStub
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) =>
@@ -1055,6 +1057,7 @@ class NetPilotControlV1Client
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
@@ -1076,6 +1079,7 @@ class NetPilotControlV1Client
           expectedHostStateVersion:
               _hostStateVersionProto(expectedHostStateVersion),
           quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
+          startupSelfTestDisabled: startupSelfTestDisabled,
           profileIntroductionSha256: profileIntroductionSha256,
         ),
       ),
@@ -1103,6 +1107,9 @@ class NetPilotControlV1Client
             common.MutationState.MUTATION_STATE_COMMITTED &&
         !execution.command.replayed &&
         (preferences.language != languageTag ||
+            startupSelfTestDisabled != null &&
+                preferences.startupSelfTestDisabled !=
+                    startupSelfTestDisabled ||
             quickSettingsHintAcknowledged != null &&
                 preferences.quickSettingsHintAcknowledged !=
                     quickSettingsHintAcknowledged ||
@@ -6271,6 +6278,9 @@ class NetPilotControlV1Client
             ),
           ),
           smartRouting: owner.artifact.smartRouting,
+          routingPolicySha256: owner.artifact.routingPolicySha256.isEmpty
+              ? null
+              : owner.artifact.routingPolicySha256,
         ),
       );
 

@@ -1,6 +1,9 @@
 package routing
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // TargetFailureQUICInitialTimeout is reserved for Core-admitted scoped UDP receipts.
 const TargetFailureQUICInitialTimeout = "quic_initial_timeout"
@@ -21,10 +24,13 @@ const (
 )
 
 var (
-	ErrInvalidTargetEvidence  = errors.New("adaptive routing: invalid target evidence")
-	ErrTargetEvidenceFence    = errors.New("adaptive routing: target evidence identity or epoch mismatch")
-	ErrTargetEvidenceClock    = errors.New("adaptive routing: target evidence clock moved backwards")
-	ErrTargetEvidenceCapacity = errors.New("adaptive routing: target evidence capacity exceeded")
+	ErrInvalidTargetEvidence = errors.New("adaptive routing: invalid target evidence")
+	ErrTargetEvidenceFence   = errors.New("adaptive routing: target evidence identity or epoch mismatch")
+	// The exact identity was validated but a newer bounded history has
+	// already passed this event. Retrying it cannot restore its position.
+	ErrTargetEvidenceSuperseded = fmt.Errorf("%w: observation already compacted", ErrTargetEvidenceFence)
+	ErrTargetEvidenceClock      = errors.New("adaptive routing: target evidence clock moved backwards")
+	ErrTargetEvidenceCapacity   = errors.New("adaptive routing: target evidence capacity exceeded")
 )
 
 // TargetEvidenceScope is independent of telemetry revisions. The graph digest

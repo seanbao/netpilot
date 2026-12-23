@@ -541,3 +541,106 @@ func TestTargetEvidenceConcurrentReadersAndReducersDoNotMutateSharedInput(t *tes
 		t.Fatal("shared immutable snapshot was mutated")
 	}
 }
+
+func TestReadOnlyTargetEvidenceStillValidatesHistoryAndRebuildsSummaries(t *testing.T) {
+	base, target, _ := targetEvidenceFixture(t)
+	fail := targetTestObservation(base, target, base.Paths[0], "fail", TargetEvidenceFailure, 1100)
+	success := targetTestObservation(base, target, base.Paths[1], "success", TargetEvidenceSuccess, 1200)
+	snapshot := reduceTargetTest(t, base, 1200, fail, success)
+	pristine := cloneTargetEvidenceSnapshot(snapshot)
+	snapshot.Records[0], snapshot.Records[1] = snapshot.Records[1], snapshot.Records[0]
+	snapshot.Records[0].Summary = TargetEvidenceSummary{SuccessCount: 32}
+	for _, now := range []int64{1200, 1201, fail.ValidUntilUnixMS - 1, fail.ValidUntilUnixMS, success.ValidUntilUnixMS, success.ValidUntilUnixMS + 1} {
+		got := reduceTargetTest(t, snapshot, now)
+		if err := ValidateTargetEvidenceSnapshot(got, got.Scope, got.ScopeEpoch, now); err != nil {
+			t.Fatal(now, err)
+		}
+		want := reduceTargetTest(t, pristine, now)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("raw record order or stored summary changed projection at %d", now)
+		}
+		if now == 1200 && !reflect.DeepEqual(got, pristine) {
+			t.Fatal("unexpired evidence did not reproduce the accepted batch")
+		}
+	}
+	read := reduceTargetTest(t, snapshot, 1201)
+	read.Records[0].Events[0].AttemptID = "mutated"
+	if snapshot.Records[1].Events[0].AttemptID == "mutated" || snapshot.Records[0].Summary.SuccessCount != 32 {
+		t.Fatal("read changed or aliased the input")
+	}
+	snapshot.Records[0].Events[0].ObservedAtUnixMS = 1201
+	if _, err := ReduceTargetEvidence(ReduceTargetEvidenceInput{Previous: snapshot, Scope: snapshot.Scope, ScopeEpoch: snapshot.ScopeEpoch, NowUnixMS: 1201}); err == nil {
+		t.Fatal("forward read clock hid a future event in retained history")
+	}
+}
+
+func TestTargetEvidenceSetupWindowOnlyProjectsNewDecisions(t *testing.T) {
+	base, target, _ := targetEvidenceFixture(t)
+	soon := targetTestObservation(base, target, base.Paths[0], "last", TargetEvidenceSuccess, 1100)
+	later := targetTestObservation(base, target, base.Paths[0], "current", TargetEvidenceSuccess, 1200)
+	peer := targetTestObservation(base, target, base.Paths[1], "peer", TargetEvidenceSuccess, 1200)
+	soon.ValidUntilUnixMS = 1236
+	snapshot := reduceTargetTest(t, base, 1200, soon, later, peer)
+	original := cloneTargetEvidenceSnapshot(snapshot)
+	for _, tc := range []struct {
+		through int64
+		want    int
+	}{{1200, 2}, {1235, 2}, {1236, 1}, {7000, 1}} {
+		got, err := ProjectTargetEvidence(snapshot, 1200, tc.through)
+		if err != nil || got.ObservedAtUnixMS != 1200 {
+			t.Fatalf("clock changed at %d: %v", tc.through, err)
+		}
+		if err = ValidateTargetEvidenceSnapshot(got, got.Scope, got.ScopeEpoch, 1200); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Records) != 2 || len(got.Records[0].Events) != tc.want || len(got.Records[1].Events) != 1 {
+			t.Fatalf("incorrect expiry projection at %d: %+v", tc.through, got.Records)
+		}
+		if tc.want == 1 && (got.Records[0].Summary.ValidUntilUnixMS != later.ValidUntilUnixMS || got.Records[0].Events[0].AttemptID != later.AttemptID) {
+			t.Fatal("unrelated record shortened or deadline renewed")
+		}
+		got.Records[0].Events[0].AttemptID = "other"
+		if !reflect.DeepEqual(original, snapshot) {
+			t.Fatal("a projection edited the source history")
+		}
+	}
+	if _, err := ProjectTargetEvidence(snapshot, 1200, 1199); err == nil {
+		t.Fatal("backwards setup boundary")
+	}
+	if _, err := ProjectTargetEvidence(snapshot, 1199, 7000); err == nil {
+		t.Fatal("future source time admitted by lookahead")
+	}
+}
+
+func TestTargetEvidenceDuplicateReceiptAcrossSmallAndLargeHistories(t *testing.T) {
+	for _, n := range []int{1, MaxTargetEvidencePerEntry - 1, MaxTargetEvidencePerEntry, MaxTargetEvidencePerEntry + 1, 2*MaxTargetEvidencePerEntry - 1, 2 * MaxTargetEvidencePerEntry} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			snapshot, a, b := targetEvidenceFixture(t)
+			for i := 0; i < n; i++ {
+				event := targetTestObservation(snapshot, a, snapshot.Paths[i/MaxTargetEvidencePerEntry], fmt.Sprint(i), TargetEvidenceSuccess, 1100+int64(i))
+				snapshot = reduceTargetTest(t, snapshot, event.ObservedAtUnixMS, event)
+			}
+			last := targetTestObservation(snapshot, b, snapshot.Paths[1], "last", TargetEvidenceSuccess, 1200)
+			snapshot = reduceTargetTest(t, snapshot, 1200, last)
+			for i := range snapshot.Records {
+				r := &snapshot.Records[i]
+				if r.Key.Target != b.Identity {
+					continue
+				}
+				for _, id := range []string{"0", fmt.Sprint(n - 1)} {
+					r.Events[0] = targetTestObservation(snapshot, b, snapshot.Paths[1], id, TargetEvidenceSuccess, 1200)
+					if err := ValidateTargetEvidenceSnapshot(snapshot, snapshot.Scope, snapshot.ScopeEpoch, 1200); !errors.Is(err, ErrInvalidTargetEvidence) {
+						t.Fatalf("accepted duplicate %s across targets: %v", id, err)
+					}
+				}
+				r.Events[0].Key.Level = TargetEvidenceBidirectional
+				r.Key.Level = TargetEvidenceBidirectional
+				if err := ValidateTargetEvidenceSnapshot(snapshot, snapshot.Scope, snapshot.ScopeEpoch, 1200); err != nil {
+					t.Fatalf("different layer rejected: %v", err)
+				}
+				return
+			}
+			t.Fatal("second target missing")
+		})
+	}
+}

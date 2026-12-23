@@ -3,6 +3,7 @@ package netpilot
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,10 +14,19 @@ import (
 const scopedEnhancementControllerBudget = 2 * time.Second
 const scopedEnhancementPendingRetryBudget = 500 * time.Millisecond
 
+// Coalesce new asynchronous notifications only. A wake never restarts
+// this window. Explicit flushes, retries and scheduled renewals keep their
+// own deadlines and the socket path never waits for the consumer.
+const scopedLearningWindow = 4 * time.Millisecond
+const scopedLearningRetry = 50 * time.Millisecond
+
 // These unexported ports are fixed by the in-process composition, never by a
 // protobuf envelope. Tests can exercise replacement orchestration without
 // manufacturing Core consent or pretending to be an actual native owner.
 type scopedEnhancementControllerPorts struct {
+	scheduleChanges    <-chan struct{}
+	coalesceWindow     time.Duration
+	renewalSource      func(*native.ScopedEnhancementExecutionCollection, context.Context) (native.ScopedExecutionRenewalReference, error)
 	prepareCore        func(context.Context, *appservice.Service, appservice.RuntimeEnhancementExecutionCollectionRequest) (*appservice.RuntimeEnhancementExecutionCollection, error)
 	hasScopes          func(*appservice.RuntimeEnhancementExecutionCollection) bool
 	prepareLearner     func(context.Context, *appservice.Service, *appservice.RuntimeEnhancementExecutionCollection) (*appservice.RuntimeEnhancementTargetLearner, error)
@@ -37,6 +47,7 @@ type scopedEnhancementControllerPorts struct {
 }
 
 type scopedEnhancementController struct {
+	schedule       scopedLeaseSchedule
 	mu             sync.Mutex
 	owned          *native.ScopedEnhancementExecutionCollection
 	ownedCore      *appservice.RuntimeEnhancementExecutionCollection
@@ -46,12 +57,17 @@ type scopedEnhancementController struct {
 	pending        []appservice.RuntimeEnhancementTargetOutcomeWitness
 	pendingLearner *appservice.RuntimeEnhancementTargetLearner
 	pendingUntil   time.Time
+	positions      [64]uint8
+	batch          *appservice.LearningBatch
 	pendingBatch   uint64 // Scheduling identity only; never observation authority.
+	retryLimit     int    // Nonzero only after an original source recheck failed.
 	workerOnce     sync.Once
 	ports          scopedEnhancementControllerPorts
 }
 
 var productionScopedEnhancements = scopedEnhancementController{ports: scopedEnhancementControllerPorts{
+	coalesceWindow: scopedLearningWindow,
+	renewalSource:  (*native.ScopedEnhancementExecutionCollection).ReadContextForRenewal,
 	prepareCore: func(ctx context.Context, service *appservice.Service, req appservice.RuntimeEnhancementExecutionCollectionRequest) (*appservice.RuntimeEnhancementExecutionCollection, error) {
 		return service.PrepareRuntimeEnhancementExecutionCollection(ctx, req)
 	},
@@ -79,7 +95,14 @@ var productionScopedEnhancements = scopedEnhancementController{ports: scopedEnha
 				break
 			}
 		}
-		_, err := learner.Ingest(ctx, outcomes)
+		_, err := learner.IngestPending(ctx, outcomes)
+		if ctx.Err() == nil && (err == context.DeadlineExceeded || err == appservice.ErrRuntimeEnhancementControlBusy) {
+			for _, row := range outcomes {
+				if tcp, ok := row.(*native.ScopedEnhancementTCPOutcome); ok {
+					tcp.ObserveTerminalDeferral()
+				}
+			}
+		}
 		if startedUnixNS != 0 {
 			finishedUnixNS := time.Now().UnixNano()
 			for _, outcome := range outcomes {
@@ -101,7 +124,7 @@ var productionScopedEnhancements = scopedEnhancementController{ports: scopedEnha
 	observationPending: native.ScopedEnhancementUDPObservationPending,
 }}
 
-// One existing worker and one64-row Core transaction budget serve both
+// One existing worker and one 64-row Core transaction budget serve both
 // protocols. Reserve half a batch for each under sustained load; unused room
 // goes to the other queue. Native drains re-signal the same bounded wake slot.
 func drainScopedEnhancementOutcomes(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
@@ -210,8 +233,23 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		return nil // No owned learner: never drain another Service's live receipt.
 	}
 	existingBatch := len(c.pending) != 0
+	if existingBatch && c.batch == nil {
+		c.beginBatch()
+	}
+	defer c.publishBatch()
 	ctx, cancel := context.WithTimeout(parent, scopedEnhancementControllerBudget)
 	defer cancel()
+	// The last native drain may requeue an unconfirmed UDP receipt after
+	// its wake was consumed. Check even on a short or expired TCP batch.
+	finish := func() error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if c.ports.observationPending != nil && c.ports.observationPending() {
+			return appservice.ErrRuntimeEnhancementObservationPending
+		}
+		return nil
+	}
 	if c.ports.drainChains != nil && c.ports.retireChains != nil {
 		rows := c.ports.drainChains(64)
 		if len(rows) != 0 {
@@ -231,9 +269,9 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		c.retainEstablishedPending()
 	}
 	if existingBatch && len(c.pending) == 0 {
-		return nil // Retired/expired original batch yields; never drain its successor here.
+		return finish() // Retired/expired original batch yields; never drain its successor here.
 	}
-	// The queue is bounded256 and Core accepts64 witnesses per transaction. The
+	// The queue is bounded at 256 and Core accepts 64 witnesses per transaction. The
 	// native dequeue re-signals any remainder if this cooperative budget expires.
 	for batch := 0; batch < 4; batch++ {
 		if err := ctx.Err(); err != nil {
@@ -248,30 +286,31 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 				c.pending, c.pendingLearner = outcomes, c.learner
 				c.pendingUntil = time.Now().Add(scopedEnhancementPendingRetryBudget)
 				c.pendingBatch++
+				c.beginBatch()
 			}
 		}
 		if len(outcomes) == 0 {
-			if c.ports.observationPending != nil && c.ports.observationPending() {
-				return appservice.ErrRuntimeEnhancementObservationPending
-			}
-			return nil
+			return finish()
 		}
 		// Each private terminal keeps its original Close-anchored fence, even when
 		// first dequeue happened near that boundary. Never rebase it to now.
-		live := outcomes[:0]
-		for _, w := range outcomes {
-			if deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }); ok {
+		c.filterPending(func(_ int, w pendingOutcome) appservice.LearningDisposition {
+			if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok {
+				if tcp.RetireFinishedTerminal() {
+					return appservice.LearningUnconfirmed
+				}
+			} else if deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }); ok {
 				if until := deadline.TerminalObservationRetryUntilUnixMS(); until != 0 && time.Now().UnixMilli() >= until {
-					continue
+					return appservice.LearningExpired
 				}
 			}
-			live = append(live, w)
-		}
-		outcomes, c.pending = live, live
+			return appservice.LearningPending
+		})
+		outcomes = c.pending
 		if len(outcomes) == 0 {
 			c.clearPending()
 			if existingBatch {
-				return nil
+				return finish()
 			}
 			continue
 		}
@@ -281,45 +320,70 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 			// keep only that original carrier, never extend the whole batch or
 			// reassign it to the current learner. Native also bounds it by the
 			// original monotonic Close and fails closed on wall-clock rollback.
-			kept := outcomes[:0]
-			for _, w := range outcomes {
-				if w == nil {
-					continue
+			c.filterPending(func(_ int, w pendingOutcome) appservice.LearningDisposition {
+				if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok {
+					if tcp.TerminalObservationPending() {
+						return appservice.LearningPending
+					}
+				} else if deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }); ok && deadline.TerminalObservationRetryUntilUnixMS() > time.Now().UnixMilli() {
+					if facts := w.Facts(); facts.Kind == "transport_closed" && facts.Flow != nil && scopedUnsettledTerminal(w) {
+						return appservice.LearningPending
+					}
 				}
-				facts := w.Facts()
-				deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 })
-				if facts.Kind == "transport_closed" && facts.Flow != nil && ok &&
-					deadline.TerminalObservationRetryUntilUnixMS() > time.Now().UnixMilli() && scopedUnsettledTerminal(w) {
-					kept = append(kept, w)
-				}
-			}
-			outcomes, c.pending = kept, kept
+				return appservice.LearningExpired
+			})
+			outcomes = c.pending
 			if len(outcomes) == 0 {
 				c.clearPending()
 				if existingBatch {
-					return nil
+					return finish()
 				}
 				continue
 			}
 		}
+		// After a failed final fence, narrow the next attempt within
+		// the original batch. The learner, per-target order and all
+		// deadlines survive both narrowing and independent retries.
+		end := len(c.pending)
+		if c.retryLimit > 0 && end > c.retryLimit {
+			end = c.retryLimit
+			outcomes = outcomes[:end]
+		}
+		var mask uint64
 		if !c.ports.learnerCurrent(batchLearner) {
 			// A short metadata read window is not an established-flow lifetime.
 			// Only real, independently current opaque flow handles may cross this
 			// boundary; late dial/JSON facts never acquire observation authority.
 			established := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, 0, len(outcomes))
-			for _, w := range outcomes {
+			for i, w := range outcomes {
 				if w != nil && w.Facts().Flow != nil && (w.Current() || scopedUnsettledTerminal(w)) {
+					mask |= c.position(i)
 					established = append(established, w)
 				}
 			}
 			if len(established) == 0 {
+				// A previously narrowed prefix may contain no established
+				// flow even when a later receipt has independent custody.
+				c.retryLimit = 0
 				// Contention/expiry without flow custody retains the original
 				// short retry budget, never extends validity or creates failures.
 				return appservice.ErrRuntimeEnhancementObservationPending
 			}
 			outcomes = established
+		} else {
+			for i := range end {
+				mask |= c.position(i)
+			}
 		}
-		if err := c.ports.ingest(ctx, batchLearner, outcomes); err != nil {
+		if err := c.ports.ingest(c.batch.Submit(ctx, mask), batchLearner, outcomes); err != nil {
+			if err == appservice.ErrRuntimeEnhancementObservationPending {
+				if end > 1 {
+					c.batch.Split()
+					c.retryLimit = (end + 1) / 2
+				} else if len(c.pending) > 1 {
+					c.deferPendingTarget()
+				}
+			}
 			return err
 		}
 		// Ingest may conservatively ignore a terminal fact while a nonblocking
@@ -327,22 +391,86 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		// Ordinary failed attempts likewise require their per-row durable ACK.
 		// Retain only the original raw carrier within the same existing batch
 		// budget; Core's source/lease/DNS checks still deny every stale retry.
-		unsettled := c.pending[:0]
-		for _, w := range c.pending {
-			if scopedUnsettledTerminal(w) || scopedUnsettledNonFlowFailure(w) {
-				unsettled = append(unsettled, w)
+		before := len(c.pending)
+		c.filterPending(func(i int, w pendingOutcome) appservice.LearningDisposition {
+			if i >= end {
+				return appservice.LearningPending
 			}
+			if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok {
+				if tcp.RetryUnconfirmedTerminal() || tcp.TargetObservationPending() {
+					return appservice.LearningPending
+				}
+			} else if scopedUnsettledTerminal(w) || scopedUnsettledNonFlowFailure(w) {
+				return appservice.LearningPending
+			}
+			if mask&c.position(i) == 0 {
+				return appservice.LearningWithdrawn
+			}
+			return appservice.LearningReturned
+		})
+		if before == len(c.pending) && end == 1 && before > 1 {
+			c.deferPendingTarget()
+		} else {
+			c.retryLimit = 0
 		}
-		if len(unsettled) != 0 {
-			c.pending = unsettled
+		if len(c.pending) != 0 {
 			return appservice.ErrRuntimeEnhancementObservationPending
 		}
 		c.clearPending()
 		if existingBatch || len(outcomes) < 64 {
-			return nil
+			return finish()
 		}
 	}
-	return ctx.Err()
+	return finish()
+}
+
+// Only after isolating a single unconfirmed receipt, try independent
+// targets in this very same batch. Keep all occurrences of its target in
+// order, including earlier windows of an established stream. Do not drain
+// another batch, change owners, retry I/O, or renew any delivery deadline.
+// Storage errors and controller contention never take this path.
+func (c *scopedEnhancementController) deferPendingTarget() {
+	if len(c.pending) < 2 || c.pending[0] == nil {
+		return
+	}
+	held := c.pending[0].Facts()
+	target := held.Query.Target.Identity
+	if target.Value == "" {
+		return
+	}
+	// Partition the order, not the original witness or its retry identity.
+	var order [64]int
+	front, back := 0, len(c.pending)
+	for i, w := range c.pending {
+		if w == nil {
+			return
+		}
+		row := w.Facts()
+		if row.Query.Target.Identity.Value == "" {
+			return
+		}
+		if row.Query.Target.Identity == target || held.Flow != nil && row.Flow == held.Flow || held.AttemptID != "" && row.AttemptID == held.AttemptID {
+			back--
+			order[back] = i
+		} else {
+			order[front] = i
+			front++
+		}
+	}
+	if front == 0 || front == len(c.pending) {
+		return
+	}
+	// Held indices were collected in reverse. Preserve each target's order.
+	slices.Reverse(order[back:len(c.pending)])
+	var rows [64]pendingOutcome
+	positions := c.positions
+	for i, idx := range order[:len(c.pending)] {
+		rows[i] = c.pending[idx]
+		c.positions[i] = positions[idx]
+	}
+	copy(c.pending, rows[:])
+	c.retryLimit = front
+	c.batch.Rotate()
 }
 
 // Pure finite scheduling metadata from already retained opaque carriers. A new
@@ -351,6 +479,12 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 func (c *scopedEnhancementController) pendingTerminalUntilLocked() int64 {
 	var until int64
 	for _, w := range c.pending {
+		if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok {
+			if tcp.TerminalObservationPending() {
+				until = max(until, tcp.TerminalObservationRetryUntilUnixMS())
+			}
+			continue
+		}
 		if w != nil && w.Facts().Kind == "transport_closed" && scopedUnsettledTerminal(w) {
 			if deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }); ok {
 				until = max(until, deadline.TerminalObservationRetryUntilUnixMS())
@@ -361,6 +495,14 @@ func (c *scopedEnhancementController) pendingTerminalUntilLocked() int64 {
 }
 
 func scopedUnsettledNonFlowFailure(w appservice.RuntimeEnhancementTargetOutcomeWitness) bool {
+	// The actual sealed carriers already test stage and ownership.
+	// Do not clone every candidate and transfer window just to schedule.
+	switch nativeRow := w.(type) {
+	case *native.ScopedEnhancementTCPOutcome:
+		return nativeRow.TargetObservationPending()
+	case *native.ScopedEnhancementUDPOutcome:
+		return nativeRow.TargetObservationPending()
+	}
 	if w == nil {
 		return false
 	}
@@ -370,6 +512,14 @@ func scopedUnsettledNonFlowFailure(w appservice.RuntimeEnhancementTargetOutcomeW
 }
 
 func scopedUnsettledTerminal(w appservice.RuntimeEnhancementTargetOutcomeWitness) bool {
+	// The actual sealed carriers already test stage and ownership.
+	// Do not clone every candidate and transfer window just to schedule.
+	switch nativeRow := w.(type) {
+	case *native.ScopedEnhancementTCPOutcome:
+		return nativeRow.TerminalObservationPending()
+	case *native.ScopedEnhancementUDPOutcome:
+		return nativeRow.DatagramObservationPending()
+	}
 	if w == nil {
 		return false
 	}
@@ -383,7 +533,13 @@ func scopedUnsettledTerminal(w appservice.RuntimeEnhancementTargetOutcomeWitness
 }
 
 func (c *scopedEnhancementController) clearPending() {
+	if len(c.pending) > 0 {
+		c.filterPending(func(int, pendingOutcome) appservice.LearningDisposition { return appservice.LearningWithdrawn })
+	}
+	c.publishBatch()
+	c.batch = nil
 	c.pending, c.pendingLearner = nil, nil
+	c.retryLimit = 0
 	c.pendingUntil = time.Time{}
 }
 
@@ -392,17 +548,20 @@ func (c *scopedEnhancementController) clearPending() {
 // genuinely current opaque flow witnesses, the original learner and the same
 // short pending deadline; the old lease never gains future execution rights.
 func (c *scopedEnhancementController) retainEstablishedPending() {
-	kept := make([]appservice.RuntimeEnhancementTargetOutcomeWitness, 0, len(c.pending))
-	for _, w := range c.pending {
-		if w != nil && w.Facts().Flow != nil && (w.Current() || scopedUnsettledTerminal(w)) {
-			kept = append(kept, w)
+	c.filterPending(func(_ int, w pendingOutcome) appservice.LearningDisposition {
+		if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok && tcp.RetireFinishedTerminal() {
+			return appservice.LearningUnconfirmed
 		}
-	}
-	if len(kept) == 0 {
+		if w != nil && w.Facts().Flow != nil && (w.Current() || scopedUnsettledTerminal(w)) {
+			return appservice.LearningPending
+		}
+		return appservice.LearningWithdrawn
+	})
+	if len(c.pending) == 0 {
 		c.clearPending()
-		return
+	} else {
+		c.publishBatch()
 	}
-	c.pending = kept
 }
 
 // One process-lifetime worker sleeps on a buffer1 native wake signal or the
@@ -436,6 +595,12 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 	defer stopScopedWorkerTimer(timer)
 	defer stopScopedWorkerTimer(renewalTimer)
 	var retry <-chan time.Time
+	var queuedWake bool
+	changes := c.ports.scheduleChanges
+	armReceipts := func(delay time.Duration) {
+		timer.Reset(delay)
+		retry = timer.channel()
+	}
 	var renewal <-chan time.Time
 	var scheduled *scopedLeaseRenewal
 	var deferred *scopedLeaseRenewal
@@ -443,6 +608,42 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 	var deferredUntil int64
 	var attempted [3]scopedLeaseRenewalAttempt
 	var retained [3]*scopedLeaseRenewal
+	// Park just the normal lease while its existing TCP attempts pass their
+	// final guards. Keep the receipt retry and both peer lanes independently
+	// schedulable, even if no handoff completes before the absolute cutoff.
+	var handoffWork *scopedLeaseRenewal
+	var handoffDone <-chan struct{}
+	var handoffLimit <-chan time.Time
+	var handoffTimer scopedWorkerTimer
+	cancelHandoff := func() {
+		if handoffWork != nil {
+			stopScopedWorkerTimer(handoffTimer)
+			handoffWork, handoffDone, handoffLimit = nil, nil, nil
+		}
+	}
+	defer cancelHandoff()
+	run := func(work *scopedLeaseRenewal) {
+		attempted[work.lane] = scopedLeaseRenewalAttempt{key: work.key, deadline: work.deadline}
+		work.run(now())
+	}
+	runOrWait := func(work *scopedLeaseRenewal) {
+		done, delay := work.handoffWait(now())
+		if done == nil {
+			run(work)
+			return
+		}
+		if handoffTimer == nil {
+			handoffTimer = newTimer(delay)
+		} else {
+			handoffTimer.Reset(delay)
+		}
+		handoffWork, handoffDone, handoffLimit = work, done, handoffTimer.channel()
+	}
+	finishHandoff := func() {
+		work := handoffWork
+		cancelHandoff()
+		run(work) // Recheck the original owner and deadline. Never rearm this batch.
+	}
 	for {
 		if deferred != nil {
 			// A pending batch owns only its original Close window. Completion,
@@ -456,8 +657,7 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 			if released {
 				work := deferred
 				deferred = nil
-				attempted[work.lane] = scopedLeaseRenewalAttempt{key: work.key, deadline: work.deadline}
-				work.run(now()) // Rechecks the same original maintenance deadline.
+				runOrWait(work)
 			}
 		}
 		// A bounded admission read may be temporarily busy. Missing rows are
@@ -473,6 +673,12 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 		}
 		candidates := make([]scopedLeaseRenewal, 0, len(retained))
 		for lane, row := range retained {
+			if handoffWork != nil && lane == handoffWork.lane {
+				if sameScopedLeaseRenewal(row, handoffWork) {
+					continue
+				}
+				cancelHandoff() // A new holder supersedes the old maintenance ticket.
+			}
 			if row != nil && row.deadline > now().UnixMilli() && row.deadline > attempted[lane].deadline {
 				candidates = append(candidates, *row)
 			} else {
@@ -492,13 +698,36 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 				renewal = renewalTimer.channel()
 			}
 		}
+		var window time.Duration
 		select {
+		case <-handoffDone:
+			finishHandoff()
+			continue
+		case <-handoffLimit:
+			finishHandoff()
+			continue
+		case _, open := <-changes:
+			// Recompute the earliest lease only. An installation does not
+			// imply there are outcomes, and must not consume an existing
+			// receipt wake, take the writer lane or reset its retry timer.
+			if !open {
+				changes = nil
+			}
+			continue
 		case _, open := <-wake:
 			if !open {
 				return
 			}
+			// One notification covers any number of new arrivals. A retained
+			// batch can also come from a foreground flush, before this worker
+			// has ever armed its own retry. Only a fresh turn spends the wake.
+			queuedWake = true
 			if retry != nil {
-				continue // One existing bounded retry already owns receipt work.
+				continue
+			}
+			if deferred == nil && handoffWork == nil &&
+				(scheduled == nil || now().Add(c.ports.coalesceWindow+scopedLeaseRenewalLead).Before(time.UnixMilli(scheduled.deadline))) {
+				window = c.ports.coalesceWindow
 			}
 		case <-retry:
 			retry = nil
@@ -510,7 +739,7 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 			if !c.mu.TryLock() {
 				// Busy is unknown, not proof that the original pending is empty.
 				// Leave the existing retry timer alone and retain this due ticket.
-				renewalTimer.Reset(50 * time.Millisecond)
+				renewalTimer.Reset(scopedRenewalBusyTick)
 				renewal = renewalTimer.channel()
 				continue
 			}
@@ -538,40 +767,87 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 					return err
 				}()
 				if err != nil && retry == nil {
-					timer.Reset(50 * time.Millisecond)
-					retry = timer.channel()
+					armReceipts(scopedLearningRetry)
 				}
 				continue
 			}
 			c.mu.Unlock()
-			attempted[work.lane] = scopedLeaseRenewalAttempt{key: work.key, deadline: work.deadline}
-			work.run(now())
+			runOrWait(work)
 			// This lane's attempted deadline is a monotonic maintenance floor.
 			// A newly installed holder with no added lease time cannot bypass it
 			// by changing opaque key or disappearing from one busy admission read.
 			continue
 		}
-		if err := c.flushOwned(); err != nil {
-			timer.Reset(50 * time.Millisecond)
-			retry = timer.channel()
+		// An imminent renewal, a handoff or an older receipt must keep its
+		// original schedule. Only fresh worker turns can share idle time.
+		share := deferred == nil && handoffWork == nil &&
+			(scheduled == nil || now().Add(scopedLearningRetry+scopedLeaseRenewalLead).Before(time.UnixMilli(scheduled.deadline)))
+		delay, fresh, err := c.flushTurn(window, share)
+		if fresh {
+			queuedWake = false
+		}
+		if err != nil || delay > 0 {
+			armReceipts(delay)
+		} else if queuedWake {
+			armReceipts(0)
 		}
 	}
 }
 
-func (c *scopedEnhancementController) flushOwned() (err error) {
+func (c *scopedEnhancementController) flushOwned() error {
+	_, _, err := c.flushScheduled(0)
+	return err
+}
+
+// Decide coalescing under the same admission as the flush. A pending batch
+// already waited and must get its turn without delaying its original deadline.
+func (c *scopedEnhancementController) flushScheduled(window time.Duration) (delay time.Duration, fresh bool, err error) {
+	return c.flushTurn(window, false)
+}
+
+func (c *scopedEnhancementController) flushTurn(window time.Duration, share bool) (delay time.Duration, fresh bool, err error) {
+	delay = scopedLearningRetry
 	defer func() {
 		if recover() != nil {
 			err = native.ErrScopedEnhancementUnavailable
 		}
 	}()
 	if c == nil {
-		return native.ErrScopedEnhancementUnavailable
+		return delay, false, native.ErrScopedEnhancementUnavailable
 	}
 	if !c.mu.TryLock() {
-		return appservice.ErrRuntimeEnhancementControlBusy
+		return delay, false, appservice.ErrRuntimeEnhancementControlBusy
 	}
 	defer c.mu.Unlock()
-	return c.flushLocked(context.Background(), c.service)
+	if len(c.pending) == 0 && window > 0 {
+		return window, false, nil
+	}
+	fresh = len(c.pending) == 0
+	prior, before, batch := c.retryLimit, len(c.pending), c.pendingBatch
+	ctx := context.Background()
+	var spent func() time.Duration
+	if share && fresh {
+		ctx, spent = appservice.ShareLearningWriterBackoff(ctx, delay)
+	}
+	err = c.flushLocked(ctx, c.service)
+	if err == nil {
+		return 0, fresh, nil
+	}
+	if spent != nil {
+		delay -= spent()
+	}
+	// One 64-row batch can halve at most six times. Spend a short
+	// coalescing window on an actual reduction, keeping ordinary backoff
+	// for a fixed prefix, an isolated row, a busy writer or any disk error.
+	// A narrowed prefix that actually drained also frees the untouched
+	// suffix. Give it a turn without imposing another full retry delay.
+	// No accelerated loop when even one row of that prefix remains.
+	narrowed := c.retryLimit > 0 && (prior == 0 || c.retryLimit < prior) && c.retryLimit < len(c.pending)
+	advanced := prior > 0 && prior < before && batch == c.pendingBatch && len(c.pending) == before-prior && c.retryLimit == 0
+	if err == appservice.ErrRuntimeEnhancementObservationPending && (narrowed || advanced) {
+		delay = scopedLearningWindow
+	}
+	return delay, fresh, err
 }
 
 // refresh runs only after trusted native catalog admission and canonical OP133
@@ -607,10 +883,29 @@ func (c *scopedEnhancementController) refreshLocked(parent context.Context, serv
 	defer cancel()
 	observation := *request.NetworkContext
 	request.NetworkContext = &observation
-	core, err := c.ports.prepareCore(ctx, service, request)
+	// A scheduled renewal has one chance per deadline. An independent,
+	// authenticated snapshot may still find the same owner installed and
+	// current but too short for another dial. Require a usable capture there
+	// too, without preempting normal maintenance or rearming the old timer.
+	input := request
+	if renewalExpected == nil {
+		if c.owned == nil || !c.owned.Installed() || c.renewalRequest == nil ||
+			c.renewalRequest.NetworkContext == nil || *c.renewalRequest.NetworkContext != observation {
+			input.AdmissionReserve = scopedLeaseRenewalLead
+		} else if c.owned.ValidUntilUnixMS() <= time.Now().Add(native.ScopedSetupReviewLead).UnixMilli() {
+			input.AdmissionReserve = native.ScopedSetupReviewLead
+		}
+	}
+	core, err := c.ports.prepareCore(ctx, service, input)
 	if err != nil {
 		return err
 	}
+	return c.installPreparedLocked(ctx, service, request, core, renewalExpected)
+}
+
+// A scheduled successor and an explicit refresh must cross the same
+// native holder, lifecycle and complete cohort publication checks.
+func (c *scopedEnhancementController) installPreparedLocked(ctx context.Context, service *appservice.Service, request appservice.RuntimeEnhancementExecutionCollectionRequest, core *appservice.RuntimeEnhancementExecutionCollection, renewalExpected *native.ScopedEnhancementExecutionCollection) error {
 	if core == nil || ctx.Err() != nil {
 		return native.ErrScopedEnhancementUnavailable
 	}
@@ -629,6 +924,7 @@ func (c *scopedEnhancementController) refreshLocked(parent context.Context, serv
 		c.ownedCore = nil
 		c.learner, c.service = nil, nil
 		c.renewalRequest = nil
+		c.schedule.publish(nil)
 		c.clearPending()
 	}
 	if renewalExpected != nil && expected != renewalExpected {
@@ -645,6 +941,7 @@ func (c *scopedEnhancementController) refreshLocked(parent context.Context, serv
 		c.ownedCore = nil
 		c.learner, c.service = nil, nil
 		c.renewalRequest = nil
+		c.schedule.publish(nil)
 		c.clearPending()
 		return nil
 	}
@@ -658,7 +955,7 @@ func (c *scopedEnhancementController) refreshLocked(parent context.Context, serv
 	if c.service == service && expected != nil && c.ownedCore != nil && c.learner != nil &&
 		scopedEnhancementSameCapturedBinding(c.ownedCore.Binding(), core.Binding()) &&
 		reflect.DeepEqual(c.ownedCore.Planning(), core.Planning()) &&
-		c.ownedCore.Current() && core.Current() && c.ports.learnerCurrent(c.learner) && expected.Current() {
+		expected.PreparedWith(c.ownedCore, c.learner) && core.Current() && expected.Current() {
 		return ctx.Err() // No new publication, deadline or authority is issued.
 	}
 	learner, err := c.ports.prepareLearner(ctx, service, core)
@@ -692,6 +989,7 @@ func (c *scopedEnhancementController) refreshLocked(parent context.Context, serv
 	// Retain only the original trusted OP133 network input as metadata. It has
 	// no authority without the exact installed native/current source checks.
 	c.renewalRequest = &request
+	c.schedule.publish(c.makeRenewalLocked())
 	c.startWorker()
 	return ctx.Err()
 }

@@ -308,6 +308,60 @@ public  final class UiPreferences extends
     bitField0_ |= 0x00000004;
   }
 
+  public static final int STARTUP_SELF_TEST_DISABLED_FIELD_NUMBER = 7;
+  private boolean startupSelfTestDisabled_;
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return Whether the startupSelfTestDisabled field is set.
+   */
+  @java.lang.Override
+  public boolean hasStartupSelfTestDisabled() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return The startupSelfTestDisabled.
+   */
+  @java.lang.Override
+  public boolean getStartupSelfTestDisabled() {
+    return startupSelfTestDisabled_;
+  }
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @param value The startupSelfTestDisabled to set.
+   */
+  private void setStartupSelfTestDisabled(boolean value) {
+    bitField0_ |= 0x00000008;
+    startupSelfTestDisabled_ = value;
+  }
+  /**
+   * <pre>
+   * Local opt-out. An absent field on older hosts preserves automatic checks.
+   * This never controls manual tests, grant permissions, or traffic routing.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   */
+  private void clearStartupSelfTestDisabled() {
+    bitField0_ = (bitField0_ & ~0x00000008);
+    startupSelfTestDisabled_ = false;
+  }
+
   public static app.netpilot.contract.v1.UiPreferences parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -709,6 +763,62 @@ public  final class UiPreferences extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Local opt-out. An absent field on older hosts preserves automatic checks.
+     * This never controls manual tests, grant permissions, or traffic routing.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return Whether the startupSelfTestDisabled field is set.
+     */
+    @java.lang.Override
+    public boolean hasStartupSelfTestDisabled() {
+      return instance.hasStartupSelfTestDisabled();
+    }
+    /**
+     * <pre>
+     * Local opt-out. An absent field on older hosts preserves automatic checks.
+     * This never controls manual tests, grant permissions, or traffic routing.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return The startupSelfTestDisabled.
+     */
+    @java.lang.Override
+    public boolean getStartupSelfTestDisabled() {
+      return instance.getStartupSelfTestDisabled();
+    }
+    /**
+     * <pre>
+     * Local opt-out. An absent field on older hosts preserves automatic checks.
+     * This never controls manual tests, grant permissions, or traffic routing.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @param value The startupSelfTestDisabled to set.
+     * @return This builder for chaining.
+     */
+    public Builder setStartupSelfTestDisabled(boolean value) {
+      copyOnWrite();
+      instance.setStartupSelfTestDisabled(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Local opt-out. An absent field on older hosts preserves automatic checks.
+     * This never controls manual tests, grant permissions, or traffic routing.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearStartupSelfTestDisabled() {
+      copyOnWrite();
+      instance.clearStartupSelfTestDisabled();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.UiPreferences)
   }
   @java.lang.Override
@@ -732,10 +842,12 @@ public  final class UiPreferences extends
             "experienceMode_",
             "quickSettingsHintAcknowledged_",
             "profileIntroductionSha256_",
+            "startupSelfTestDisabled_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u1007" +
-              "\u0000\u0003\u0003\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u1007" +
+              "\u0000\u0003\u0003\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002\u0007\u1007\u0003" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

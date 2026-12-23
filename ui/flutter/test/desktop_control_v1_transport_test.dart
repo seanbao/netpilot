@@ -57,6 +57,21 @@ void main() {
             previous: previous,
             capturedMs: ms);
     final legacy = decode({});
+    expect(legacy.telemetry.observationReports, isNull);
+    DesktopProxySnapshot monitor(Map<String, Object?> values) => decode({
+          'status': {
+            'runtime': {'monitor': values}
+          }
+        });
+    expect(monitor({}).telemetry.observationReports, 0);
+    expect(monitor({'observation_reports': '27'}).telemetry.observationReports,
+        27);
+    expect(
+        monitor({'observation_reports': 28}).telemetry.observationReports, 28);
+    for (final invalid in [-1, '-2', 2.3, true, '0x20', '1.5', ' ']) {
+      expect(() => monitor({'observation_reports': invalid}),
+          throwsFormatException);
+    }
     expect(legacy.tunEnabled, isFalse);
     final desired = decode({'tun_enabled': true, 'tun_active': false});
     expect(desired.tunEnabled, isTrue);
@@ -472,8 +487,13 @@ void main() {
         final saved =
             await bridge.saveProfile(_yaml, sourceName: 'choice.yaml');
         await bridge.activateProfile(saved.profileId);
+        final configAtStart = await bridge.runtimeConfig(saved.profileId);
+        final policy = configAtStart.routingPolicy!.policySha256;
+        expect(policy, isNotEmpty);
         final started = await bridge.startTunnel(
-            profileId: saved.profileId, smartRouting: false);
+            profileId: saved.profileId,
+            smartRouting: false,
+            expectedRoutingPolicySha256: policy);
         expect(started.lifecycle.state, TunnelLifecycleStateView.running);
         expect(started.runtime.ingressActive, isTrue);
         expect(diagnosticState(started, null, desktopHost: true),
@@ -499,6 +519,19 @@ void main() {
         });
         final owner = currentRuntimeEvidenceOwner(
             profileId: saved.profileId, tunnelStatus: started)!;
+        expect(owner.artifact.routingPolicySha256, policy);
+        expect(TunnelArtifactIdentityView.fromJson(owner.artifact.toJson()),
+            owner.artifact);
+        final legacy = owner.artifact.toJson()..remove('routing_policy_sha256');
+        expect(
+            TunnelArtifactIdentityView.fromJson(legacy), isNot(owner.artifact));
+        expect(TunnelArtifactIdentityView.fromJson(legacy).toJson(), legacy);
+        for (final invalid in ['malformed', policy.substring(7), 1, null]) {
+          expect(
+              () => TunnelArtifactIdentityView.fromJson(
+                  {...legacy, 'routing_policy_sha256': invalid}),
+              throwsFormatException);
+        }
         final live =
             await bridge.readLiveSelectorGroups(profileId: saved.profileId);
         final measured = await inspections.probeSelectorGroup(
@@ -546,6 +579,14 @@ void main() {
                 .firstOrNull
                 ?.id;
           }
+          final batch = await bridge.runtimeObservationSnapshot(owner,
+              minimumStateVersion: configAtStart.stateVersion);
+          expect(
+              batch.observations
+                  .any((e) => e.id == tracker && e.provenance?.owner == owner),
+              isTrue);
+          expect(
+              (await bridge.tunnelStatus()).runtime.monitor?.reportFailures, 0);
           expect(tracker, isNotNull);
           await transport.events
               .firstWhere((event) =>

@@ -997,7 +997,7 @@ class AndroidScopedDownloadTransferInstrumentedTest {
                 "scoped_cohort_current_profile_nil", "scoped_cohort_current_profile_ref_hash", "scoped_cohort_current_publication",
                 "scoped_cohort_current_retired", "scoped_cohort_current_runtime_clock_rollback", "scoped_cohort_current_slot_capacity",
                 "scoped_cohort_current_store_busy", "scoped_cohort_current_store_nil", "scoped_cohort_current_validator_context",
-                "scoped_cohort_current_validator_nil", "scoped_cohort_current_validator_source", "scoped_cohort_current_validator_transient",
+                "scoped_cohort_current_validator_nil", "scoped_cohort_current_validator_source", "scoped_cohort_current_validator_busy", "scoped_cohort_current_validator_transient",
                 "scoped_current_artifact", "scoped_current_capture_id", "scoped_current_catalog_capture_id",
                 "scoped_current_catalog_identity", "scoped_current_clock_invalid", "scoped_current_cohort_declined",
                 "scoped_current_dns_artifact", "scoped_current_dns_identity", "scoped_current_dns_missing",

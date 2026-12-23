@@ -101,7 +101,7 @@ func TestTemporaryTargetSchema16MigrationPreservesPayloadAndDoesNotInventRoutes(
 	if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.state.RuntimeTemporaryTargetRoutes != nil {
+	if !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.state.RuntimeTemporaryTargetRoutes != nil {
 		t.Fatal("migration changed existing payload or created active permission")
 	}
 }

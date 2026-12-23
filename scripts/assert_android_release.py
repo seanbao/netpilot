@@ -519,9 +519,26 @@ def verify_android_release(
     )
 
 
+def check_arm64_upgrade_version(pubspec: Path, previous_version_code: int) -> tuple[str, int]:
+    """Validate the same split version that Flutter will put in both ARM64 APKs."""
+    if not 1 <= previous_version_code <= 2_100_000_000:
+        raise AndroidReleaseVerificationError("invalid previous ARM64 version code")
+    name, base = expected_flutter_version(pubspec)
+    candidate = flutter_split_version_code(base, "arm64-v8a")
+    if candidate <= previous_version_code:
+        raise AndroidReleaseVerificationError(
+            f"ARM64 versionCode {candidate} must exceed {previous_version_code}. "
+            "Increase the build number in ui/flutter/pubspec.yaml."
+        )
+    return name, candidate
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--apk", type=Path, required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--apk", type=Path)
+    action.add_argument("--check-arm64-after", type=int, metavar="PREVIOUS_VERSION_CODE",
+                        help="Check the next split ARM64 version before signing.")
     parser.add_argument(
         "--expected-cert-sha256",
         default=os.environ.get("NETPILOT_ANDROID_CERT_SHA256", ""),
@@ -543,6 +560,16 @@ def main() -> int:
     if args.expected_build_number is not None and not 1 <= args.expected_build_number <= 2_100_000_000:
         parser.error("--expected-build-number must be a positive Android version code")
     try:
+        if args.check_arm64_after is not None:
+            if args.expected_build_number is not None:
+                parser.error("preflight uses only the version defined in pubspec.yaml")
+            name, code = check_arm64_upgrade_version(
+                Path(__file__).resolve().parents[1] / "ui/flutter/pubspec.yaml",
+                args.check_arm64_after,
+            )
+            print(f"android_arm64_release_version={name}")
+            print(f"android_arm64_release_version_code={code}")
+            return 0
         result = verify_android_release(
             args.apk,
             args.expected_cert_sha256,

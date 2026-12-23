@@ -63,7 +63,11 @@ import org.json.JSONObject
 internal object CapturedFixtureReplay {
     const val CAPTURE_FINGERPRINT = "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46"
     // The V3-1 descriptor proof also preserves each original decoded body.
-    private const val TARGET_FINGERPRINT = "sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+    // 3677 to d71f adds OP123 batch and display-only route evidence. Stripping
+    // these fields, message and enum recovers the previous descriptor exactly.
+    // c938 to f9c3 adds only the direct address-family explanation.
+    // No captured request, response or operation closure is rewritten.
+    private const val TARGET_FINGERPRINT = "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
     private const val MAX_BYTES = 4 * 1024 * 1024
     private data class Binding(val provenanceSHA256: String, val operations: Set<Int>)
     // These exact R16 resource families declare and hash the original capture bytes.

@@ -36,6 +36,11 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 	yaml.RouteSource = modelRuntimeObservation(&contractv1.RuntimeObservation{
 		RouteSource: contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_YAML,
 	}).RouteSource
+	yaml.Network, yaml.RouteOriginalAdapter = "tcp", "Gateway"
+	yaml.RouteCandidateCount, yaml.RouteDirectCandidate, yaml.RouteSelectionBasis = 3, true, "original"
+	yaml.RouteTLSRaceSkip = modelRuntimeObservation(&contractv1.RuntimeObservation{
+		RouteDecision: &contractv1.RuntimeRouteDecision{TlsRaceSkip: contractv1.RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_INCOMPLETE},
+	}).RouteTLSRaceSkip
 	rerouted := runtimeObservationForOP127Test(profileID, "op127-exact-3", base.Unix()-1)
 	rerouted.RouteSource = modelRuntimeObservation(&contractv1.RuntimeObservation{
 		RouteSource: contractv1.RuntimeRouteSource_RUNTIME_ROUTE_SOURCE_NETPILOT,
@@ -143,6 +148,9 @@ func TestExecutorListsRuntimeObservationsByExactOwnerWithoutMutationRef(
 		t.Fatal("OP127 did not retain the observed route source")
 	}
 	decision := first.GetObservations()[0].GetRouteDecision()
+	if got := first.GetObservations()[1].GetRouteDecision().GetTlsRaceSkip(); got != contractv1.RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_INCOMPLETE {
+		t.Fatal("missing report-to-page skip reason", got)
+	}
 	if decision.GetOriginalAdapter() != rerouted.RouteOriginalAdapter || decision.GetOriginalLeaf() != rerouted.RouteOriginalLeaf ||
 		decision.GetReason() != contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK || decision.GetGrantSha256() != rerouted.RouteGrantSHA256 {
 		t.Fatalf("OP127 route decision = %#v", decision)
@@ -1040,4 +1048,33 @@ func cloneRuntimeObservationPageForOP127Test(
 		}
 	}
 	return cloned
+}
+
+func TestSelectionDetailRetainsNativeContextThroughTheWire(t *testing.T) {
+	svc, id, _, _ := runtimeHostExecutorForTest(t)
+	source := runtimeEvidenceProvenanceForTest(t, svc, id, contractv1.RuntimeEvidenceProducerKind_RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR)
+	provenance := modelRuntimeObservationProvenanceForTest(t, source, id)
+	for _, enum := range contractv1.RuntimeSelectionDetail_name {
+		detail := strings.ToLower(strings.TrimPrefix(enum, "RUNTIME_SELECTION_DETAIL_"))
+		row := model.RuntimeObservation{ProfileID: id, Provenance: provenance, ID: "event", RouteOriginalAdapter: "gateway", Network: "tcp", RouteSource: model.RuntimeRouteSourceYAML, RouteCandidateCount: 3, RouteSelectionBasis: "ranked", RouteSelectionDetail: detail}
+		if detail == "recent" || detail == "history" || detail == "short_pair" {
+			row.RoutePriorDeliveryGapMS = 95
+		}
+		message, err := runtimeObservationMessage(row, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := proto.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded contractv1.RuntimeObservation
+		if err := proto.Unmarshal(data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		got := modelRuntimeObservation(&decoded)
+		if got.RouteSelectionDetail != row.RouteSelectionDetail || got.RoutePriorDeliveryGapMS != row.RoutePriorDeliveryGapMS {
+			t.Fatal(enum, got.RouteSelectionDetail)
+		}
+	}
 }

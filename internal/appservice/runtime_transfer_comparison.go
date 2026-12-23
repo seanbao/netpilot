@@ -2,6 +2,7 @@ package appservice
 
 import (
 	"math"
+	"math/bits"
 	"reflect"
 	"slices"
 
@@ -26,25 +27,86 @@ func runtimeTransferComparison(value *runtimeTargetLearningState, binding routin
 	return nil
 }
 
-// Pure comparison of one already retained decision. It has no legacy target
-// scope/lease envelope and neither emits a trial nor establishes execution.
-type runtimeTransferComparedSamples struct{ baseline, candidate []runtimeTransferSample }
+// Three streams sharing a path can split its capacity. Compare the whole
+// bytes delivered in each overlapping pair and the full cohort over their
+// enclosing interval, without extrapolating partial windows. A burst can
+// raise the bar for switching away, never the lower bound for winning.
+func concurrentTransferCeiling(samples []runtimeTransferSample, upper *uint64) bool {
+	overlap := false
+	for i, s := range samples {
+		for _, earlier := range samples[:i] {
+			if s.StartedUnixNS < earlier.ObservedUnixNS && earlier.StartedUnixNS < s.ObservedUnixNS {
+				overlap = true
+				*upper = max(*upper, transferBatchRate(s, earlier))
+			}
+		}
+	}
+	if overlap && len(samples) == defaultTransferSamplesPerPath {
+		*upper = max(*upper, transferBatchRate(samples...))
+	}
+	return overlap
+}
 
+func transferBatchRate(samples ...runtimeTransferSample) uint64 {
+	start, end := samples[0].StartedUnixNS, samples[0].ObservedUnixNS
+	var bytes uint64
+	var longest int64
+	for _, s := range samples {
+		start, end = min(start, s.StartedUnixNS), max(end, s.ObservedUnixNS)
+		longest = max(longest, s.ElapsedNS)
+		if uint64(s.DownloadBytes) > math.MaxUint64-bytes {
+			return routing.MaxHealthThroughputBPS
+		}
+		bytes += uint64(s.DownloadBytes)
+	}
+	// Wall timestamps locate overlap. Never compress a stream below its
+	// measured monotonic duration because the wall clock moved.
+	span := uint64(max(end-start, longest))
+	hi, lo := bits.Mul64(bytes, 1_000_000_000)
+	if hi >= span {
+		return routing.MaxHealthThroughputBPS
+	}
+	rate, _ := bits.Div64(hi, lo, span)
+	return min(rate, routing.MaxHealthThroughputBPS)
+}
+
+type runtimeTransferComparedSamples struct {
+	baseline, candidate []runtimeTransferSample
+	concurrent          bool
+}
+
+// Keep the original per-stream evidence for ledger validation and review
+// identities. Only project the concurrency guard when reading a decision for
+// selection, including reversed reviews and subsequent exploration rounds.
 func runtimeTransferDecisionComparison(item runtimeTransferDecision, now int64, capture ...*runtimeTransferComparedSamples) *routing.TargetTransferComparison {
 	if item.Trial == nil || item.Baseline == nil || item.TrialStoppedBy != nil || item.PathInvalidatedBy != nil || item.CohortInvalidatedBy != nil ||
 		now < item.CreatedUnixMS || now >= item.ValidUntilUnixMS {
 		return nil
 	}
-	if item.RetiredAtUnixMS != 0 {
-		if item.ReviewInvalidatedBy != nil {
-			return nil
-		}
-		if item.ReviewContinuation != nil {
-			return runtimeTransferContinuationComparison(item, now, capture...)
-		}
-		return runtimeTransferReviewComparison(item, now, capture...)
+	var pair runtimeTransferComparedSamples
+	var c *routing.TargetTransferComparison
+	switch {
+	case item.RetiredAtUnixMS == 0:
+		c = runtimeTransferOriginalComparison(item, now, &pair)
+	case item.ReviewInvalidatedBy != nil:
+		return nil
+	case item.ReviewContinuation != nil:
+		c = runtimeTransferContinuationComparison(item, now, &pair)
+	default:
+		c = runtimeTransferReviewComparison(item, now, &pair)
 	}
-	return runtimeTransferOriginalComparison(item, now, capture...)
+	if c == nil {
+		return nil
+	}
+	if item.Binding.TargetIdentity.Protocol == routing.TargetTCP {
+		base := concurrentTransferCeiling(pair.baseline, &c.BaselineUpperBPS)
+		other := concurrentTransferCeiling(pair.candidate, &c.CandidateUpperBPS)
+		pair.concurrent = base || other
+	}
+	if len(capture) > 0 {
+		*capture[0] = pair
+	}
+	return c
 }
 
 // The original trial cohort is immutable during same-path rate review.
@@ -107,7 +169,7 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 		return nil
 	}
 	if len(capture) > 0 {
-		*capture[0] = runtimeTransferComparedSamples{baseline, candidate}
+		*capture[0] = runtimeTransferComparedSamples{baseline: baseline, candidate: candidate}
 	}
 	return comparison
 }
@@ -131,11 +193,11 @@ func udpTransferComparison(k runtimeEnhancementLearningKey, l *udpTransferLedger
 	var best *routing.TargetTransferComparison
 	var groups runtimeTransferComparedSamples
 	for i, a := range l.Paths {
-		if now < a.quarantineUntil() || len(a.Samples) != defaultTransferSamplesPerPath {
+		if !a.comparable(now) {
 			continue
 		}
 		for _, b := range l.Paths[i+1:] {
-			if now < b.quarantineUntil() || len(b.Samples) != defaultTransferSamplesPerPath {
+			if !b.comparable(now) {
 				continue
 			}
 			sides := func(p udpTransferPath) []runtimeTransferSample {

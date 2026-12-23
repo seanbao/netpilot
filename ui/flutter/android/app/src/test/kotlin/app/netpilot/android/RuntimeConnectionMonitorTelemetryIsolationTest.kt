@@ -117,7 +117,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                     droppedPlanCount = 0,
                 ),
                 sourceStateVersion = snapshot.stateVersion,
-                planningNetworkContext = null,
+                planningNetworkContext = CUSTODY_WIFI,
             )
         }
         val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
@@ -287,7 +287,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 canonicalPayload = runtime.stateVersion.generation.toString(),
                 expectation = expectation(runtime.stateVersion.generation),
                 sourceStateVersion = runtime.stateVersion,
-                planningNetworkContext = null,
+                planningNetworkContext = CUSTODY_WIFI,
             )
         }
         val evidence = object : AndroidRuntimeEvidencePort {
@@ -481,6 +481,69 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         assertEquals(listOf(2L, 3L, 3L), plannedGenerations)
         assertEquals(0L, fixture.monitor.statusSnapshot().reportFailures)
         fixture.monitor.stop()
+    }
+
+    @Test
+    fun `a conflict after Core receipt never replays or strands closed events`() {
+        val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
+        val batches = Collections.synchronizedList(mutableListOf<List<String>>())
+        val planner = object : AndroidRuntimePathPlanningPort {
+            override fun plan(snapshot: AndroidRuntimeSnapshot?, host: String): RuntimePathPlanDecision =
+                error("monitor must plan policy and hosts together")
+
+            override fun plan(
+                snapshot: AndroidRuntimeSnapshot,
+                hosts: List<String>,
+            ): Map<String, RuntimePathPlanDecision> {
+                batches.add(hosts)
+                // A forced read still returns the same generation, so a retry
+                // cannot be authorized. The preceding lifecycle receipt stands.
+                throw AndroidControlV1OperationException(
+                    code = ErrorCode.ERROR_CODE_CONFLICT,
+                    origin = ErrorOrigin.ERROR_ORIGIN_CORE,
+                    message = "runtime planning Core state changed; refresh and retry",
+                    retryable = true,
+                    violations = listOf(
+                        FieldViolation.newBuilder()
+                            .setField("plan_runtime_paths.context.expected_state_version")
+                            .setDescription("fixture")
+                            .build(),
+                    ),
+                )
+            }
+        }
+        val fixture = fixture(
+            telemetry = telemetry,
+            runtimePathPlanner = planner,
+            connectProbe = { error("conflict must not authorize a probe") },
+        )
+        val monitor = fixture.monitor
+        monitor.start()
+        try {
+            repeat(2) { batch ->
+                val host = "batch-$batch.example"
+                monitor.writeConnectionSnapshots(
+                    listOf(
+                        nonSuspectClosure(host, "a-$batch", 1_000L),
+                        nonSuspectClosure(host, "b-$batch", 1_000L),
+                        nonSuspectClosure("other.example", "c-$batch", 1_000L),
+                    ),
+                )
+                awaitCondition {
+                    monitor.statusSnapshot().reportFailures == batch + 1L &&
+                        telemetry.snapshot().activeTasks.isEmpty()
+                }
+                val status = monitor.statusSnapshot()
+                assertEquals(batch + 1L, status.observationReports)
+                assertEquals(0L, status.pendingEventBatches)
+                assertEquals(batch + 1, batches.size)
+                assertEquals(listOf(host, "other.example"), batches.last())
+                assertTrue(monitor.active)
+                assertEquals(0, fixture.client.disconnectCalls.get())
+            }
+        } finally {
+            monitor.stop()
+        }
     }
 
     @Test
@@ -743,7 +806,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                     planCount = 1, droppedPlanCount = 0,
                 ),
                 sourceStateVersion = snapshot.stateVersion,
-                planningNetworkContext = null,
+                planningNetworkContext = CUSTODY_WIFI,
             )
         }
         val telemetry = AndroidRuntimeMonitorTelemetryOwner(poisonProcess = {})
@@ -1101,7 +1164,9 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         routePlanSnapshotCore: AndroidRuntimeRoutePlanSnapshotPort? = null,
         routePlanSnapshotInstaller: AndroidMihomoRoutePlanSnapshotInstaller? = null,
         runtimePathPlanner: AndroidRuntimePathPlanningPort? = null,
-        routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? = { null },
+        routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? = {
+            if (routePlanSnapshotCore != null) CUSTODY_WIFI else null
+        },
         nativeRouteAttempts: AndroidNativeRouteAttemptPort = AndroidNativeRouteAttempts,
         routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = TestRoutePlanSnapshotDeadlines(),
         nowMs: () -> Long = System::currentTimeMillis,

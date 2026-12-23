@@ -221,7 +221,8 @@ func TestTransferTrialProgressBudgetRejectsAmbiguousUnboundAndChangedFacts(t *te
 	}
 	prior := x.entry()
 	pending := cloneScopedTransferStream(&x.flow.private.stream)
-	updated, accepted := f.learner.private.transferOutcome(prior, positive, f.clock.Load(), pending, nil)
+	checks := newLearningSourceChecks(t.Context())
+	updated, accepted := f.learner.private.transferOutcome(&checks, prior, positive, f.clock.Load(), pending, nil)
 	if !accepted || !reflect.DeepEqual(prior.snapshot, updated.snapshot) || !reflect.DeepEqual(prior.transfer, updated.transfer) || updated.trial != prior.trial {
 		t.Fatal("subtractive-only custody generated new positive evidence")
 	}
@@ -290,7 +291,7 @@ func TestTransferTrialStopSchema25MigrationPreservesExactPayload(t *testing.T) {
 	if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.version != store.versionLocked() {
+	if !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.version != store.versionLocked() {
 		t.Fatal("migration rewrote user data or lineage")
 	}
 }

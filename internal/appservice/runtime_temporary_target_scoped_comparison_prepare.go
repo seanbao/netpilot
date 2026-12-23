@@ -42,8 +42,11 @@ func (s *Service) resolveRuntimeScopedTemporaryTargetComparison(ctx context.Cont
 		nowMS < proof.VerifiedAtUnixMS || nowMS >= proof.ValidUntilUnixMS || proof.ValidUntilUnixMS-proof.VerifiedAtUnixMS > 120_000 {
 		return zero, nil, ErrRuntimeTemporaryTargetRouteObservation
 	}
+	// Match the five-second native maintenance lead. The completed proof
+	// stays independently bounded by its original verification deadline.
+	const reviewLead = 5 * time.Second
 	grant, current, err := s.issueRuntimeTemporaryScopedCurrentGrant(ctx, req, proof.GrantRecordID, proof.GrantRecordSHA256,
-		proof.GrantSlotRevision, proof.Publication, proof.ObservationReference, proof.Target, clock)
+		proof.GrantSlotRevision, proof.Publication, proof.ObservationReference, proof.Target, clock, reviewLead)
 	if err != nil {
 		return zero, nil, err
 	}
@@ -91,7 +94,7 @@ func (s *Service) resolveRuntimeScopedTemporaryTargetComparison(ctx context.Cont
 // configuration and publication all constrain that issuance.
 func (s *Service) issueRuntimeTemporaryScopedCurrentGrant(ctx context.Context, req RuntimeTemporaryTargetRouteContextRequest,
 	recordID, recordSHA, slotRevision string, publication RuntimeCatalogPublication, observation string, target routing.TargetIdentity,
-	clock func() time.Time) (*RuntimeEnhancementExecutionLease, RuntimeTemporaryTargetRouteContextRequest, error) {
+	clock func() time.Time, newReviewLead time.Duration) (*RuntimeEnhancementExecutionLease, RuntimeTemporaryTargetRouteContextRequest, error) {
 	store := s.stateStore()
 	store.mu.Lock()
 	if err := store.ensureWritableLocked(); err != nil {
@@ -137,9 +140,9 @@ func (s *Service) issueRuntimeTemporaryScopedCurrentGrant(ctx context.Context, r
 	store.mu.Unlock()
 	current := req
 	current.Scoped = &reference
-	grant, err := s.issueRuntimeEnhancementExecution(ctx, RuntimeEnhancementBindingRequest{ProfileID: req.ProfileID, RecordID: recordID,
+	grant, err := s.issueRuntimeEnhancementExecutionForWindow(ctx, RuntimeEnhancementBindingRequest{ProfileID: req.ProfileID, RecordID: recordID,
 		ExpectedStateVersion: reference.ExpectedStateVersion, ExpectedConfigurationRevision: req.ExpectedConfigurationRevision,
-		CatalogIdentitySHA256: reference.CatalogIdentitySHA256}, clock)
+		CatalogIdentitySHA256: reference.CatalogIdentitySHA256}, clock, newReviewLead)
 	if err != nil || grant == nil || !grant.Current() {
 		return nil, req, ErrRuntimeTemporaryTargetRouteSource
 	}

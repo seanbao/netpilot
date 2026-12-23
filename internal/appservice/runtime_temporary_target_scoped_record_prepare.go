@@ -58,7 +58,7 @@ func (s *Service) prepareRuntimeScopedTemporarySavedExecution(ctx context.Contex
 			GrantRecordID: old.Grant.RecordID, GrantRecordRevision: old.Grant.RecordRevision,
 			GrantRecordSHA256: old.Grant.RecordSHA256, GrantSlotRevision: old.Grant.SlotRevision}}
 	grant, current, err := s.issueRuntimeTemporaryScopedCurrentGrant(ctx, request, old.Grant.RecordID, old.Grant.RecordSHA256,
-		old.Grant.SlotRevision, old.Source.Publication, old.Source.ObservationReference, old.Source.Target.Identity, clock)
+		old.Grant.SlotRevision, old.Source.Publication, old.Source.ObservationReference, old.Source.Target.Identity, clock, 0)
 	if err != nil {
 		return nil, err
 	}

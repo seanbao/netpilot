@@ -18,7 +18,7 @@ import (
 
 // The existing real SOCKS beforeTCPReply hook occurs after native actor/credit
 // selection, immediately before adapter return and the observation-only flow
-// admission. A real origin GET releases only the test's short registry lock;
+// admission. A real origin GET releases only the test's reserved slots;
 // flushed HTTP headers give the same original private flow actual early Read
 // I/O before the unchanged >=1s body chunks and 500ms observation deadline.
 // No socket/permit/quota/attempt or producer timestamp is renewed.
@@ -44,10 +44,11 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 				t.Fatal("normal read capture renewed actual Core trial")
 			}
 			session := installedScopedEnhancements.Load().sessions[0]
-			var lockHeld, timeoutReleased atomic.Bool
+			var releaseSlots func()
+			var slotsFull, timeoutReleased atomic.Bool
 			var hookCalls, originCalls atomic.Int64
 			var releaseOnce sync.Once
-			var lockStarted, lockEnded, headersFlushed atomic.Int64
+			var saturationStarted, saturationEnded, headersFlushed atomic.Int64
 			observationTrace := make(chan tunnel.RouteSelectionDiagnosticResult, 64)
 			var traceDropped atomic.Int64
 			// Native candidate identities join two runtime identities with "/";
@@ -63,13 +64,13 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 					traceDropped.Add(1)
 				}
 			})
-			var lockBusyAt, retryRetainedAt, admittedAt int64
+			var fullAt, retryRetainedAt, admittedAt int64
 			logObservationTrace := func() {
 				for len(observationTrace) != 0 {
 					row := <-observationTrace
 					switch row.OutcomeStage {
-					case "mobile_flow_lock_busy":
-						lockBusyAt = row.FinishedUnixNS
+					case "mobile_flow_slot_full":
+						fullAt = row.FinishedUnixNS
 					case "native_flow_retry_retained":
 						retryRetainedAt = row.FinishedUnixNS
 					case "native_flow_admitted":
@@ -81,13 +82,13 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 			defer func() {
 				restoreDiagnostic()
 				logObservationTrace()
-				t.Logf("original observation timing busy=%t lock_started_ns=%d lock_ended_ns=%d headers_flushed_ns=%d lock_busy_ns=%d retry_retained_ns=%d admitted_ns=%d trace_dropped=%d", busy, lockStarted.Load(), lockEnded.Load(), headersFlushed.Load(), lockBusyAt, retryRetainedAt, admittedAt, traceDropped.Load())
+				t.Logf("original observation timing busy=%t saturation_started_ns=%d saturation_ended_ns=%d headers_flushed_ns=%d slot_full_ns=%d retry_retained_ns=%d admitted_ns=%d trace_dropped=%d", busy, saturationStarted.Load(), saturationEnded.Load(), headersFlushed.Load(), fullAt, retryRetainedAt, admittedAt, traceDropped.Load())
 			}()
 			release := func() {
 				releaseOnce.Do(func() {
-					if lockHeld.Load() {
-						lockEnded.Store(time.Now().UnixNano())
-						session.flowMu.Unlock()
+					if slotsFull.Load() {
+						saturationEnded.Store(time.Now().UnixNano())
+						releaseSlots()
 					}
 				})
 			}
@@ -111,13 +112,13 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 				l.fast.mu.Lock()
 				l.fast.beforeTCPReply = func() {
 					hookCalls.Add(1)
-					session.flowMu.Lock()
-					lockStarted.Store(time.Now().UnixNano())
-					lockHeld.Store(true)
+					releaseSlots = fillTerminalSlotsForTest()
+					saturationStarted.Store(time.Now().UnixNano())
+					slotsFull.Store(true)
 					// Safety only: if the original GET never arrives, unblock the
 					// fixture without claiming that the precise counterfactual ran.
 					time.AfterFunc(500*time.Millisecond, func() {
-						if lockEnded.Load() == 0 {
+						if saturationEnded.Load() == 0 {
 							timeoutReleased.Store(true)
 							release()
 						}
@@ -130,34 +131,30 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 			if err != nil || m.RouteScopedExecution == nil || sha256.Sum256(body) != sha256.Sum256(l.fast.body) || originCalls.Load() != 1 || l.fast.tcpConnects.Load() != 1 || l.fast.httpRequests.Load() != 1 || l.slow.tcpConnects.Load() != 3 || l.slow.httpRequests.Load() != 3 {
 				t.Fatalf("one real original candidate request/body changed: error=%v origin=%d candidate=%d/%d baseline=%d/%d", err, originCalls.Load(), l.fast.tcpConnects.Load(), l.fast.httpRequests.Load(), l.slow.tcpConnects.Load(), l.slow.httpRequests.Load())
 			}
-			if busy && (hookCalls.Load() != 1 || timeoutReleased.Load() || lockEnded.Load() <= lockStarted.Load() || lockEnded.Load()-lockStarted.Load() >= int64(500*time.Millisecond)) {
-				t.Fatal("observation-only lock cut not achieved before original GET/safety timeout")
+			if busy && (hookCalls.Load() != 1 || timeoutReleased.Load() || saturationEnded.Load() <= saturationStarted.Load() || saturationEnded.Load()-saturationStarted.Load() >= int64(500*time.Millisecond)) {
+				t.Fatal("observation registry saturation not achieved before original GET/safety timeout")
 			}
 			if headersFlushed.Load() == 0 || traceDropped.Load() != 0 || busy &&
-				(lockBusyAt < lockStarted.Load() || lockBusyAt >= lockEnded.Load() || retryRetainedAt < lockBusyAt || retryRetainedAt >= lockEnded.Load() || headersFlushed.Load() < lockEnded.Load() || headersFlushed.Load()-lockEnded.Load() >= int64(500*time.Millisecond)) {
-				t.Fatal("original registry miss/retained flow/prompt response cut was not observed", busy, lockBusyAt, retryRetainedAt, headersFlushed.Load(), traceDropped.Load())
+				(fullAt < saturationStarted.Load() || fullAt >= saturationEnded.Load() || retryRetainedAt < fullAt || retryRetainedAt >= saturationEnded.Load() || headersFlushed.Load() < saturationEnded.Load() || headersFlushed.Load()-saturationEnded.Load() >= int64(500*time.Millisecond)) {
+				t.Fatal("original registry miss/retained flow/prompt response cut was not observed", busy, fullAt, retryRetainedAt, headersFlushed.Load(), traceDropped.Load())
 			}
-			// Structural snapshot only under registry lock; Source Current reads
-			// never extend this test's lock or create an observer admission miss.
 			var registered int
 			var registeredCore *appservice.RuntimeEnhancementTargetFlow
 			var actualTrialFlow *tunnel.RouteScopedTCPFlow
-			session.flowMu.Lock()
-			for native, retained := range session.flows {
+			for native, retained := range sessionFlowsForTest(session) {
 				if permit, ok := native.TrialPermit().(*scopedEnhancementTransferTrialAdmission); ok && permit.trial == trial {
 					registered++
 					registeredCore = retained.flow
 					actualTrialFlow = native
 				}
 			}
-			session.flowMu.Unlock()
 			if registered != 1 || registeredCore == nil || actualTrialFlow == nil {
-				t.Fatalf("same original flow was not observed after bounded early-I/O retry: registered=%d lock_busy_ns=%d retry_retained_ns=%d headers_flushed_ns=%d admitted_ns=%d", registered, lockBusyAt, retryRetainedAt, headersFlushed.Load(), admittedAt)
+				t.Fatalf("same original flow was not observed after bounded early-I/O retry: registered=%d slot_full_ns=%d retry_retained_ns=%d headers_flushed_ns=%d admitted_ns=%d", registered, fullAt, retryRetainedAt, headersFlushed.Load(), admittedAt)
 			}
 			originalFlow := actualTrialFlow.Facts()
 			t.Logf("original registered flow busy=%t attempt=%s started_ns=%d observed_ns=%d admitted_ns=%d observation_budget_ns=%d", busy, originalFlow.AttemptID, originalFlow.StartedUnixNS, originalFlow.ObservedUnixNS, admittedAt, int64(500*time.Millisecond))
-			if admittedAt < originalFlow.StartedUnixNS || admittedAt-originalFlow.StartedUnixNS >= int64(500*time.Millisecond) || busy && admittedAt < lockEnded.Load() {
-				t.Fatal("original flow observation escaped its unchanged early-I/O window", admittedAt, originalFlow.StartedUnixNS, lockEnded.Load())
+			if admittedAt < originalFlow.StartedUnixNS || admittedAt-originalFlow.StartedUnixNS >= int64(500*time.Millisecond) || busy && admittedAt < saturationEnded.Load() {
+				t.Fatal("original flow observation escaped its unchanged early-I/O window", admittedAt, originalFlow.StartedUnixNS, saturationEnded.Load())
 			}
 			rows := DrainScopedEnhancementTCPOutcomes(64)
 			var windows, qualifiedBodyWindows int
@@ -217,7 +214,7 @@ func TestScopedTransferActualObservationRegistryContentionDoesNotReplayOrRefill(
 			if !validBudget {
 				t.Fatal("dropped observation refilled/retired original spent Native credit")
 			}
-			t.Logf("actual cut busy=%t lock_ns=%d registered=%d windows=%d qualified_body_windows=%d tcp_candidate=1 http_candidate=1 body_sha256=%x native_used=1 active=0 remaining=2 original_trial=%s", busy, lockEnded.Load()-lockStarted.Load(), registered, windows, qualifiedBodyWindows, sha256.Sum256(body), metadata.IdentitySHA256)
+			t.Logf("actual cut busy=%t lock_ns=%d registered=%d windows=%d qualified_body_windows=%d tcp_candidate=1 http_candidate=1 body_sha256=%x native_used=1 active=0 remaining=2 original_trial=%s", busy, saturationEnded.Load()-saturationStarted.Load(), registered, windows, qualifiedBodyWindows, sha256.Sum256(body), metadata.IdentitySHA256)
 		})
 	}
 }

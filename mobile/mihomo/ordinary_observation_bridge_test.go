@@ -107,7 +107,7 @@ func ordinaryBridgeActualUDP(t *testing.T, fixture ordinaryBridgeTestFixture) {
 	if err := <-finished; err != nil {
 		t.Fatal("actual original peer", err)
 	}
-	awaitOrdinaryTestSettled(t, fixture.settled, fixture.buffer, destination, len(body), socketStarted.UnixNano(), socketDeadline, nativeBefore)
+	awaitOrdinaryTestSettled(t, fixture.settled, fixture.buffer, "ordinary.example", destination, len(body), socketStarted.UnixNano(), socketDeadline, nativeBefore)
 }
 
 func ordinaryBridgePending(t *testing.T, b *routeAttemptObservationBuffer) *RouteAttemptObservationBatchWitness {
@@ -440,14 +440,17 @@ func TestOrdinaryObservationBridgeBusyPreservesOriginalPendingForRetry(t *testin
 					t.Fatal("busy original source hid a foreign token", wrongToken)
 				}
 			} else {
-				// The private row-current port is nonblocking. The existing
-				// batch read itself uses its unchanged consumer-side mutex.
+				// The producer lock no longer guards an already frozen row.
+				// Even a concurrent read-only Native operation must not turn
+				// that immutable original into an unsuccessful source check.
+				operations.RLock()
 				x.buffer.mu.Lock()
 				current := original.Current()
-				_, e := prepareOrdinaryCoreObservation(batch, index, x.binding)
+				same, e := prepareOrdinaryCoreObservation(batch, index, x.binding)
 				x.buffer.mu.Unlock()
-				if current || e == nil {
-					t.Fatal("contended original row was authenticated")
+				operations.RUnlock()
+				if !current || e != nil || same.row != original.row || same.Source() != source || !reflect.DeepEqual(same.Facts(), facts) {
+					t.Fatal("producer activity blocked or changed the frozen original", e)
 				}
 			}
 			ordinaryBridgeAssertPending(t, x.buffer, batch)
@@ -461,18 +464,24 @@ func TestOrdinaryObservationBridgeBusyPreservesOriginalPendingForRetry(t *testin
 					t.Fatal("released original source did not persist same pending facts", row)
 				}
 			}
+			if _, err := x.buffer.ack(testRouteAttemptAck(batch.Facts())); err != nil {
+				t.Fatal(err)
+			}
+			if original.Current() || batch.NativeCurrent() || batch.rowNativeCurrent(index) {
+				t.Fatal("original witness outlived the exact batch ACK")
+			}
 		})
 	}
 }
 
 func TestOrdinaryObservationBridgeIngressBusyKeepsOriginalHistory(t *testing.T) {
 	x := newOrdinaryBridgeTestFixture(t)
-	// A control read may hold operations while the synchronous real ingress
+	// A concurrent match publication may hold the index while the synchronous real ingress
 	// callback runs. It must not make the original private source disappear.
 	if err := tunnel.SetRouteAttemptWitnessObserver(func(w *tunnel.RouteAttemptObservationWitness) {
-		operations.Lock()
+		nativeTargetMatchRetention.mu.Lock()
 		x.buffer.offerWitness(w)
-		operations.Unlock()
+		nativeTargetMatchRetention.mu.Unlock()
 		notifyOrdinaryTestSettled(x.settled, w)
 	}); err != nil {
 		t.Fatal(err)
@@ -484,11 +493,17 @@ func TestOrdinaryObservationBridgeIngressBusyKeepsOriginalHistory(t *testing.T) 
 		t.Fatal(err)
 	}
 	publicBefore := ordinaryBridgeJSON(t, raw)
-	operations.Lock()
+	nativeTargetMatchRetention.mu.Lock()
 	encoded, busyErr := x.bridge.persist(x.f.service, x.buffer, raw.BufferEpoch, raw.BatchToken, raw.LastSequence)
-	operations.Unlock()
-	if encoded != "" || !errors.Is(busyErr, context.DeadlineExceeded) {
-		t.Fatal("unreadable original source was terminally rejected or ACKed", encoded, busyErr)
+	forHost, hostErr := x.bridge.persistForHost(x.f.service, x.buffer, raw.BufferEpoch, raw.BatchToken, raw.LastSequence)
+	nativeTargetMatchRetention.mu.Unlock()
+	if encoded != "" || !errors.Is(busyErr, appservice.ErrRuntimeOrdinaryObservationBusy) || errors.Is(busyErr, context.DeadlineExceeded) {
+		t.Fatal("busy original source lost its distinct retry reason", encoded, busyErr)
+	}
+	var deferred ordinaryObservationBridgeResult
+	if hostErr != nil || json.Unmarshal([]byte(forHost), &deferred) != nil || !deferred.Retry || deferred.Rows != nil ||
+		deferred.BufferEpoch != raw.BufferEpoch || deferred.BatchToken != raw.BatchToken || deferred.LastSequence != raw.LastSequence {
+		t.Fatal("JNI lost the exact pending identity or emitted a receipt", hostErr)
 	}
 	ordinaryBridgeAssertNoHistory(t, x, before)
 	batch := ordinaryBridgePending(t, x.buffer)
@@ -497,13 +512,13 @@ func TestOrdinaryObservationBridgeIngressBusyKeepsOriginalHistory(t *testing.T) 
 	}
 	// Once retained, unrelated capture eviction cannot make the same pending
 	// occurrence lose its source on the bridge's next read.
-	operations.Lock()
+	nativeTargetMatchRetention.mu.Lock()
 	for _, row := range batch.Rows() {
 		if observed := nativeObservedTargetMatches[row.SourceFacts().MatchReference]; observed != nil {
 			nativeTargetMatchRetention.remove(observed)
 		}
 	}
-	operations.Unlock()
+	nativeTargetMatchRetention.mu.Unlock()
 	result := ordinaryBridgePersist(t, x, batch)
 	if len(result.Rows) == 0 {
 		t.Fatal("real original request produced no ordinary rows")
@@ -522,9 +537,9 @@ func TestOrdinaryObservationBridgeIngressBusyKeepsOriginalHistory(t *testing.T) 
 func TestOrdinaryObservationBridgeIngressRetiredSourceDoesNotWaitForControl(t *testing.T) {
 	x := newOrdinaryBridgeTestFixture(t)
 	if err := tunnel.SetRouteAttemptWitnessObserver(func(w *tunnel.RouteAttemptObservationWitness) {
-		operations.Lock()
+		nativeTargetMatchRetention.mu.Lock()
 		x.buffer.offerWitness(w)
-		operations.Unlock()
+		nativeTargetMatchRetention.mu.Unlock()
 		notifyOrdinaryTestSettled(x.settled, w)
 	}); err != nil {
 		t.Fatal(err)
@@ -537,9 +552,9 @@ func TestOrdinaryObservationBridgeIngressRetiredSourceDoesNotWaitForControl(t *t
 	}
 	finish := ruleauthority.Begin(ruleauthority.Proxies)
 	finish() // A real stable publication retires the original source.
-	operations.Lock()
+	nativeTargetMatchRetention.mu.Lock()
 	encoded, err := x.bridge.persist(x.f.service, x.buffer, raw.BufferEpoch, raw.BatchToken, raw.LastSequence)
-	operations.Unlock()
+	nativeTargetMatchRetention.mu.Unlock()
 	if err != nil {
 		t.Fatal("retired source kept the shared batch waiting for control", err)
 	}
@@ -774,5 +789,111 @@ func TestOrdinaryObservationBridgeOriginalApplyRequiresExactCompilerSnapshot(t *
 	wrong.MinimumStateVersion.Generation++
 	if _, err := f.bridge.bind(f.f.service, ordinaryBridgeJSON(t, wrong)); err == nil {
 		t.Fatal("later unissued version borrowed original compiled bytes")
+	}
+}
+
+// Actual user traffic may arrive during a read-only catalog, telemetry or
+// authorization check. The original match and its owner must survive that overlap.
+func TestOrdinaryMatchDuringSharedNativeReadKeepsOriginalSource(t *testing.T) {
+	x := newOrdinaryBridgeTestFixture(t)
+	func() {
+		operations.RLock()
+		defer operations.RUnlock()
+		ordinaryBridgeActualUDP(t, x)
+	}()
+	batch := ordinaryBridgePending(t, x.buffer)
+	result := ordinaryBridgePersist(t, x, batch)
+	accepted := 0
+	for _, row := range result.Rows {
+		if row.Disposition != "accepted" || row.ReasonCode != "ordinary_native_history_only" {
+			t.Fatal("read-only work lost actual UDP owner", row.Disposition, row.ReasonCode)
+		}
+		accepted++
+	}
+	if accepted == 0 {
+		t.Fatal("actual UDP activity was not retained")
+	}
+}
+
+// Use the actual Native row. Only the point at which its read encounters
+// the deadline is controlled. The storage transaction still runs normally.
+type deadlineOrdinaryWitness struct {
+	*ordinaryCoreObservationWitness
+	failOnCheck int
+}
+
+func (w *deadlineOrdinaryWitness) CheckCurrent() error {
+	if err := w.ordinaryCoreObservationWitness.CheckCurrent(); err != nil {
+		return err
+	}
+	w.failOnCheck--
+	if w.failOnCheck == 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestOrdinaryObservationDeadlineRetainsFrozenBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   int
+		want string
+	}{
+		{"capture", 1, "accepted"},
+		{"before commit", 2, "accepted"},
+		{"after commit", 3, "duplicate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newOrdinaryBridgeTestFixture(t)
+			ordinaryBridgeActualUDP(t, x)
+			batch := ordinaryBridgePending(t, x.buffer)
+			start := enhancementGrantNativeConfig(t, x.f.service, x.f.profile.ID).StateVersion
+			id := batch.Facts()
+			rows := make([]appservice.RuntimeOrdinaryTargetObservationWitness, len(id.Entries))
+			for i := range id.Entries {
+				w, err := prepareOrdinaryCoreObservation(batch, i, x.binding)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows[i] = w
+				if i == 0 {
+					rows[i] = &deadlineOrdinaryWitness{w, tc.at}
+				}
+			}
+			report, err := x.f.service.ReportPendingOrdinaryObservations(t.Context(), rows)
+			if err != context.DeadlineExceeded || len(report.Receipts) != 0 {
+				t.Fatalf("deadline returned a receipt or lost its cause: %d, %v", len(report.Receipts), err)
+			}
+			got, e := x.buffer.ordinaryRetryForHost(id.BufferEpoch, id.BatchToken, id.LastSequence, err)
+			var retry ordinaryObservationBridgeResult
+			if e != nil || json.Unmarshal([]byte(got), &retry) != nil || !retry.Retry || retry.Rows != nil ||
+				retry.BufferEpoch != id.BufferEpoch || retry.BatchToken != id.BatchToken || retry.LastSequence != id.LastSequence {
+				t.Fatal("retry must name only the unacknowledged batch", e)
+			}
+			if raw, e := x.buffer.ordinaryRetryForHost(id.BufferEpoch, id.BatchToken, id.LastSequence+1, err); raw != "" || !errors.Is(e, appservice.ErrRuntimeOrdinaryTargetObservation) {
+				t.Fatal("deadline rebound a changed batch", e)
+			}
+			for _, failure := range []error{context.Canceled, errors.New("write failed"), errors.Join(context.DeadlineExceeded, errors.New("uncertain commit"))} {
+				if raw, e := x.buffer.ordinaryRetryForHost(id.BufferEpoch, id.BatchToken, id.LastSequence, failure); raw != "" || e != failure {
+					t.Fatal("storage or cancellation failure hidden", e)
+				}
+			}
+			ordinaryBridgeAssertPending(t, x.buffer, batch)
+			got, e = x.bridge.persistForHost(x.f.service, x.buffer, id.BufferEpoch, id.BatchToken, id.LastSequence)
+			var settled ordinaryObservationBridgeResult
+			if e != nil || json.Unmarshal([]byte(got), &settled) != nil || settled.Retry || len(settled.Rows) != len(id.Entries) {
+				t.Fatal("retry did not return a complete receipt", e)
+			}
+			for i, row := range settled.Rows {
+				if row.Sequence != id.Entries[i].Sequence || row.Disposition != tc.want {
+					t.Fatalf("unexpected receipt at index %d: %s", i, row.Disposition)
+				}
+			}
+			ordinaryBridgeAssertPending(t, x.buffer, batch)
+			finish := enhancementGrantNativeConfig(t, x.f.service, x.f.profile.ID).StateVersion
+			if finish.Generation != start.Generation+1 || !finish.SameLineage(start) {
+				t.Fatal("expected exactly one commit", start.Generation, finish.Generation)
+			}
+		})
 	}
 }

@@ -15,6 +15,24 @@ import org.junit.Test
 
 class AndroidPlatformVpnServiceResourceControllerTest {
     @Test
+    fun losingTheRouteAfterStartRetainsOnlyTheExactServiceOwner() {
+        val fixture = Fixture()
+        val controller = fixture.controller
+        controller.start(startCommand(), CONFIG_A)
+        fixture.waitingForNetwork = true
+        val offline = controller.snapshot()
+        assertEquals(OWNER_A, offline.requireRetainedOwner())
+        assertTrue(offline.networkRegistrationConfirmed)
+        assertFalse(offline.networkReady)
+        assertThrows(IllegalStateException::class.java, offline::requireCompleteOwner)
+        fixture.waitingForNetwork = false
+        assertEquals(OWNER_A, controller.snapshot().requireCompleteOwner())
+        fixture.waitingForNetwork = true
+        controller.release(OWNER_A)
+        assertNull(controller.snapshot().requireCompleteOwner())
+    }
+
+    @Test
     fun `resource start allocates source context before engine and forwards same epoch to monitor`() {
         val command = startCommand()
         val material = AndroidPlatformTunnelSessionMaterialization(OWNER_A.sessionCursor, OWNER_A.artifact, CONFIG_A, command.profileID, command.clashPort)
@@ -817,6 +835,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         private var tunCloseCalls = 0
         private var operationRef: AndroidTunnelSessionRef? = null
         private var networkRecoveredAfterWait = false
+        var waitingForNetwork = false
         var networkSnapshotCalls = 0
         var networkWaitCalls = 0
         val networkWaitTimeouts = mutableListOf<Long>()
@@ -955,8 +974,14 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                         networkHasNetwork &&
                             networkHasListener &&
                             (networkHandoffReady || networkRecoveredAfterWait),
-                    transientAttached = networkHandoffTransientAttached,
-                )
+                    transientAttached = networkHandoffTransientAttached || waitingForNetwork,
+                ).let { snapshot ->
+                    if (waitingForNetwork && network) {
+                        snapshot.copy(ready = false, waitingForNetwork = true)
+                    } else {
+                        snapshot
+                    }
+                }
             },
             awaitNetworkMonitorReady = { timeoutMs ->
                 networkWaitCalls += 1

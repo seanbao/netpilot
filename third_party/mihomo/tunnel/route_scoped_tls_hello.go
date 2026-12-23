@@ -32,21 +32,24 @@ type sealedClientHello struct {
 }
 
 type tlsHelloOffer struct {
+	matchesObservedName               bool
 	session                           string
 	ciphers, versions, groups, shares map[uint16]bool
 	extensions                        map[uint16]bool
 	protocols                         map[string]bool
 	settingsProtocols                 map[string]bool
 	recordSizeLimit                   uint16
+	excludedExtension                 uint16 // Set only on a rejected offer, never a wire value from an arbitrary extension.
 	psks                              int
 	pskModes                          []byte
 }
 
-func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time.Time) *sealedClientHello {
+func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time.Time) (*sealedClientHello, string) {
 	peek.Lock()
 	defer peek.Unlock()
 	if c.SetReadDeadline(deadline) != nil {
-		return nil
+		reviews.tcpHelloIncomplete.Add(1)
+		return nil, "incomplete"
 	}
 	defer c.SetReadDeadline(time.Time{})
 	// An ordinary rule match can outlast the inspection window (for
@@ -64,22 +67,42 @@ func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time
 		return b
 	}
 	header := peekBytes(5)
-	if header == nil || header[0] != 22 || header[1] != 3 || header[2] < 1 || header[2] > 3 {
-		return nil
+	if header == nil {
+		reviews.tcpHelloIncomplete.Add(1)
+		return nil, "incomplete"
+	}
+	if header[0] != 22 || header[1] != 3 || header[2] < 1 || header[2] > 3 {
+		// A TLS-looking record in an unsupported form must not be used as a
+		// positive indication that another connection can skip the handshake.
+		if header[0] >= 20 && header[0] <= 26 {
+			reviews.tcpHelloUnsupported.Add(1)
+			return nil, "unsupported_hello"
+		}
+		reviews.tcpHelloNonTLS.Add(1)
+		return nil, "non_tls"
 	}
 	size := 5 + int(binary.BigEndian.Uint16(header[3:]))
 	if size > maxClientHelloRecord || size >= c.Reader().Size() {
-		return nil // A full reader cannot establish the absence of buffered trailing bytes.
+		reviews.tcpHelloUnsupported.Add(1)
+		reviews.tcpHelloOversize.Add(1)
+		return nil, "unsupported_hello" // A full reader cannot establish the absence of buffered trailing bytes.
 	}
 	record := peekBytes(size)
-	if record == nil || c.Buffered() != size {
-		return nil
+	if record == nil {
+		reviews.tcpHelloIncomplete.Add(1)
+		return nil, "incomplete"
+	}
+	if c.Buffered() != size {
+		reviews.tcpHelloTrailing.Add(1)
+		return nil, "trailing_data"
 	}
 	offer, ok := parseScopedClientHello(record[5:])
 	if !ok {
-		return nil
+		reviews.declinedClientHello(offer.excludedExtension)
+		return nil, "unsupported_hello"
 	}
-	return &sealedClientHello{wire: string(record), offer: offer}
+	reviews.tcpHelloReady.Add(1)
+	return &sealedClientHello{wire: string(record), offer: offer}, ""
 }
 
 type tlsBytes = cryptobyte.String
@@ -110,6 +133,10 @@ func tlsWordSet(b tlsBytes) (map[uint16]bool, bool) {
 func tlsGrease(v uint16) bool { return byte(v) == byte(v>>8) && v&0xf == 0xa }
 
 func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
+	return parseScopedClientHelloForName(msg, "")
+}
+
+func parseScopedClientHelloForName(msg tlsBytes, observedName string) (o tlsHelloOffer, ok bool) {
 	var body, id, ciphers, compression, exts tlsBytes
 	var kind uint8
 	var version uint16
@@ -129,15 +156,37 @@ func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
 	if !body.Empty() && (!body.ReadUint16LengthPrefixed(&exts) || !body.Empty()) {
 		return o, false
 	}
+	// Extension order varies. After a rejection, read only the remaining
+	// bounded headers so that diagnostics still see privacy and early-data
+	// exclusions. Never resume negotiation or search extension payloads.
+	rejected := false
 	for !exts.Empty() {
 		var typ uint16
 		var data tlsBytes
-		if !exts.ReadUint16(&typ) || !exts.ReadUint16LengthPrefixed(&data) || o.extensions[typ] ||
-			typ == 0x002a || typ == 0xfe0d || typ == 0xfd00 || typ == 41 && !exts.Empty() ||
-			!o.clientExtension(typ, data) {
+		if !exts.ReadUint16(&typ) || !exts.ReadUint16LengthPrefixed(&data) {
 			return o, false
 		}
+		switch typ {
+		case 0x002a:
+			o.excludedExtension = typ // Count early data first when both are present.
+			return o, false
+		case 0xfe0d, 0xfd00:
+			o.excludedExtension = typ
+			rejected = true
+		}
+		if rejected || o.extensions[typ] || typ == 41 && !exts.Empty() || !o.clientExtension(typ, data) {
+			rejected = true
+			continue
+		}
 		o.extensions[typ] = true
+		// The known SNI grammar above has consumed exactly one name.
+		// Retain only equality, never the name or bytes of the offer.
+		if typ == 0 && observedName != "" && len(data) > 5 {
+			o.matchesObservedName = sameRouteTargetHost(string(data[5:]), observedName)
+		}
+	}
+	if rejected {
+		return o, false
 	}
 	for group := range o.shares {
 		if !o.groups[group] {
@@ -314,6 +363,30 @@ type scopedServerHello struct {
 	retry    bool
 }
 
+// A single clear fatal alert has a five-byte record header and two alert
+// bytes. Keep only a prefix length across reads, never the alert description
+// or the caller's buffer. A mismatch ends the check on this stream.
+const scopedFatalAlertSize = 7
+
+func scopedFatalAlertPrefix(seen uint32, data []byte) uint32 {
+	// Content type, record version (minor checked separately), length and level.
+	expected := [...]byte{21, 3, 0, 0, 2, 2}
+	for _, b := range data {
+		switch {
+		case seen >= uint32(len(expected)):
+			return scopedFatalAlertSize // Any description completes the record.
+		case seen == 2:
+			if b < 1 || b > 3 {
+				return 0
+			}
+		case b != expected[seen]:
+			return 0
+		}
+		seen++
+	}
+	return seen
+}
+
 // Read only as far as the complete ServerHello requires. Any suffix returned
 // by that Read belongs to the retained prefix, even partway into a certificate.
 // The unread suffix stays on this socket for the ordinary relay.
@@ -326,12 +399,12 @@ func readScopedServerHello(r io.Reader, offer *tlsHelloOffer) (scopedServerHello
 			return scopedServerHello{}, err
 		}
 		length := int(binary.BigEndian.Uint16(header[3:]))
-		if record == 0 && header[0] == 21 && header[1] == 3 && header[2] >= 1 && header[2] <= 3 && length == 2 {
+		if record == 0 && scopedFatalAlertPrefix(0, header[:]) == 5 {
 			var alert [2]byte
 			if _, err := io.ReadFull(r, alert[:]); err != nil {
 				return scopedServerHello{}, err
 			}
-			if alert[0] == 2 { // A complete fatal alert terminates this peer's handshake.
+			if scopedFatalAlertPrefix(5, alert[:]) == scopedFatalAlertSize {
 				return scopedServerHello{}, errScopedTLSFatalAlert
 			}
 		}

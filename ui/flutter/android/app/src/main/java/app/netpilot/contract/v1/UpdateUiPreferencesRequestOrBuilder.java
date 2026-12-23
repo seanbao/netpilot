@@ -91,4 +91,23 @@ public interface UpdateUiPreferencesRequestOrBuilder extends
    */
   com.google.protobuf.ByteString
       getProfileIntroductionSha256Bytes();
+
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return Whether the startupSelfTestDisabled field is set.
+   */
+  boolean hasStartupSelfTestDisabled();
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return The startupSelfTestDisabled.
+   */
+  boolean getStartupSelfTestDisabled();
 }

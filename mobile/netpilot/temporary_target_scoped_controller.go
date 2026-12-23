@@ -17,6 +17,7 @@ import (
 // There is no serialized installer, caller epoch, requested active bit or
 // adapter name. Every publication consumes Core's full opaque collection.
 type temporaryTargetScopedController struct {
+	schedule              scopedLeaseSchedule
 	mu                    sync.Mutex
 	service               *appservice.Service
 	owned                 *native.TemporaryTargetScopedExecutionCollection
@@ -274,6 +275,7 @@ func (c *temporaryTargetScopedController) refreshLocked(parent context.Context, 
 		return temporaryTargetScopedRefreshFailure(ctx, "install", err)
 	}
 	c.owned, c.service, c.profile = next, service, profile
+	c.schedule.publish(c.makeRenewalLocked())
 	productionScopedEnhancements.startWorker()
 	return temporaryTargetScopedRefreshFailure(ctx, "completion", ctx.Err())
 }

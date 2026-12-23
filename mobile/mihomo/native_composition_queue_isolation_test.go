@@ -29,8 +29,10 @@ func compositionQueueStorageFixture(t *testing.T) (*routeAttemptObservationBuffe
 	b.head, b.size, b.nextSequence, b.acknowledgedThrough = 1, 1, 9, 8
 	b.ring[1] = routeAttemptBufferEntry{Sequence: 9, witness: &tunnel.RouteAttemptObservationWitness{},
 		owner: &routeAuthorityOwner{}, dns: &dnsCaptureState{}}
-	b.pending = &routeAttemptBatch{BufferEpoch: b.epoch, BatchToken: "old-private-pending", FirstSequence: 9, LastSequence: 9,
-		Entries: []routeAttemptBufferEntry{b.ring[1]}}
+	b.pending.Store(&routeAttemptBatch{BufferEpoch: b.epoch, BatchToken: "old-private-pending", FirstSequence: 9, LastSequence: 9,
+		Entries: []routeAttemptBufferEntry{b.ring[1]}})
+	b.pendingWitnessEntries = []routeAttemptBufferEntry{b.ring[1]}
+	b.retained.Store(int32(b.size))
 	b.lastAck = &routeAttemptAcknowledgement{BufferEpoch: b.epoch, BatchToken: "old-private-ack", LastSequence: 8}
 	b.offered.Store(11)
 	b.droppedCapacity.Store(2)
@@ -47,7 +49,7 @@ func TestNativeCompositionQueueIsolationPreservesOldCustodyAndCounterDeltas(t *t
 	b.mu.Lock()
 	old := nativeCompositionTakeQueue(b, fresh)
 	b.mu.Unlock()
-	if b == fresh || b.epoch != fresh.epoch || b.size != 0 || b.pending != nil || b.lastAck != nil {
+	if b == fresh || b.epoch != fresh.epoch || b.size != 0 || b.pending.Load() != nil || b.pendingWitnessEntries != nil || b.retained.Load() != 0 || b.lastAck != nil {
 		t.Fatal("isolation replaced the original buffer or retained old pending in the fixture view")
 	}
 	// Deterministic increments after the Swap boundary and immediately before
@@ -63,7 +65,7 @@ func TestNativeCompositionQueueIsolationPreservesOldCustodyAndCounterDeltas(t *t
 	b.offered.Add(1)
 	b.droppedContended.Add(1)
 	if routeAttemptObservations != globalBuffer || b.epoch != original.epoch || &b.ring[0] != &original.ring[0] ||
-		b.pending != original.pending || b.lastAck != original.lastAck || b.ring[1].witness != original.ring[1].witness ||
+		b.pending.Load() != original.pending || &b.pendingWitnessEntries[0] != &original.pendingWitnessEntries[0] || b.retained.Load() != int32(original.size) || b.lastAck != original.lastAck || b.ring[1].witness != original.ring[1].witness ||
 		b.ring[1].owner != original.ring[1].owner || b.ring[1].dns != original.ring[1].dns ||
 		b.head != original.head || b.size != original.size || b.nextSequence != original.nextSequence || b.acknowledgedThrough != original.acknowledgedThrough {
 		t.Fatal("restore changed original ring, custody, pending/ACK, epoch or sequence identities")
@@ -92,8 +94,9 @@ func TestNativeCompositionQueueIsolationFailureRetainsBothPrivateStates(t *testi
 	b.mu.Unlock()
 	b.size, b.nextSequence = 1, 1
 	b.ring[0] = routeAttemptBufferEntry{Sequence: 1, witness: &tunnel.RouteAttemptObservationWitness{}}
-	b.pending = &routeAttemptBatch{BufferEpoch: b.epoch, BatchToken: "fixture-private-pending", FirstSequence: 1, LastSequence: 1,
-		Entries: []routeAttemptBufferEntry{b.ring[0]}}
+	b.pending.Store(&routeAttemptBatch{BufferEpoch: b.epoch, BatchToken: "fixture-private-pending", FirstSequence: 1, LastSequence: 1,
+		Entries: []routeAttemptBufferEntry{b.ring[0]}})
+	b.retained.Store(int32(b.size))
 	b.offered.Add(1)
 	fixture := nativeCompositionSaveQueue(b)
 	if err := nativeCompositionRestoreIsolatedQueue(b, old, oldBinding); err == nil {
@@ -108,7 +111,7 @@ func TestNativeCompositionQueueIsolationFailureRetainsBothPrivateStates(t *testi
 	if retained.buffer != b || retained.old.pending != old.pending || retained.fixture.pending != fixture.pending ||
 		&retained.old.ring[0] != &old.ring[0] || &retained.fixture.ring[0] != &fixture.ring[0] ||
 		!reflect.DeepEqual(retained.old, old) || !reflect.DeepEqual(retained.fixture, fixture) ||
-		b.pending != old.pending || b.lastAck != old.lastAck || &b.ring[0] != &old.ring[0] || b.offered.Load() != 12 {
+		b.pending.Load() != old.pending || b.retained.Load() != int32(old.size) || b.lastAck != old.lastAck || &b.ring[0] != &old.ring[0] || b.offered.Load() != 12 {
 		t.Fatal("failure lost, acknowledged or reattributed old or fixture objects")
 	}
 }
@@ -134,11 +137,11 @@ func TestNativeCompositionScopedUseDrainContentionPreservesOriginalTerminalAndAC
 		persistentScopedUses.mu.Lock()
 		func() {
 			defer persistentScopedUses.mu.Unlock()
-			count := len(persistentScopedUses.rows)
+			count := persistentScopedUses.occupiedForTest()
 			blocked, contended := DrainRuntimePersistentRepairScopedUsesWithStatus(128)
 			invalid, invalidBusy := DrainRuntimePersistentRepairScopedUsesWithStatus(0)
 			legacy := DrainRuntimePersistentRepairScopedUses(128)
-			if !contended || blocked != nil || invalid != nil || invalidBusy || legacy != nil || len(persistentScopedUses.rows) != count {
+			if !contended || blocked != nil || invalid != nil || invalidBusy || legacy != nil || persistentScopedUses.occupiedForTest() != count {
 				t.Fatal("persistent contention was empty, consumed custody, or changed legacy/invalid behavior")
 			}
 		}()
@@ -178,14 +181,14 @@ func TestNativeCompositionScopedUseDrainContentionPreservesOriginalTerminalAndAC
 		original := rows[0].Facts()
 		deadline := original.SettledAtUnixMS + 500
 		connects, requests := socks.tcpConnects.Load(), socks.httpRequests.Load()
-		scopedTCPOutcomeQueue.mu.Lock()
+		temporaryScopedUses.mu.Lock()
 		func() {
-			defer scopedTCPOutcomeQueue.mu.Unlock()
-			count := len(scopedTCPOutcomeQueue.temporary)
+			defer temporaryScopedUses.mu.Unlock()
+			count := temporaryScopedUses.occupiedForTest()
 			blocked, contended := DrainRuntimeTemporaryTargetScopedUsesWithStatus(128)
 			invalid, invalidBusy := DrainRuntimeTemporaryTargetScopedUsesWithStatus(0)
 			legacy := DrainRuntimeTemporaryTargetScopedUses(128)
-			if !contended || blocked != nil || invalid != nil || invalidBusy || legacy != nil || len(scopedTCPOutcomeQueue.temporary) != count {
+			if !contended || blocked != nil || invalid != nil || invalidBusy || legacy != nil || temporaryScopedUses.occupiedForTest() != count {
 				t.Fatal("temporary contention was empty, consumed custody, or changed legacy/invalid behavior")
 			}
 		}()

@@ -17,11 +17,13 @@ func (r *nativeRuntimeCatalogReader) ValidateRuntimeEnhancementExecutionSource(c
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for !r.mu.TryLock() {
+	// Keep the parent/child pair stable through the native check. Other
+	// readers of that same generation need not queue behind a busy port.
+	for !r.mu.TryRLock() {
 		// Only an existing bounded caller may wait. No new deadline or read
 		// window is created, and all exact reference checks remain after lock.
 		if !appservice.RuntimeEnhancementExecutionSourceMayWait(ctx) {
-			return context.DeadlineExceeded
+			return appservice.RuntimeEnhancementSourceContention(ctx)
 		}
 		timer := time.NewTimer(100 * time.Microsecond)
 		select {
@@ -31,7 +33,7 @@ func (r *nativeRuntimeCatalogReader) ValidateRuntimeEnhancementExecutionSource(c
 		case <-timer.C:
 		}
 	}
-	defer r.mu.Unlock()
+	defer r.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

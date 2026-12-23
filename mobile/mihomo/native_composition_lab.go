@@ -27,7 +27,8 @@ func (t *nativeCompositionTun) Close() error { t.closed.Store(true); return nil 
 
 type nativeCompositionPlatform struct{}
 
-func (nativeCompositionPlatform) ProtectSocket(int32) bool { return true }
+func (nativeCompositionPlatform) ProtectSocket(int32) bool                     { return true }
+func (nativeCompositionPlatform) BackgroundHandshakeAllowed(int64, int64) bool { return false }
 
 func (nativeCompositionPlatform) ResolveConnectionOwner(int32, string, int32, string, int32) *ConnectionOwner {
 	return nil
@@ -42,18 +43,22 @@ type nativeCompositionQueueState struct {
 	head, size                                       int
 	nextSequence, acknowledgedThrough                uint64
 	pending                                          *routeAttemptBatch
+	pendingWitnessEntries                            []routeAttemptBufferEntry
 	lastAck                                          *routeAttemptAcknowledgement
 	offered, capacity, contended, invalid, exhausted uint64
 }
 
 func nativeCompositionSaveQueue(b *routeAttemptObservationBuffer) nativeCompositionQueueState {
 	return nativeCompositionQueueState{b.epoch, b.ring, b.head, b.size, b.nextSequence, b.acknowledgedThrough,
-		b.pending, b.lastAck, b.offered.Load(), b.droppedCapacity.Load(), b.droppedContended.Load(), b.droppedInvalid.Load(), b.droppedExhausted.Load()}
+		b.pending.Load(), b.pendingWitnessEntries, b.lastAck, b.offered.Load(), b.droppedCapacity.Load(), b.droppedContended.Load(), b.droppedInvalid.Load(), b.droppedExhausted.Load()}
 }
 
 func nativeCompositionRestoreQueue(b *routeAttemptObservationBuffer, v nativeCompositionQueueState) {
 	b.epoch, b.ring, b.head, b.size = v.epoch, v.ring, v.head, v.size
-	b.nextSequence, b.acknowledgedThrough, b.pending, b.lastAck = v.nextSequence, v.acknowledgedThrough, v.pending, v.lastAck
+	b.nextSequence, b.acknowledgedThrough, b.lastAck = v.nextSequence, v.acknowledgedThrough, v.lastAck
+	b.pendingWitnessEntries = v.pendingWitnessEntries
+	b.pending.Store(v.pending)
+	b.retained.Store(int32(v.size))
 	// Offers increment these counters outside b.mu. Preserve both the old
 	// values and every increment on either side of the restore boundary.
 	b.offered.Add(v.offered)

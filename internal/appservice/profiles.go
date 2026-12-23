@@ -2,7 +2,6 @@ package appservice
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -425,12 +424,5 @@ func profileContentMetadata(content string) (uint64, string) {
 }
 
 func validCanonicalProfileContentSHA256(value string) bool {
-	const prefix = "sha256:"
-	if len(value) != len(prefix)+sha256.Size*2 ||
-		!strings.HasPrefix(value, prefix) ||
-		value != strings.ToLower(value) {
-		return false
-	}
-	decoded, err := hex.DecodeString(strings.TrimPrefix(value, prefix))
-	return err == nil && len(decoded) == sha256.Size
+	return model.ValidSHA256(value)
 }

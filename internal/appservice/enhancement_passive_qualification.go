@@ -1,7 +1,6 @@
 package appservice
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -122,8 +121,8 @@ func collectPassiveQualificationEvent(events map[runtimeEnhancementLearningKey]m
 // source checks succeeded. This second bounded Store transaction certifies only
 // those exact facts. It never certifies the whole entry or renews event times.
 // Failure leaves the first raw write diagnostic, with no published new proof/ACK.
-func (p *runtimeEnhancementTargetLearner) persistPassiveQualifications(ctx context.Context, next *runtimeEnhancementTargetLearningView,
-	events map[runtimeEnhancementLearningKey]map[routing.TargetObservation]bool, qualifiedAt int64) (persisted bool, err error) {
+func (p *runtimeEnhancementTargetLearner) persistPassiveQualifications(writer *learningWriter, next *runtimeEnhancementTargetLearningView,
+	events map[runtimeEnhancementLearningKey]map[routing.TargetObservation]bool, sources map[runtimeEnhancementLearningKey]RuntimeEnhancementTargetQuery, qualifiedAt int64) (persisted bool, err error) {
 	changed := false
 	previous := make(map[runtimeEnhancementLearningKey]*runtimeScopedPassiveQualification)
 	defer func() {
@@ -179,13 +178,20 @@ func (p *runtimeEnhancementTargetLearner) persistPassiveQualifications(ctx conte
 		}
 		previous[key] = old
 		entry.passiveQualification = proof
+		entry.confirmSiblingOpening(eligible, qualifiedAt)
 		next.entries[key] = entry
+		if query, ok := sources[key]; ok {
+			if row, ok := p.confirmInteraction(writer.ctx, key, query, entry, eligible, qualifiedAt, next); ok {
+				writer.interactions = append(writer.interactions, interactionWrite{row: row, key: key})
+			}
+		}
 		changed = true
 	}
 	if !changed {
 		return false, nil
 	}
-	if err := persistRuntimeEnhancementTargetLearningView(ctx, p.collection.private.store, p.cache, next); err != nil {
+	defer func() { writer.interactions = nil }()
+	if err := writer.persist(p.collection.private.store, p.cache, next); err != nil {
 		return false, err
 	}
 	return true, nil

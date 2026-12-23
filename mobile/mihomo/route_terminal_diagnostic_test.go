@@ -36,12 +36,10 @@ func TestTerminalDiagnosticActualMobileAdmissionClaimAndOriginalExpiry(t *testin
 				t.Fatal("diagnostic changed original complete request", err)
 			}
 			session := installedScopedEnhancements.Load().sessions[0]
-			session.flowMu.Lock()
 			var original *tunnel.RouteScopedTCPFlow
-			for native := range session.flows {
+			for native := range sessionFlowsForTest(session) {
 				original = native
 			}
-			session.flowMu.Unlock()
 			if original == nil || original.ClosedAtUnixMS() <= 0 || original.TerminalOutcome() == nil {
 				t.Fatal("actual closed socket lost original terminal")
 			}

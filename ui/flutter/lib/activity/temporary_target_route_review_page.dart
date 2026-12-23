@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../app_strings.dart';
 import '../design/atlas_sections.dart';
 import 'activity_review_layout.dart';
 import '../bridge/control_v1_adapters.dart';
@@ -601,9 +602,10 @@ class _TemporaryTargetRouteReviewPageState
                         'acknowledge' => text(
                             '换线结果已收到，但操作记录未能收妥。请查看操作恢复；无需重新换线。',
                             'The routing result was received, but its recovery record could not be acknowledged. Check operation recovery; there is no need to submit routing again.'),
-                        'authorization' || 'conflicting_owner' => text(
-                            '这个目标没有唯一且当前有效的明确授权。请先审阅并确认增强授权，再刷新临时线路。',
-                            'This target has no unique current explicit authorization. Review and confirm enhancement permissions, then refresh temporary routes.'),
+                        'authorization' =>
+                          context.t.reroutingPermissionUnavailable,
+                        'conflicting_owner' =>
+                          context.t.reroutingPermissionConflict,
                         'observation' => text('当前没有可用的实际连接引用。请在原应用中访问目标后再刷新。',
                             'No current actual connection reference is available. Access this target in the original app, then refresh.'),
                         'comparison' => text(
@@ -619,8 +621,7 @@ class _TemporaryTargetRouteReviewPageState
                       key: const Key('temporary-open-authorization'),
                       onPressed: _busy ? null : widget.onOpenEnhancementGrant,
                       icon: const Icon(Icons.fact_check_outlined),
-                      label: Text(
-                          text('审阅增强授权', 'Review enhancement permissions'))),
+                      label: Text(context.t.reviewReroutingPermission)),
                 if (_submitted)
                   ExperienceMessage(
                       key: const Key('temporary-route-submitted'),

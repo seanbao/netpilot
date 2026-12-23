@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
@@ -41,12 +42,34 @@ type runtimeTargetIssuedSnapshot struct {
 	ValidUntilUnixMS int64
 }
 
+// These are the only mutable leaves of a recent event. An empty chain
+// is omitted on disk. Keep the same shape as the canonical JSON projection.
+func cloneRecentEvent(event RuntimeTargetEvent) RuntimeTargetEvent {
+	if len(event.AdapterChain) == 0 {
+		event.AdapterChain = nil
+	} else {
+		event.AdapterChain = slices.Clone(event.AdapterChain)
+	}
+	if event.OrdinaryObservation != nil {
+		meta := *event.OrdinaryObservation
+		if meta.UID != nil {
+			id := *meta.UID
+			meta.UID = &id
+		}
+		event.OrdinaryObservation = &meta
+	}
+	return event
+}
+
 func cloneRuntimeTargetLearning(value *runtimeTargetLearningState) *runtimeTargetLearningState {
 	if value == nil {
 		return nil
 	}
-	// Bounded, typed data only. This also detaches all nested evidence histories.
-	payload, err := json.Marshal(value)
+	// Keep the full deep-copy contract, but don't re-encode or parse up
+	// to 256 unrelated events every time a reader needs a detached snapshot.
+	header := *value
+	header.RecentEvents = nil
+	payload, err := json.Marshal(&header)
 	if err != nil {
 		panic(err)
 	}
@@ -54,10 +77,19 @@ func cloneRuntimeTargetLearning(value *runtimeTargetLearningState) *runtimeTarge
 	if err := json.Unmarshal(payload, &clone); err != nil {
 		panic(err)
 	}
+	if len(value.RecentEvents) != 0 {
+		clone.RecentEvents = make([]RuntimeTargetEvent, len(value.RecentEvents))
+		for i := range value.RecentEvents {
+			clone.RecentEvents[i] = cloneRecentEvent(value.RecentEvents[i])
+		}
+	}
 	return &clone
 }
 
 func validateRuntimeTargetLearningState(state *stateFile) error {
+	return validateTargetLearningWithMatches(state, nil)
+}
+func validateTargetLearningWithMatches(state *stateFile, matched *matchedTargetEvidence) error {
 	value := state.RuntimeTargetLearning
 	if value == nil {
 		return nil
@@ -73,7 +105,7 @@ func validateRuntimeTargetLearningState(state *stateFile) error {
 			if len(value.TargetColdFloors) != 0 || len(value.ObservedBindings) != 0 || len(value.TransferDecisions) != 0 || value.CatalogIdentitySHA256 != "" || value.ColdPlanFloor != 0 {
 				return routing.ErrTargetEvidenceFence
 			}
-			return validateRuntimeOrdinaryTargetHistory(state, value)
+			return validateOrdinaryHistory(state, value, matched)
 		}
 		if len(value.TargetColdFloors) != 0 || len(value.RecentEvents) != 0 || len(value.ObservedBindings) != 0 || len(value.TransferDecisions) != 0 {
 			return fmt.Errorf("runtime target learning: inactive scope has retained facts")
@@ -83,7 +115,7 @@ func validateRuntimeTargetLearningState(state *stateFile) error {
 	if value.ObservationOnly {
 		return routing.ErrTargetEvidenceFence
 	}
-	if err := validateRuntimeOrdinaryTargetHistory(state, value); err != nil {
+	if err := validateOrdinaryHistory(state, value, matched); err != nil {
 		return err
 	}
 	snapshot := value.Snapshot

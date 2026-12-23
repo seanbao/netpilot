@@ -10024,6 +10024,15 @@ class RuntimeRouteDecision extends $pb.GeneratedMessage {
     $core.String? originalLeaf,
     RuntimeRouteChangeReason? reason,
     $core.String? grantSha256,
+    RuntimeRouteSelectionBasis? selectionBasis,
+    $core.int? candidateCount,
+    $core.bool? directCandidate,
+    $core.bool? directRaced,
+    $fixnum.Int64? serverHelloUs,
+    $core.int? directMissingIpVersion,
+    RuntimeTLSRaceSkip? tlsRaceSkip,
+    RuntimeSelectionDetail? selectionDetail,
+    $core.int? priorDeliveryGapMs,
   }) {
     final $result = create();
     if (originalAdapter != null) {
@@ -10037,6 +10046,33 @@ class RuntimeRouteDecision extends $pb.GeneratedMessage {
     }
     if (grantSha256 != null) {
       $result.grantSha256 = grantSha256;
+    }
+    if (selectionBasis != null) {
+      $result.selectionBasis = selectionBasis;
+    }
+    if (candidateCount != null) {
+      $result.candidateCount = candidateCount;
+    }
+    if (directCandidate != null) {
+      $result.directCandidate = directCandidate;
+    }
+    if (directRaced != null) {
+      $result.directRaced = directRaced;
+    }
+    if (serverHelloUs != null) {
+      $result.serverHelloUs = serverHelloUs;
+    }
+    if (directMissingIpVersion != null) {
+      $result.directMissingIpVersion = directMissingIpVersion;
+    }
+    if (tlsRaceSkip != null) {
+      $result.tlsRaceSkip = tlsRaceSkip;
+    }
+    if (selectionDetail != null) {
+      $result.selectionDetail = selectionDetail;
+    }
+    if (priorDeliveryGapMs != null) {
+      $result.priorDeliveryGapMs = priorDeliveryGapMs;
     }
     return $result;
   }
@@ -10061,6 +10097,34 @@ class RuntimeRouteDecision extends $pb.GeneratedMessage {
         valueOf: RuntimeRouteChangeReason.valueOf,
         enumValues: RuntimeRouteChangeReason.values)
     ..aOS(4, _omitFieldNames ? '' : 'grantSha256')
+    ..e<RuntimeRouteSelectionBasis>(
+        5, _omitFieldNames ? '' : 'selectionBasis', $pb.PbFieldType.OE,
+        defaultOrMaker: RuntimeRouteSelectionBasis
+            .RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED,
+        valueOf: RuntimeRouteSelectionBasis.valueOf,
+        enumValues: RuntimeRouteSelectionBasis.values)
+    ..a<$core.int>(
+        6, _omitFieldNames ? '' : 'candidateCount', $pb.PbFieldType.OU3)
+    ..aOB(7, _omitFieldNames ? '' : 'directCandidate')
+    ..aOB(8, _omitFieldNames ? '' : 'directRaced')
+    ..a<$fixnum.Int64>(
+        9, _omitFieldNames ? '' : 'serverHelloUs', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$core.int>(10, _omitFieldNames ? '' : 'directMissingIpVersion',
+        $pb.PbFieldType.OU3)
+    ..e<RuntimeTLSRaceSkip>(
+        11, _omitFieldNames ? '' : 'tlsRaceSkip', $pb.PbFieldType.OE,
+        defaultOrMaker: RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_UNSPECIFIED,
+        valueOf: RuntimeTLSRaceSkip.valueOf,
+        enumValues: RuntimeTLSRaceSkip.values)
+    ..e<RuntimeSelectionDetail>(
+        12, _omitFieldNames ? '' : 'selectionDetail', $pb.PbFieldType.OE,
+        defaultOrMaker:
+            RuntimeSelectionDetail.RUNTIME_SELECTION_DETAIL_UNSPECIFIED,
+        valueOf: RuntimeSelectionDetail.valueOf,
+        enumValues: RuntimeSelectionDetail.values)
+    ..a<$core.int>(
+        13, _omitFieldNames ? '' : 'priorDeliveryGapMs', $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -10136,6 +10200,123 @@ class RuntimeRouteDecision extends $pb.GeneratedMessage {
   $core.bool hasGrantSha256() => $_has(3);
   @$pb.TagNumber(4)
   void clearGrantSha256() => $_clearField(4);
+
+  /// These fields never authorize a dial or contribute to learning. Zero
+  /// candidates means there is no record of the set on this connection.
+  @$pb.TagNumber(5)
+  RuntimeRouteSelectionBasis get selectionBasis => $_getN(4);
+  @$pb.TagNumber(5)
+  set selectionBasis(RuntimeRouteSelectionBasis v) {
+    $_setField(5, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasSelectionBasis() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearSelectionBasis() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.int get candidateCount => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set candidateCount($core.int v) {
+    $_setUnsignedInt32(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasCandidateCount() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearCandidateCount() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.bool get directCandidate => $_getBF(6);
+  @$pb.TagNumber(7)
+  set directCandidate($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasDirectCandidate() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearDirectCandidate() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $core.bool get directRaced => $_getBF(7);
+  @$pb.TagNumber(8)
+  set directRaced($core.bool v) {
+    $_setBool(7, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasDirectRaced() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearDirectRaced() => $_clearField(8);
+
+  /// Winner only. Zero means no timing. No result for the losing path is implied.
+  @$pb.TagNumber(9)
+  $fixnum.Int64 get serverHelloUs => $_getI64(8);
+  @$pb.TagNumber(9)
+  set serverHelloUs($fixnum.Int64 v) {
+    $_setInt64(8, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasServerHelloUs() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearServerHelloUs() => $_clearField(9);
+
+  /// 4 or 6 only if DIRECT was qualified but filtered by the network
+  /// available to this selection. Zero gives no address-family explanation.
+  @$pb.TagNumber(10)
+  $core.int get directMissingIpVersion => $_getIZ(9);
+  @$pb.TagNumber(10)
+  set directMissingIpVersion($core.int v) {
+    $_setUnsignedInt32(9, v);
+  }
+
+  @$pb.TagNumber(10)
+  $core.bool hasDirectMissingIpVersion() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearDirectMissingIpVersion() => $_clearField(10);
+
+  /// Optional diagnostic from the selection or handshake on this TCP flow.
+  /// Absence cannot establish why the candidate paths did not overlap.
+  @$pb.TagNumber(11)
+  RuntimeTLSRaceSkip get tlsRaceSkip => $_getN(10);
+  @$pb.TagNumber(11)
+  set tlsRaceSkip(RuntimeTLSRaceSkip v) {
+    $_setField(11, v);
+  }
+
+  @$pb.TagNumber(11)
+  $core.bool hasTlsRaceSkip() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearTlsRaceSkip() => $_clearField(11);
+
+  @$pb.TagNumber(12)
+  RuntimeSelectionDetail get selectionDetail => $_getN(11);
+  @$pb.TagNumber(12)
+  set selectionDetail(RuntimeSelectionDetail v) {
+    $_setField(12, v);
+  }
+
+  @$pb.TagNumber(12)
+  $core.bool hasSelectionDetail() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearSelectionDetail() => $_clearField(12);
+
+  /// Lower bound across the earlier independent short exchanges, in ms.
+  /// Never a prediction, live saving, or route authorization. Zero = absent.
+  @$pb.TagNumber(13)
+  $core.int get priorDeliveryGapMs => $_getIZ(12);
+  @$pb.TagNumber(13)
+  set priorDeliveryGapMs($core.int v) {
+    $_setUnsignedInt32(12, v);
+  }
+
+  @$pb.TagNumber(13)
+  $core.bool hasPriorDeliveryGapMs() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearPriorDeliveryGapMs() => $_clearField(13);
 }
 
 class RuntimeObservation extends $pb.GeneratedMessage {
@@ -23192,6 +23373,7 @@ class UiPreferences extends $pb.GeneratedMessage {
     ExperienceMode? experienceMode,
     $core.bool? quickSettingsHintAcknowledged,
     $core.String? profileIntroductionSha256,
+    $core.bool? startupSelfTestDisabled,
   }) {
     final $result = create();
     if (languageTag != null) {
@@ -23211,6 +23393,9 @@ class UiPreferences extends $pb.GeneratedMessage {
     }
     if (profileIntroductionSha256 != null) {
       $result.profileIntroductionSha256 = profileIntroductionSha256;
+    }
+    if (startupSelfTestDisabled != null) {
+      $result.startupSelfTestDisabled = startupSelfTestDisabled;
     }
     return $result;
   }
@@ -23238,6 +23423,7 @@ class UiPreferences extends $pb.GeneratedMessage {
         enumValues: ExperienceMode.values)
     ..aOB(5, _omitFieldNames ? '' : 'quickSettingsHintAcknowledged')
     ..aOS(6, _omitFieldNames ? '' : 'profileIntroductionSha256')
+    ..aOB(7, _omitFieldNames ? '' : 'startupSelfTestDisabled')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -23339,6 +23525,20 @@ class UiPreferences extends $pb.GeneratedMessage {
   $core.bool hasProfileIntroductionSha256() => $_has(5);
   @$pb.TagNumber(6)
   void clearProfileIntroductionSha256() => $_clearField(6);
+
+  /// Local opt-out. An absent field on older hosts preserves automatic checks.
+  /// This never controls manual tests, grant permissions, or traffic routing.
+  @$pb.TagNumber(7)
+  $core.bool get startupSelfTestDisabled => $_getBF(6);
+  @$pb.TagNumber(7)
+  set startupSelfTestDisabled($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasStartupSelfTestDisabled() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearStartupSelfTestDisabled() => $_clearField(7);
 }
 
 class LoadUiPreferencesResponse extends $pb.GeneratedMessage {
@@ -23641,6 +23841,7 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
     ExperienceMode? experienceMode,
     $core.bool? quickSettingsHintAcknowledged,
     $core.String? profileIntroductionSha256,
+    $core.bool? startupSelfTestDisabled,
   }) {
     final $result = create();
     if (expectedGeneration != null) {
@@ -23660,6 +23861,9 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
     }
     if (profileIntroductionSha256 != null) {
       $result.profileIntroductionSha256 = profileIntroductionSha256;
+    }
+    if (startupSelfTestDisabled != null) {
+      $result.startupSelfTestDisabled = startupSelfTestDisabled;
     }
     return $result;
   }
@@ -23689,6 +23893,7 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
         enumValues: ExperienceMode.values)
     ..aOB(5, _omitFieldNames ? '' : 'quickSettingsHintAcknowledged')
     ..aOS(6, _omitFieldNames ? '' : 'profileIntroductionSha256')
+    ..aOB(7, _omitFieldNames ? '' : 'startupSelfTestDisabled')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -23791,6 +23996,19 @@ class UpdateUiPreferencesRequest extends $pb.GeneratedMessage {
   $core.bool hasProfileIntroductionSha256() => $_has(5);
   @$pb.TagNumber(6)
   void clearProfileIntroductionSha256() => $_clearField(6);
+
+  /// Missing = leave unchanged. Explicit false re-enables startup checks.
+  @$pb.TagNumber(7)
+  $core.bool get startupSelfTestDisabled => $_getBF(6);
+  @$pb.TagNumber(7)
+  set startupSelfTestDisabled($core.bool v) {
+    $_setBool(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasStartupSelfTestDisabled() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearStartupSelfTestDisabled() => $_clearField(7);
 }
 
 class UpdateUiPreferencesResponse extends $pb.GeneratedMessage {

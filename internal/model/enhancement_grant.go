@@ -32,6 +32,22 @@ type EnhancementGrantScope struct {
 	Group  *EnhancementGrantGroupBinding  `json:"group,omitempty"`
 }
 
+// Specificity orders matching declarations for a single rule occurrence.
+// Only the unique highest scope may be checked for execution. A broader
+// grant cannot lend it permissions or take over if that check fails.
+func (s EnhancementGrantScope) Specificity() int {
+	switch s.Kind {
+	case "target":
+		return 3
+	case "rule":
+		return 2
+	case "group":
+		return 1
+	default:
+		return 0
+	}
+}
+
 type EnhancementGrantRuleBinding struct {
 	RuleSpace string `json:"rule_space"`
 	// BindingOrdinal identifies one actual output occurrence in the current
@@ -79,6 +95,17 @@ type EnhancementGrantPermissions struct {
 	ProxyToDirect       *bool                          `json:"proxy_to_direct"`
 	ActiveProbe         *bool                          `json:"active_probe"`
 	Hedge               *bool                          `json:"hedge"`
+	// Pre-8362 ActiveProbe meant "save intent". Requiring a second,
+	// hash-bound field preserves both the original digest and its meaning.
+	BackgroundHandshake bool `json:"background_handshake,omitempty"`
+}
+
+// Background comparison can never authorize an exit. A fresh review has
+// to include a cross-direction pair as well as explicit network contact.
+func (p EnhancementGrantPermissions) AllowsBackgroundHandshake() bool {
+	return p.BackgroundHandshake && p.ActiveProbe != nil && *p.ActiveProbe &&
+		(p.ProxyToDirect != nil && *p.ProxyToDirect ||
+			p.DirectToProxy != nil && *p.DirectToProxy && len(p.OtherGroups) == 1)
 }
 
 const (

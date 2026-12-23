@@ -45,7 +45,7 @@ class AndroidPlatformActivityVpnPermissionLifecycleCoordinatorTest {
 
     @Test
     fun `production cold bootstrap remains eligible beyond legacy ten second deadline`() {
-        val deadlines = ManualDeadlinePort()
+        val deadlines = AndroidActivityTestDeadlines()
         val owner = AndroidActivityAsyncOwner(
             ownerName = "permission-production-budget-test",
             startTimeoutMs = AndroidPlatformActivityVpnPermissionLifecycleBudgets.START_TIMEOUT_MS,
@@ -416,51 +416,6 @@ class AndroidPlatformActivityVpnPermissionLifecycleCoordinatorTest {
         override fun execute(task: AndroidBoundedAsyncTask) {
             task.run()
         }
-    }
-
-    private class ManualDeadlinePort : AndroidActivityAsyncDeadlinePort {
-        private val lock = Any()
-        private var nowMs = 0L
-        private var closed = false
-        private val tasks = mutableListOf<ScheduledDeadline>()
-
-        override fun schedule(
-            delayMs: Long,
-            action: () -> Unit,
-        ): AndroidBoundedDeadlineHandle? = synchronized(lock) {
-            if (closed) return@synchronized null
-            val deadline = ScheduledDeadline(nowMs + delayMs.coerceAtLeast(0L), action)
-            tasks += deadline
-            object : AndroidBoundedDeadlineHandle {
-                override fun cancelAndAwait(timeoutMs: Long): Boolean = synchronized(lock) {
-                    deadline.cancelled = true
-                    true
-                }
-            }
-        }
-
-        fun advanceBy(deltaMs: Long) {
-            require(deltaMs >= 0L)
-            val ready = synchronized(lock) {
-                nowMs += deltaMs
-                tasks.filter { !it.cancelled && it.atMs <= nowMs }
-                    .also { due -> due.forEach { it.cancelled = true } }
-            }
-            ready.sortedBy(ScheduledDeadline::atMs).forEach { it.action() }
-        }
-
-        override fun shutdownNow() = synchronized(lock) {
-            closed = true
-            tasks.forEach { it.cancelled = true }
-        }
-
-        override fun awaitTermination(timeoutMs: Long): Boolean = true
-
-        private data class ScheduledDeadline(
-            val atMs: Long,
-            val action: () -> Unit,
-            var cancelled: Boolean = false,
-        )
     }
 
     private class TerminalFailureCapture {

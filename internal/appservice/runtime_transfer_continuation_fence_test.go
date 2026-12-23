@@ -185,7 +185,7 @@ func testTransferContinuationMigration(t *testing.T, store *stateStore) {
 		if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 			t.Fatal(err)
 		}
-		if schema != want || fail && !bytes.Equal(before, after) || !fail && (!bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.version != version) {
+		if schema != want || fail && !bytes.Equal(before, after) || !fail && (!bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.version != version) {
 			t.Fatal("migration changed payload or lineage, or partially committed")
 		}
 		if fail {

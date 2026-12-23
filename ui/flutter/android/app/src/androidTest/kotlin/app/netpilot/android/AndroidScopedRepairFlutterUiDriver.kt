@@ -414,7 +414,7 @@ internal class AndroidScopedRepairFlutterUiDriver(
         return null
     }
     private fun node(labels: List<String>, click: Boolean = false, prefix: Boolean = false, contains: Boolean = false, direction: Int = 1,
-        historyList: Boolean = false): AccessibilityNodeInfo {
+        historyList: Boolean = false, identifier: String? = null): AccessibilityNodeInfo {
         val end = minOf(absoluteDeadline, SystemClock.elapsedRealtime() + 15_000)
         var scrolls = 0
         while (SystemClock.elapsedRealtime() < end) {
@@ -428,7 +428,9 @@ internal class AndroidScopedRepairFlutterUiDriver(
                 // when Android exposes no accessibility scroll action for it.
                 val scope = if (historyList) records?.let(::nodes).orEmpty() else all
                 val matching = scope.filter { it.packageName?.toString() == app &&
-                    (click || nodes(it).drop(1).none { child -> lines(child).isNotEmpty() }) && matches(it, labels, prefix, contains) }
+                    if (identifier != null) it.viewIdResourceName == identifier
+                    else (click || nodes(it).drop(1).none { child -> lines(child).isNotEmpty() }) && matches(it, labels, prefix, contains) }
+                if (identifier != null) check(matching.size <= 1) { "ambiguous static navigation identifier" }
                 val visible = matching.filter { it.isVisibleToUser }
                 val owned = if (visible.isNotEmpty()) visible else matching
                 val direct = if (click) owned.filter(::clickable) else owned
@@ -492,6 +494,17 @@ internal class AndroidScopedRepairFlutterUiDriver(
             SystemClock.sleep(100)
         }
         error("required exact Flutter control unavailable: $labels; active=${activePackage.get()}, foreign=${lastForeignPackage.get()}, phase=${actorPhase.get()}")
+    }
+    private fun tapNavigation(identifier: String) {
+        require(identifier == "netpilot.nav.profiles" || identifier == "netpilot.advanced.rules")
+        val control = node(emptyList(), click = true, identifier = identifier)
+        guard()
+        val current = awaitOwnRoot()
+        val boundary = nodes(current).single { it.packageName?.toString() == app && it.viewIdResourceName == identifier }
+        check(control.refresh() && control.isVisibleToUser && clickable(control) &&
+            control.windowId == current.windowId && action(boundary) == control) { "navigation owner changed" }
+        event("real_UI_click", JSONObject().put("identifier", identifier))
+        check(control.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "real UI rejected navigation; never resend" }
     }
     private fun tap(vararg labels: String, direction: Int = 1, prefix: Boolean = false, historyList: Boolean = false) {
         val n = node(labels.toList(), click = true, prefix = prefix, direction = direction, historyList = historyList)
@@ -877,9 +890,9 @@ internal class AndroidScopedRepairFlutterUiDriver(
         event("real_UI_back_after_persistent_Done"); tap("返回", "Back")
         read("检查访问", "Check access")
         event("real_UI_back_to_primary_activity"); tap("返回", "Back")
-        tap("配置", "Config")
+        tapNavigation("netpilot.nav.profiles")
         read(lab.runID, contains = true)
-        tap("规则与增强授权", "Rules and enhancement")
+        tapNavigation("netpilot.advanced.rules")
         phase("single_persistent_revoke_from_Rules")
         tap(public.host)
         read(public.address + "/32")

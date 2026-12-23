@@ -12,6 +12,12 @@ import (
 // after expiry, retain the exact issued baseline. Rank still checks authorization
 // and availability. This preference creates no new connection allowance.
 func runtimeTransferCollectionPreference(value *runtimeTargetLearningState, binding routing.RouteObservedBinding, now int64) *routing.TransferCollectionPreference {
+	return runtimeTransferCollectionFrom(value, binding, now, binding.OriginalPath)
+}
+
+// Use the selected baseline's own identity and deadline, even when a
+// concurrent sample also exists on the original path.
+func runtimeTransferCollectionFrom(value *runtimeTargetLearningState, binding routing.RouteObservedBinding, now int64, initial routing.BoundPathRef) *routing.TransferCollectionPreference {
 	if value == nil {
 		return nil
 	}
@@ -26,10 +32,10 @@ func runtimeTransferCollectionPreference(value *runtimeTargetLearningState, bind
 				continue
 			}
 		}
-		path := binding.OriginalPath
+		path := initial
 		if ended {
 			path = *item.Baseline
-		} else if runtimeTransferBaselineSampleCount(item, path, now) == 0 {
+		} else if path == binding.OriginalPath && runtimeTransferBaselineSampleCount(item, path, now) == 0 {
 			path = item.Samples[0].Path
 		}
 		if runtimeTransferBaselineSampleCount(item, path, now) == 0 || !runtimeTransferPathIdentityConsistent(item, path) {

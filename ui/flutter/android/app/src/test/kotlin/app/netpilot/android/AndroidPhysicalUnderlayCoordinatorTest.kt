@@ -72,6 +72,51 @@ class AndroidPhysicalUnderlayCoordinatorTest {
     }
 
     @Test
+    fun oldSocketLeaseIsAlreadyRejectedInsideRoutingRevocationListener() {
+        val authority = AndroidRoutingNetworkContextAuthority
+        authority.resetForTest()
+        val fixture = Fixture(routingContextSink = authority)
+        try {
+            fixture.attachWifi()
+            var previous = checkNotNull(fixture.routeGate.currentLease(fixture.owner))
+            val observations = mutableListOf<Pair<Long?, Boolean>>()
+            val subscription = authority.subscribe {
+                if (authority.snapshot() == null) {
+                    // The listener can synchronously call native code that opens another socket.
+                    // Record results here; the authority isolates exceptions from listeners.
+                    observations += fixture.routeGate.current(fixture.owner)?.key?.networkRevision to
+                        (fixture.routeGate.use(previous) {} is AndroidAppliedRouteLeaseUse.Rejected)
+                }
+            }
+            try {
+                fixture.effects.onDns = { key ->
+                    if (key.networkRevision == 2L) Result.failure(IllegalStateException("dns"))
+                    else Result.success(Unit)
+                }
+                fixture.ready(2, 101, "wifi", listOf("192.0.2.54"))
+                assertEquals(1L, authority.snapshot()?.revision)
+                assertFalse(fixture.routeGate.isCurrent(previous))
+                previous = checkNotNull(fixture.routeGate.currentLease(fixture.owner))
+                fixture.ready(3, 202, "cellular")
+                assertEquals(3L, authority.snapshot()?.revision)
+                previous = checkNotNull(fixture.routeGate.currentLease(fixture.owner))
+                fixture.invalidated(4, 202, AndroidPhysicalNetworkInvalidationReason.LOST)
+                assertNull(authority.snapshot())
+                fixture.ready(5, 101, "wifi")
+                previous = checkNotNull(fixture.routeGate.currentLease(fixture.owner))
+                fixture.invalidated(6, 101, AndroidPhysicalNetworkInvalidationReason.UNVALIDATED)
+                assertNull(authority.snapshot())
+                assertEquals(List(4) { null to true }, observations)
+            } finally {
+                subscription.close()
+            }
+        } finally {
+            fixture.coordinator.stopAndAwait()
+            authority.resetForTest()
+        }
+    }
+
+    @Test
     fun routingContextFollowsCommittedDnsThroughRollbackAndRetry() {
         val authority = AndroidRoutingNetworkContextAuthority
         for (recover in listOf(true, false)) {

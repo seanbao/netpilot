@@ -69,7 +69,12 @@ type currentScopedCollection struct {
 
 func newCurrentScopedCollection(t *testing.T, direct bool) *currentScopedCollection {
 	t.Helper()
-	f := newLegacyPositiveScopedTransfer(t, nil, direct) // Real public Review/Confirm.
+	return newCurrentScopedCollectionWithStore(t, nil, direct)
+}
+
+func newCurrentScopedCollectionWithStore(t *testing.T, store *stateStore, direct bool) *currentScopedCollection {
+	t.Helper()
+	f := newLegacyPositiveScopedTransfer(t, store, direct) // Real public Review/Confirm.
 	c := &currentScopedCollection{f: f, chains: map[string]*scopedChainTestCustody{}}
 	for _, candidate := range f.query.Candidates {
 		c.chains[candidate.Identity] = scopedChainCustodyForTest(candidate.Identity, 1)

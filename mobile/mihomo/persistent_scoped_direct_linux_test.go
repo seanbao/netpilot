@@ -32,7 +32,7 @@ func TestPersistentProxyToDirectSaveUseAndReturnToOriginalRule(t *testing.T) {
 		defer cancel()
 		child := exec.CommandContext(ctx, "unshare", "-Urn", "sh", "-eu", "-c", `ip link set lo up
 ip addr add 8.8.8.8/32 dev lo
-exec "$@"`, "persistent-direct", binary, "-test.run=^"+t.Name()+"$", "-test.v")
+exec "$@"`, "persistent-direct", binary, isolatedCasePattern(t.Name()), "-test.v")
 		child.Env = append(os.Environ(), parentNS+"="+ns)
 		output, err := child.CombinedOutput()
 		if err != nil {

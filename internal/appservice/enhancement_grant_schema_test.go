@@ -15,9 +15,31 @@ import (
 // Older migration fixtures must model the pre-enhancement business shape, not
 // merely relabel a schema28 payload as an old schema. This removes only absent
 // old-version metadata; populated grant records are never discarded by a test.
-func preEnhancementMigrationProjection(t *testing.T, payload []byte) []byte {
+func preEnhancementMigrationProjection(t *testing.T, db *sql.DB, payload []byte) []byte {
 	t.Helper()
-	projection, err := decodeCoreBusinessStateV13(payload)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	return preEnhancementInlineProjection(t, tx, payload)
+}
+
+func preEnhancementInlineProjection(t *testing.T, tx *sql.Tx, payload []byte) []byte {
+	t.Helper()
+	var disk sqliteBusinessProjection
+	if err := json.Unmarshal(payload, &disk); err != nil {
+		t.Fatal(err)
+	}
+	var projection coreBusinessStateFileV13
+	var err error
+	if disk.Index != nil {
+		// Reconstitute exactly the inline bytes named by the current or
+		// recovery header. Some tests run this preparation twice.
+		projection, err = decodeSQLiteBusiness(tx, payload)
+	} else {
+		projection, err = decodeCoreBusinessStateV13(payload)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,15 +65,18 @@ func preparePreEnhancementMigrationFixture(t *testing.T, db *sql.DB) {
 	if err := tx.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("UPDATE core_business_state SET payload=? WHERE singleton=1", preEnhancementMigrationProjection(t, payload)); err != nil {
+	if _, err := tx.Exec("UPDATE core_business_state SET payload=? WHERE singleton=1", preEnhancementInlineProjection(t, tx, payload)); err != nil {
 		t.Fatal(err)
 	}
 	err = tx.QueryRow("SELECT business_payload FROM core_state_recovery WHERE singleton=1").Scan(&payload)
 	if err == nil {
-		if _, err := tx.Exec("UPDATE core_state_recovery SET business_payload=? WHERE singleton=1", preEnhancementMigrationProjection(t, payload)); err != nil {
+		if _, err := tx.Exec("UPDATE core_state_recovery SET business_payload=? WHERE singleton=1", preEnhancementInlineProjection(t, tx, payload)); err != nil {
 			t.Fatal(err)
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("DELETE FROM core_target_evidence"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

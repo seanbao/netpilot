@@ -588,3 +588,77 @@ func runtimePlanPaths(result RuntimePathPlanResult) []model.PathRef {
 	}
 	return paths
 }
+
+func monitorPlanFixture() (model.RuntimePathPlanRequest, []string) {
+	direct := model.PathRef{Type: "direct"}
+	proxy := model.PathRef{Type: "proxy_group", Name: "primary"}
+	paths := []model.PathRef{direct, proxy}
+	cfg := runtimePlanConfig(model.RuntimePolicy{Enabled: true, CandidatePaths: paths},
+		[]model.RuleOverlay{
+			{Enabled: false, Kind: "MATCH", FixedPath: &proxy},
+			{Enabled: true, Kind: "DOMAIN", Value: "exact.alpha.test", FixedPath: &proxy},
+			{Enabled: true, Kind: "DOMAIN-SUFFIX", Value: "alpha.test", FixedPath: &direct},
+		}, paths)
+	return model.RuntimePathPlanRequest{RuntimeConfig: cfg, NowUnixMS: 1_000_000}, []string{
+		"a.alpha.test", "exact.alpha.test", "b.alpha.test", "alpha.test",
+		"one.example.org", "two.example.com", "203.0.113.7", "2001:db8::10",
+		"c.beta.net", "d.delta.net", "f.alpha.test", "e.alpha.test",
+		"e.ok.test", "sub.one.example.org", "203.0.113.1", "beta.net",
+	}
+}
+
+func TestPlanRuntimePathBatchMatchesSeparateRulesAndRetainsNoAuthority(t *testing.T) {
+	req, hosts := monitorPlanFixture()
+	batch, err := PlanRuntimePath(req, hosts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Additional) != len(hosts) {
+		t.Fatal("incomplete results")
+	}
+	for i, h := range hosts {
+		single := planRuntimePathForTest(t, h, req.RuntimeConfig)
+		if !reflect.DeepEqual(single, batch.Additional[i]) {
+			t.Fatalf("%d: shared policy changed the independent result", i)
+		}
+	}
+	// Equal graph/overlay inputs are safe to share, not mutable outputs.
+	first := batch.Additional[0].RoutePlan
+	if first == batch.Additional[2].RoutePlan || &first.OrderedCandidates[0] == &batch.Additional[2].RoutePlan.OrderedCandidates[0] {
+		t.Fatal("two hosts share writable result storage")
+	}
+	req.RuntimeConfig.RuleOverlays[2].Enabled = false
+	req.RuntimeConfig.StateVersion.Generation++
+	again, err := PlanRuntimePath(req, hosts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Additional[0].Source != "runtime_policy" || first.Generation+1 != again.Additional[0].RoutePlan.Generation {
+		t.Fatal("an earlier plan leaked into the next state")
+	}
+}
+
+func BenchmarkRuntimeMonitorPlanRead(b *testing.B) {
+	req, hosts := monitorPlanFixture()
+	b.Run("separate", func(b *testing.B) {
+		all := append([]string{""}, hosts...)
+		b.ReportAllocs()
+		for b.Loop() {
+			for _, h := range all {
+				req.Host = h
+				if _, err := PlanRuntimePath(req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+	})
+	req.Host = ""
+	b.Run("batch", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := PlanRuntimePath(req, hosts...); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

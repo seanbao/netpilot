@@ -138,6 +138,22 @@ final class DesktopProxySnapshot {
         }
       }
     }
+    final monitor = switch (event['status']) {
+      {'runtime': {'monitor': final Map values}} => values,
+      _ => null,
+    };
+    final rawReports = monitor?['observation_reports'];
+    // Proto JSON encodes uint64 as a string and omits the zero value.
+    final reports = switch (rawReports) {
+      null when monitor != null => 0,
+      final int n => n,
+      final String s when s.length <= 20 && RegExp(r'^[0-9]+$').hasMatch(s) =>
+        int.tryParse(s, radix: 10),
+      _ => null,
+    };
+    if (rawReports != null && (reports == null || reports < 0)) {
+      throw const FormatException('Invalid desktop observation counter');
+    }
     final now = capturedMs ?? DateTime.now().millisecondsSinceEpoch;
     final moving = <String>{};
     LiveThroughputSample? speed;
@@ -182,6 +198,7 @@ final class DesktopProxySnapshot {
               : null,
           throughput: speed,
           activeCount: count as int?,
+          observationReports: reports,
           connections: Map.unmodifiable(counters),
           movingConnections: Set.unmodifiable(moving),
         ),

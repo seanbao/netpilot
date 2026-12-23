@@ -186,7 +186,10 @@ internal class MihomoRuntimeCommandClientConnection(
         // A native fallback is valid at read time. Never relabel a delayed
         // result with a publication installed while this call was in flight.
         val presentation = handler.currentPresentation()
-        val delta = cursor.accept(connectionsDeltaJSON(cursor.token))
+        // Take the poll clock before JNI. A short flow may close while
+        // native is serializing an active row or the Host waits to drain it.
+        val readStartedAt = nowMs()
+        val delta = cursor.accept(connectionsDeltaJSON(cursor.token), readStartedAt)
         check(!initial || cursor.token.isNotEmpty()) { "Mihomo connection monitor did not return an initial snapshot" }
         if (stopped.get()) return
         if (initial) handler.connected()
@@ -221,7 +224,7 @@ internal class MihomoConnectionDeltaCursor(
     val hasActiveConnections: Boolean get() = active.isNotEmpty()
     private val recentlyClosed = linkedMapOf<String, Long>()
 
-    fun accept(json: String): MihomoConnectionDelta {
+    fun accept(json: String, readStartedAt: Long = 0L): MihomoConnectionDelta {
         if (json.isEmpty()) return EMPTY_DELTA
         val root = JSONObject(json)
         val nextEpoch = root.getString("epoch")
@@ -240,7 +243,7 @@ internal class MihomoConnectionDeltaCursor(
             if (elapsed - expired.next().value <= TERMINAL_RETENTION_MS) break
             expired.remove()
         }
-        val parsed = parseMihomoConnections(root, now, parseTimestamp)
+        val parsed = parseMihomoConnections(root, now, parseTimestamp, readStartedAt.takeIf { it in 1..now } ?: now)
         val missing = if (full) active.keys.toMutableSet() else null
         val events = buildList {
             for (snapshot in parsed) {
@@ -314,6 +317,7 @@ private fun parseMihomoConnections(
     root: JSONObject,
     nowMs: Long,
     parseTimestamp: (String, Long) -> Long,
+    readStartedAt: Long = nowMs,
 ): List<RuntimeConnectionSnapshot> {
     val connections = root.optJSONArray("connections") ?: JSONArray()
     return buildList(connections.length()) {
@@ -381,6 +385,7 @@ private fun parseMihomoConnections(
                     download = value.optLong("download", 0L).coerceAtLeast(0L),
                     createdAt = parseTimestamp(value.optString("start"), nowMs),
                     closedAt = if (closed) parseTimestamp(closedAtText, nowMs) else 0L,
+                    sampledAt = if (closed) 0L else readStartedAt,
                     destinationPort = destinationPort,
                     routeResolutionKind = metadata.optString("routeResolutionKind").trim(),
                     routeResolutionMode = metadata.optString("routeResolutionMode").trim(),
@@ -402,6 +407,15 @@ private fun parseMihomoConnections(
                     routeOriginalLeaf = metadata.optString("routeMatchedAdapter").trim(),
                     routeChangeReason = metadata.optString("routeChangeReason"),
                     routeGrantSHA256 = metadata.optString("routeGrantSha256"),
+                    routeSelectionBasis = metadata.optString("routeSelectionBasis"),
+                    routeCandidateCount = metadata.optInt("routeCandidateCount"),
+                    routeDirectCandidate = metadata.optBoolean("routeDirectCandidate"),
+                    routeDirectRaced = metadata.optBoolean("routeDirectRaced"),
+                    routeServerHelloUs = metadata.optLong("routeServerHelloUs"),
+                    routeDirectMissingIpVersion = metadata.optInt("routeDirectMissingIpVersion"),
+                    routeTLSRaceSkip = metadata.optString("routeTLSRaceSkip"),
+                    routeSelectionDetail = metadata.optString("routeSelectionDetail"),
+                    routePriorDeliveryGapMs = metadata.optInt("routePriorDeliveryGapMs"),
                     appOwner = appOwner,
                     ownerQuery = if (!closed && appOwner == null && metadata.optString("type") == "Tun") {
                         tunOwnerQuery(metadata, destinationPort)

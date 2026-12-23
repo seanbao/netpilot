@@ -4627,6 +4627,32 @@ void main() {
     expect((await bridge.listProfiles()).profiles, hasLength(1));
   });
 
+  test(
+      'restored opt-out suppresses automatic checks but leaves manual tests and the VPN alone',
+      () async {
+    final client = _DelayedProfileRestoreClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'opt-out.yaml');
+    await bridge.setStartupSelfTestEnabled(false);
+    await bridge.startTunnel(profileId: saved.profileId, smartRouting: true);
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    await controller.syncTunnelStatus();
+    expect(controller.startupChecksEnabled, isFalse);
+    expect(client.probeCalls, 0);
+    await controller.probeQuickPaths();
+    expect(client.probes, [(controller.probeUrlController.text, true)]);
+    await controller.updateStartupChecks(true);
+    await controller.syncTunnelStatus();
+    expect(controller.startupChecksEnabled, isTrue);
+    expect(controller.state.tunnelStatus.lifecycle.state,
+        TunnelLifecycleStateView.running);
+    expect(client.probeCalls, 1);
+    expect((await bridge.loadUiPreferences()).startupSelfTestDisabled, isFalse);
+  });
+
   test('cold start runs self-test after a delayed profile restore', () async {
     final client = _DelayedProfileRestoreClient();
     final bridge = testNetPilotBridge(controlV1Client: client);

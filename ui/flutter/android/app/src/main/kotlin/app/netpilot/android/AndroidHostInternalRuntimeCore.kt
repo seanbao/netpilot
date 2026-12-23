@@ -90,6 +90,15 @@ internal interface AndroidRuntimeEvidencePort {
 
 internal fun interface AndroidRuntimePathPlanningPort {
     fun plan(snapshot: AndroidRuntimeSnapshot?, host: String): RuntimePathPlanDecision
+
+    // Single-host implementations can still serve the same exact snapshot.
+    // Both production ports override this with one bounded Core exchange.
+    fun plan(snapshot: AndroidRuntimeSnapshot, hosts: List<String>): Map<String, RuntimePathPlanDecision> =
+        (listOf("") + hosts).associateWith { plan(snapshot, it) }
+
+    companion object {
+        const val MAX_ADDITIONAL_HOSTS = 16
+    }
 }
 
 internal data class AndroidCoreRoutePlanSnapshot(
@@ -129,9 +138,13 @@ internal class AndroidDefinitiveHostInternalCoreException(
     reportedOrigin: ErrorOrigin = origin,
 ) : AndroidControlV1OperationException(code, origin, message, retryable, violations) {
     // Use the actual envelope, never a fallback origin or a localized message.
-    val scopedControlBusy = reportedOrigin == ErrorOrigin.ERROR_ORIGIN_CORE &&
-        code == ErrorCode.ERROR_CODE_UNAVAILABLE && retryable &&
-        violations.singleOrNull()?.field == "build_route_plan_snapshot.scoped_control_busy"
+    private val scopedDeferral = violations.singleOrNull()?.field?.takeIf {
+        reportedOrigin == ErrorOrigin.ERROR_ORIGIN_CORE && code == ErrorCode.ERROR_CODE_UNAVAILABLE && retryable
+    }
+    val scopedControlBusy = scopedDeferral == "build_route_plan_snapshot.scoped_control_busy"
+    val needsFreshRoutePlanRead = scopedControlBusy ||
+        scopedDeferral == "build_route_plan_snapshot.scoped_observations" ||
+        scopedDeferral == "build_route_plan_snapshot.catalog_reference"
 }
 
 /**
@@ -232,9 +245,9 @@ internal class AndroidHostInternalCoreClient(
             val response = parseResponse(envelope, raw)
             if (response.hasError()) {
                 val failure = response.error.toOperationException()
-                // This operation must re-read the current generation after contention.
+                // Contention, pending evidence and withdrawn catalogs require a fresh read.
                 // Let the publication owner apply its bounded backoff with fresh bytes.
-                if (operation == Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT && failure.scopedControlBusy) {
+                if (operation == Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT && failure.needsFreshRoutePlanRead) {
                     throw failure
                 }
                 if (!response.error.retryable || attempt + 1 >= maxAttempts) throw failure
@@ -310,6 +323,9 @@ internal class AndroidHostInternalCoreClient(
         )
     }
 }
+
+internal class AndroidRoutePlanNetworkUnavailable :
+    IllegalStateException("Route planning requires a current network")
 
 internal class AndroidBinaryRuntimeCorePorts(
     private val client: AndroidHostInternalCoreClient,
@@ -389,16 +405,49 @@ internal class AndroidBinaryRuntimeCorePorts(
         }
     }
 
-    override fun plan(snapshot: AndroidRuntimeSnapshot?, host: String): RuntimePathPlanDecision {
-        require(host == host.trim() && host.length <= MAX_TEXT_LENGTH && host.none(Char::isISOControl))
+    override fun plan(snapshot: AndroidRuntimeSnapshot?, host: String): RuntimePathPlanDecision =
+        readPlans(snapshot, host, emptyList()).getValue(host)
+
+    override fun plan(snapshot: AndroidRuntimeSnapshot, hosts: List<String>): Map<String, RuntimePathPlanDecision> =
+        readPlans(snapshot, "", hosts)
+
+    private fun readPlans(
+        snapshot: AndroidRuntimeSnapshot?,
+        host: String,
+        additional: List<String>,
+    ): Map<String, RuntimePathPlanDecision> {
+        fun valid(value: String) = value == value.trim() && value.length <= MAX_TEXT_LENGTH &&
+            value.none(Char::isISOControl) && value.toByteArray().size <= MAX_TEXT_LENGTH
+        require(valid(host))
+        require(additional.size <= AndroidRuntimePathPlanningPort.MAX_ADDITIONAL_HOSTS)
+        require(additional.all { it.isNotEmpty() && valid(it) } && additional.toSet().size == additional.size)
         val networkContext = snapshot?.let { networkContextProvider() }
         val request = PlanRuntimePathsRequest.newBuilder()
             .setHost(host)
+            .addAllAdditionalHosts(additional)
             .apply { snapshot?.let { setContext(it.toPlanningContext(networkContext)) } }
             .build()
         val execute = ExecuteRequest.newBuilder().setPlanRuntimePaths(request).build()
         return client.execute(Operation.OPERATION_PLAN_RUNTIME_PATHS, execute) { response ->
-            validatePlanResponse(request, response.planRuntimePaths, snapshot, networkContext)
+            val root = response.planRuntimePaths
+            require(root.additionalPlansCount == request.additionalHostsCount) { "runtime plan batch size differs" }
+            val available = snapshot?.availablePaths?.toSet().orEmpty()
+            // Publish nothing until every ordered echo, plan and authority
+            // has been validated. A nested batch is never a host result.
+            buildMap {
+                put(host, validatePlanResponse(request, root, snapshot, networkContext, host, available))
+                root.additionalPlansList.forEachIndexed { index, item ->
+                    val expected = request.getAdditionalHosts(index)
+                    require(item.host == expected && item.hasPlan() && item.plan.additionalPlansCount == 0) {
+                        "runtime plan batch has an invalid host or nested result"
+                    }
+                    val decision = validatePlanResponse(request, item.plan, snapshot, networkContext, expected, available)
+                    require(item.plan.graphGeneration == root.graphGeneration && item.plan.graphSha256 == root.graphSha256) {
+                        "runtime plan batch changed graph"
+                    }
+                    put(expected, decision)
+                }
+            }
         }
     }
 
@@ -412,7 +461,7 @@ internal class AndroidBinaryRuntimeCorePorts(
     override fun build(snapshot: AndroidRuntimeSnapshot, artifactSHA256: String, isCurrent: () -> Boolean): AndroidCoreRoutePlanSnapshot {
         require(artifactSHA256.isCanonicalSHA256())
         require(snapshot.configurationRevision.isCanonicalSHA256())
-        val networkContext = networkContextProvider()
+        val networkContext = networkContextProvider() ?: throw AndroidRoutePlanNetworkUnavailable()
         val sourceIsCurrent = { isCurrent() && networkContextProvider() == networkContext }
         val request = app.netpilot.contract.v1.BuildRoutePlanSnapshotRequest.newBuilder()
             .setArtifactSha256(artifactSHA256)
@@ -518,6 +567,8 @@ internal class AndroidBinaryRuntimeCorePorts(
         response: PlanRuntimePathsResponse,
         snapshot: AndroidRuntimeSnapshot?,
         networkContext: AndroidRoutingNetworkContext?,
+        host: String,
+        availablePaths: Set<AndroidRuntimePath>,
     ): RuntimePathPlanDecision {
         val context = request.takeIf(PlanRuntimePathsRequest::hasContext)?.context
         require(!request.hasSnapshot()) { "Host must not send retired runtime planning snapshot" }
@@ -542,7 +593,9 @@ internal class AndroidBinaryRuntimeCorePorts(
                 context.expectedStateVersion,
                 "plan_runtime_paths.context.expected_state_version",
             )
-            require(sourceVersion == requestedVersion) { "runtime plan source StateVersion differs" }
+            require(sourceVersion == requestedVersion && response.routePlanGeneration == sourceVersion.generation) {
+                "runtime plan source StateVersion differs"
+            }
         }
         val source = response.source
         require(source != RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_UNSPECIFIED && source != RuntimePathPlanSource.UNRECOGNIZED)
@@ -557,7 +610,6 @@ internal class AndroidBinaryRuntimeCorePorts(
             }
         } else {
             checkNotNull(snapshot)
-            val availablePaths = snapshot.availablePaths.toSet()
             require(paths.all(availablePaths::contains)) {
                 "runtime plan returned a path outside the local Core snapshot"
             }
@@ -568,7 +620,7 @@ internal class AndroidBinaryRuntimeCorePorts(
         require(response.hasMatchKey()) { "runtime plan omitted match key" }
         val kind = response.matchKey.kind
         require(kind != RuntimeMatchKind.RUNTIME_MATCH_KIND_UNSPECIFIED && kind != RuntimeMatchKind.UNRECOGNIZED)
-        if (kind != RuntimeMatchKind.RUNTIME_MATCH_KIND_MATCH && request.host.isNotEmpty()) {
+        if (kind != RuntimeMatchKind.RUNTIME_MATCH_KIND_MATCH && host.isNotEmpty()) {
             require(response.matchKey.value.isNotBlank()) { "runtime plan match value is empty" }
         }
         require(response.hasProbePolicy()) { "runtime plan omitted probe policy" }
@@ -851,6 +903,9 @@ internal object AndroidProductionRuntimeCorePorts :
 
     override fun plan(snapshot: AndroidRuntimeSnapshot?, host: String): RuntimePathPlanDecision =
         delegate.plan(snapshot, host)
+
+    override fun plan(snapshot: AndroidRuntimeSnapshot, hosts: List<String>): Map<String, RuntimePathPlanDecision> =
+        delegate.plan(snapshot, hosts)
 
     override fun build(snapshot: AndroidRuntimeSnapshot): AndroidCoreRoutePlanSnapshot =
         delegate.build(snapshot)

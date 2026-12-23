@@ -11,7 +11,9 @@ import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/live_connection_telemetry.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/design/atlas_viewport.dart';
 import 'package:netpilot/design/connection_controls.dart';
+import 'package:netpilot/rules/routing_grant_status.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/home_controller.dart';
@@ -1319,6 +1321,90 @@ void main() {
     });
   }
 
+  for (final size in [const Size(393, 873), const Size(1070, 760)]) {
+    testWidgets(
+        'offscreen guide hands rule choice to the status strip on $size',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      disableMotion(tester);
+      final owner = trafficOwner('7');
+      final profile = _impactProfile(owner);
+      final snapshot = _impactSnapshot(owner, includeReroutes: false);
+      var guides = 0, opens = 0;
+      void noop() {}
+      await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: Scaffold(
+              body: AtlasViewport(
+                  height: size.height,
+                  child: RoutingGrantStatus(
+                      active: const [],
+                      child: SimpleHomePage(
+                        profile: profile,
+                        profiles: const [],
+                        runtimeConfig: snapshot,
+                        tunnelStatus: _impactTunnel(profile),
+                        notificationPermission: null,
+                        busy: false,
+                        stopInProgress: false,
+                        failureResolutionInProgress: false,
+                        onImport: noop,
+                        onSelectProfile: (_) {},
+                        onOpenPolicy: noop,
+                        onOpenProfiles: noop,
+                        onOpenDiagnostics: noop,
+                        onStart: noop,
+                        onStop: noop,
+                        onOpenSystemSettings: noop,
+                        connectionInHeader: true,
+                        networkWorkspaceActive: true,
+                        introduceProfile: true,
+                        introducedProfileRoutingAvailable: true,
+                        onConfigureIntroducedProfileRouting: () => guides++,
+                        onDismissProfileIntroduction: noop,
+                        trafficOverview: HomeTrafficOverview(
+                          owner: owner,
+                          profile: profile,
+                          liveWorkspace: true,
+                          smartRoutingEnabled: true,
+                          minimumStateVersion: targetFixtureVersion,
+                          read: (_) async => snapshot,
+                          onConfigureAdaptiveRouting: () => opens++,
+                        ),
+                      ))),
+            )),
+      ));
+      await tester.pumpAndSettle();
+      final guide = find.byKey(const Key('home-import-configure-routing'));
+      final setup = find.byKey(const Key('live-connections-enable-adaptive'));
+      final workspace = tester.state(find.byType(HomeTrafficOverview));
+      final scroll =
+          Scrollable.of(tester.element(find.byType(HomeTrafficOverview)))
+              .position;
+      expect(guide.hitTestable(), findsOneWidget);
+      expect(setup, findsNothing);
+      scroll.jumpTo(size.height * .70);
+      await tester.pumpAndSettle();
+      expect(guide.hitTestable(), findsNothing);
+      expect(setup.hitTestable(), findsOneWidget);
+      expect(find.text('选择规则').hitTestable(), findsOneWidget);
+      expect((guides, opens), (0, 0));
+      await tester.tap(setup);
+      expect((guides, opens), (0, 1));
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(guide.hitTestable(), findsOneWidget);
+      expect(setup, findsNothing);
+      expect(tester.state(find.byType(HomeTrafficOverview)), same(workspace));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final size in [
     const Size(360, 640),
     const Size(393, 873),
@@ -1926,49 +2012,59 @@ void main() {
         await tester.tap(find.text('展开线路图'));
         await tester.pumpAndSettle();
 
-        final sheet = find.byType(BottomSheet);
+        final full = find.byKey(const Key('atlas-fullscreen'));
         final close = find.bySemanticsIdentifier(
             homeNetworkInspectionCloseSemanticsIdentifier);
-        final overview = find.byKey(const Key('access-map-overview'));
-        final select = find.byKey(const Key('access-map-overview-select'));
-        expect(
-            tester
-                .getTopLeft(
-                    find.descendant(of: sheet, matching: find.text('近期连接')))
-                .dx,
-            greaterThanOrEqualTo(tester.getTopLeft(sheet).dx + 16));
+        expect(full, findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byKey(const Key('access-map-overview')), findsNothing);
+        expect(find.text('点开线路组或双指放大'), findsNothing);
         expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
             findsOneWidget);
         expect(close.hitTestable(), findsOneWidget);
-        final status = tester.widget<ExperienceStatusPill>(find
-            .descendant(
-                of: overview, matching: find.byType(ExperienceStatusPill))
-            .first);
-        expect(status.label, '全部连接平稳');
-        expect(status.tone, ExperienceTone.positive);
-        for (final value in ['9', '1', '0']) {
-          expect(find.descendant(of: overview, matching: find.text(value)),
-              findsOneWidget);
-        }
-        expect(find.descendant(of: overview, matching: find.text('8')),
-            findsNWidgets(2));
-        if (size.width >= 844 && scale <= 1.3) {
-          expect(find.byKey(const Key('access-map-wide-readings')),
-              findsOneWidget);
+        final nodes = find.byTooltip('查看节点列表');
+        final list = find.byTooltip('查看连接列表');
+        expect(nodes.hitTestable(), findsOneWidget);
+        expect(list.hitTestable(), findsOneWidget);
+        expect(find.byKey(const ValueKey('live-connections-filter-all')),
+            findsOneWidget);
+        if (scale <= 1.3) {
+          final paths = tester
+              .widget<AccessPathCircuit>(find.byType(AccessPathCircuit))
+              .paths;
+          expect(paths.map((path) => path.relay).toSet(),
+              containsAll(['直连', 'Edge Japan']));
+          expect(paths, isNotEmpty);
+          expect(
+              paths.every((p) => p.destination.contains('.example')), isTrue);
         }
         if (captureMap) {
           await expectLater(find.byKey(preview),
               matchesGoldenFile('goldens/aerogrid_live_full_map.png'));
         }
-        await tester.ensureVisible(select);
-        await tester.tap(select);
+        // Both inventory actions remain available without another map sheet.
+        if (scale == 1) {
+          for (final tool in [nodes, list]) {
+            await tester.tap(tool);
+            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            await tester.binding.handlePopRoute();
+            await tester.pumpAndSettle();
+            expect(full, findsOneWidget);
+            expect(find.byType(BottomSheet), findsNothing);
+          }
+          final first = find.byKey(const ValueKey(('circuit-target', 0)));
+          await tester.ensureVisible(first);
+          await tester.tap(first);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('route-inspect')), findsOneWidget);
+        }
+        await tester.tap(close.hitTestable());
         await tester.pumpAndSettle();
-        expect(
-            find.byKey(const Key('access-map-inline-readout')), findsOneWidget);
-        await tester.ensureVisible(close);
-        await tester.tap(close);
-        await tester.pumpAndSettle();
-        expect(sheet, findsNothing);
+        expect(full, findsNothing);
+        if (scale == 1) {
+          expect(find.byKey(const Key('route-inspect')), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       });
     }

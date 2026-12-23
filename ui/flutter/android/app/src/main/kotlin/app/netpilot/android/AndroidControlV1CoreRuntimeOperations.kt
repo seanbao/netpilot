@@ -129,6 +129,9 @@ internal data class AndroidCommittedCoreMutation(
 
 /** Platform-neutral Core runtime execution; Android forwards protobuf bytes only. */
 internal interface AndroidControlV1CoreRuntimeOperations {
+    /** Start the process-owned Core before creating a host-owned request deadline. */
+    fun prepareCore() = Unit
+
     fun execute(request: RequestEnvelope): ExecuteResponse
 }
 
@@ -152,6 +155,8 @@ internal class AndroidCoreControlV1RuntimeOperations(
     private val currentTargetEvidenceNetwork: (() -> RuntimeNetworkContextSnapshot?)? = null,
     private val onProfileCatalogChanged: () -> Unit = {},
 ) : AndroidControlV1CoreRuntimeOperations {
+    override fun prepareCore() = ensureCoreInitialized()
+
     override fun execute(request: RequestEnvelope): ExecuteResponse {
         val operation = request.execute.operationCase.internalCoreRuntimeOperation()
             ?: throw data("execute.operation", "operation is not owned by the Core runtime boundary")

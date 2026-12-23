@@ -68,7 +68,7 @@ func ScopedEnhancementExecutionStatusJSON() (encoded string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
 	if set.collection != nil {
-		status.Current = currentScopedEnhancementCollection(ctx, set.collection)
+		status.Current = validateScopedEnhancementCollection(ctx, set.collection) == nil
 	} else {
 		status.Current = true
 		for _, session := range set.sessions {
@@ -109,16 +109,20 @@ func encodeScopedEnhancementExecutionStatus(status scopedEnhancementExecutionSta
 	return string(value), err
 }
 
-// A shorter independently installed scope window must wake the existing Host
-// control maintenance lane even if its baseline snapshot lives longer. This
-// is metadata only: no Core Current, graph/page read, refresh or rehash. It
-// neither changes canonical snapshot bytes nor asserts scoped readiness.
-func scopedEnhancementMaintenanceDeadline(current *installedRoutePlanSnapshotState, deadline int64) int64 {
+// The normal renewal worker runs first. If it lost its one opportunity,
+// leave the host half a second to re-read the actual installed owner before
+// even the next full setup no longer fits. This is not an extended lease.
+const ScopedSetupReviewLead = ScopedSetupWindow + 500*time.Millisecond
+
+// Only exact installed metadata can move the host's maintenance wake. The
+// second result is optional and must never be used for custody, execution or
+// the lifetime of a presentation. No Current, graph read or renewal here.
+func scopedEnhancementMaintenance(current *installedRoutePlanSnapshotState, deadline int64) (int64, int64) {
 	set := installedScopedEnhancements.Load()
 	if current == nil || current.catalog == nil || current.snapshot.CatalogExecution == nil || set == nil || set.collection == nil ||
 		set.collection.set != set || !set.collection.installed.Load() || set.collection.retired.Load() ||
 		len(set.sessions) == 0 || len(set.sessions) > MaxScopedEnhancementCollectionSessions || set.sessions[0] == nil {
-		return deadline
+		return deadline, 0
 	}
 	p, first, snapshot := set.collection, set.sessions[0], current.snapshot
 	binding, network, execution := p.binding, first.context.Network, snapshot.CatalogExecution
@@ -133,12 +137,18 @@ func scopedEnhancementMaintenanceDeadline(current *installedRoutePlanSnapshotSta
 		current.catalog.source != first.facts.Source || snapshot.NetworkContextID != network.OpaqueID ||
 		snapshot.AndroidNetworkGeneration != network.AndroidNetworkGeneration || snapshot.NetworkGeneration != network.Generation ||
 		snapshot.DNSEpoch != network.DNSEpoch || snapshot.PolicySHA256 != network.PolicySHA256 {
-		return deadline
+		return deadline, 0
 	}
 	// RouteEpoch has no separate snapshot scalar; the exact canonical
 	// network:<hash> identity already commits it along with observed context.
-	if p.deadline > 0 && p.deadline < deadline {
-		return p.deadline
+	if p.deadline <= 0 || p.deadline > deadline {
+		return deadline, 0
 	}
-	return deadline
+	// A shorter user grant or plan cannot be repaired by a new inspection.
+	// Never arm a repeated early wake on such a non-advancing boundary.
+	if first.native != nil && first.native.header.ValidUntilUnixMS == p.deadline &&
+		p.deadline > ScopedSetupReviewLead.Milliseconds() {
+		return p.deadline, p.deadline - ScopedSetupReviewLead.Milliseconds()
+	}
+	return p.deadline, 0
 }

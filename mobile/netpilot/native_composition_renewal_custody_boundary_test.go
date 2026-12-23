@@ -3,6 +3,7 @@
 package netpilot
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -47,15 +48,15 @@ func TestNativeCompositionRenewalFailurePreservesOriginalCustody(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := 0
-			delegate := c.ports.learnerCurrent
-			c.ports.learnerCurrent = func(value *appservice.RuntimeEnhancementTargetLearner) bool {
+			delegate := c.ports.renewalSource
+			c.ports.renewalSource = func(value *native.ScopedEnhancementExecutionCollection, ctx context.Context) (native.ScopedExecutionRenewalReference, error) {
 				calls++
 				if phase == "close_before_second_fence" && calls == 2 || phase == "close_before_final_fence" && calls == 3 {
 					if err := service.Close(); err != nil {
 						t.Fatal(err)
 					}
 				}
-				result := delegate(value)
+				result, err := delegate(value, ctx)
 				if phase == "source_after_first_fence" && calls == 1 {
 					native.StopTun()
 				}
@@ -64,7 +65,7 @@ func TestNativeCompositionRenewalFailurePreservesOriginalCustody(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return result
+				return result, err
 			}
 			if phase == "normal_metadata_close" {
 				ref, err := owned.ReadContextForRenewal(t.Context())
@@ -84,7 +85,7 @@ func TestNativeCompositionRenewalFailurePreservesOriginalCustody(t *testing.T) {
 			}
 			beginCount := begins.Load()
 			err = work.refresh(t.Context())
-			c.ports.learnerCurrent = delegate
+			c.ports.renewalSource = delegate
 			if err == nil || errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) {
 				t.Fatal("lifecycle loss masqueraded as successful or busy renewal", err)
 			}

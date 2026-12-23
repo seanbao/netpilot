@@ -63,6 +63,7 @@ type RoutePlanSnapshotStatus struct {
 	ProfileContentSHA256     string                          `json:"profile_content_sha256"`
 	SourcePlanCount          uint32                          `json:"source_plan_count"`
 	ValidUntilUnixMS         int64                           `json:"valid_until_unix_ms"`
+	ScopedReviewAtUnixMS     int64                           `json:"scoped_review_at_unix_ms,omitempty"`
 }
 
 type RoutePlanSnapshotPathStatus struct {
@@ -160,6 +161,7 @@ func RoutePlanSnapshotStatusJSON() (string, error) {
 		}
 	}
 	snapshot := current.snapshot
+	validUntil, reviewAt := scopedEnhancementMaintenance(current, routing.RoutePlanSnapshotRefreshDeadline(snapshot))
 	status := RoutePlanSnapshotStatus{
 		AutomaticRoutingState:    string(routing.AutomaticRoutingMigrationRequired),
 		OwnerEpoch:               current.ownerEpoch,
@@ -179,7 +181,7 @@ func RoutePlanSnapshotStatusJSON() (string, error) {
 		SourcePlanCount:          snapshot.SourcePlanCount,
 		// This status field is a conservative maintenance deadline, not an
 		// extension or rewrite of the canonical snapshot's execution validity.
-		ValidUntilUnixMS: scopedEnhancementMaintenanceDeadline(current, routing.RoutePlanSnapshotRefreshDeadline(snapshot)),
+		ValidUntilUnixMS: validUntil, ScopedReviewAtUnixMS: reviewAt,
 	}
 	if !snapshot.DefaultEntryAbsent {
 		plan := routePlanSnapshotDefaultStatus(snapshot.DefaultEntry)

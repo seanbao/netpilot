@@ -18,6 +18,8 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+type measuredResource func(id, path, lane string) measuredTransferReceipt
+
 // Exercise the production scoped grant and private native outcome path with the
 // same DNS servers, TLS resources, pacing and original-rule controls in each arm.
 func runScopedMeasuredTransferLab(t *testing.T, direction string) {
@@ -99,19 +101,12 @@ func runScopedMeasuredTransferLab(t *testing.T, direction string) {
 	if m := s.originalTrial; m.MaxNewConnections != 3 || m.MaxConcurrentConnections != 1 || m.DialTimeoutMS != 1000 {
 		t.Fatal("unexpected finite trial limits", m)
 	}
+	if lab.lateCohort != nil {
+		lab.checkLateScopedCohort(t, direction, resource, finishHeld, baseline)
+		return
+	}
 	if lab.progressBudget {
-		resource("progress-budget", s.fast, "trial_candidate")
-		v := s.export(t, "stopped")
-		if !lab.progressStopPublished || time.Now().UnixMilli() >= s.originalTrial.ValidUntilUnixMS ||
-			v.State != "trial_stopped" || v.GetWithdrawal().GetReasonCode() != "early_progress_budget" || v.GetTrial().GetIdentitySha256() != s.originalTrial.IdentitySHA256 {
-			t.Fatal("real stalled trial did not stop before expiry", v)
-		}
-		resource("after-progress-stop-1", original, "ordinary")
-		resource("after-progress-stop-2", original, "ordinary")
-		resource("proxy-only-after-progress-stop", "AUTO", "ungranted")
-		finishHeld()
-		s.checkPermission(t)
-		lab.verifyMeasuredResources(t, direction, baseline, nil, 8, nil, nil)
+		lab.checkScopedTrialStop(t, direction, resource, finishHeld, baseline)
 		return
 	}
 	for i := 0; i < 3; i++ {
@@ -123,6 +118,14 @@ func runScopedMeasuredTransferLab(t *testing.T, direction string) {
 	s.initial = s.export(t, "comparison-ready")
 	if s.initial.State != "comparison_ready" || s.initial.ComparisonIdentitySha256 == "" || len(s.initial.Paths) != 2 || s.health(t).TransferComparison == nil {
 		t.Fatal("complete trial did not produce a live comparison", s.initial)
+	}
+	if lab.repeatedReview {
+		lab.checkScopedRecurringRate(t, direction, resource, finishHeld, baseline)
+		return
+	}
+	if lab.relearning {
+		lab.checkScopedRelearning(t, direction, resource, finishHeld, baseline)
+		return
 	}
 	if lab.autoGroup {
 		// An actual adopted selection retains the exact comparison guard used

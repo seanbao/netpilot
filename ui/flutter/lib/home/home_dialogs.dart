@@ -90,9 +90,13 @@ class HomeDialogs {
     final t = context.t;
     return _confirm(
       title: t.isZh ? '切换并连接' : 'Switch and connect',
-      body: t.isZh
-          ? '切换到 ${summary.sourceName} 时，现有 VPN 连接会短暂中断。'
-          : 'Switching to ${summary.sourceName} will briefly interrupt the current VPN connection.',
+      body: t.isDesktop
+          ? (t.isZh
+              ? '切换到 ${summary.sourceName} 时，代理将短暂中断。'
+              : 'Switching to ${summary.sourceName} briefly interrupts the proxy.')
+          : t.isZh
+              ? '切换到 ${summary.sourceName} 时，现有 VPN 连接会短暂中断。'
+              : 'Switching to ${summary.sourceName} will briefly interrupt the current VPN connection.',
       detail: profileRecordContext(summary, t, profiles: profiles),
       confirmLabel: t.isZh ? '切换并连接' : 'Switch and connect',
     );

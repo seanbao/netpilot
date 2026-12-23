@@ -15,6 +15,7 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
         smartRouting: Boolean,
         quickSettingsHintAcknowledged: Boolean? = null,
         profileIntroductionSha256: String? = null,
+        startupSelfTestDisabled: Boolean? = null,
         publishEffectID: String,
         nowUnixMs: Long,
     ): AndroidPlatformStateAuthorityTransition {
@@ -35,6 +36,7 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
             quickSettingsHintAcknowledged = quickSettingsHintAcknowledged
                 ?: current.preferences?.quickSettingsHintAcknowledged
                 ?: false,
+            startupSelfTestDisabled = startupSelfTestDisabled ?: current.preferences?.startupSelfTestDisabled ?: false,
             profileIntroductionSha256 = profileIntroductionSha256
                 ?: current.preferences?.profileIntroductionSha256.orEmpty(),
         )
@@ -300,12 +302,14 @@ internal object AndroidPlatformPreferencesAuthorityTransitionPolicy {
         smartRouting: Boolean,
         quickSettingsHintAcknowledged: Boolean,
         profileIntroductionSha256: String,
+        startupSelfTestDisabled: Boolean,
     ): AndroidPlatformPreferences = AndroidPlatformPreferences(
         languageTag = languageTag,
         smartRouting = smartRouting,
         generation = nextPreferencesGeneration(expectedGeneration),
         quickSettingsHintAcknowledged = quickSettingsHintAcknowledged,
         profileIntroductionSha256 = profileIntroductionSha256,
+        startupSelfTestDisabled = startupSelfTestDisabled,
     )
 
     private fun nextPreferencesGeneration(generation: Long): Long {

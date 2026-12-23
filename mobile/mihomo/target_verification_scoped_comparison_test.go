@@ -83,7 +83,7 @@ func scopedComparisonNativeConfiguredFixture(t *testing.T, originalLayer string,
 	t.Helper()
 	body := "actual scoped fixed-address comparison body\n"
 	originCalls, goodCount, badCount := new(atomic.Int64), new(atomic.Int64), new(atomic.Int64)
-	identities, goodAddresses := make(chan string, 4), make(chan string, 4)
+	identities, goodAddresses := make(chan string, 16), make(chan string, 16)
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originCalls.Add(1)
 		identities <- r.Host + "/" + r.TLS.ServerName
@@ -200,9 +200,7 @@ rules:
 	t.Cleanup(func() {
 		clearInstalledTemporaryTargetScopedHolder()
 		installedTemporaryScopedHolder.Store(oldHolder)
-		scopedTCPOutcomeQueue.mu.Lock()
-		scopedTCPOutcomeQueue.temporary = nil
-		scopedTCPOutcomeQueue.mu.Unlock()
+		temporaryScopedUses.clearForTest()
 	})
 	host := origin.Certificate().DNSNames[0]
 	if options.directOrigin != nil {

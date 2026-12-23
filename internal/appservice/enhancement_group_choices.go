@@ -52,7 +52,7 @@ func readEnhancementGrantCatalogReferenceLocked(ctx context.Context, store *stat
 	if store.versionLocked() != req.ExpectedStateVersion {
 		return zero, false, withEnhancementGrantReadRejection(ErrRuntimeCatalogFence, "catalog_reference.state_version")
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, false, withEnhancementGrantReadRejection(ErrRuntimeCatalogFence, "catalog_reference.configuration")
 	}
@@ -99,7 +99,7 @@ func readEnhancementGroupChoicesLocked(ctx context.Context, store *stateStore, r
 	if store.versionLocked() != req.ExpectedStateVersion {
 		return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "choices.state_version")
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, withEnhancementGrantReadRejection(ErrEnhancementGrantReview, "choices.configuration")
 	}

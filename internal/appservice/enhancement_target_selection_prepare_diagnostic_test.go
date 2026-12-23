@@ -83,11 +83,11 @@ func selectionPrepareDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, ctx 
 	if !store.mu.TryLock() {
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
-	if !store.prune(p.clock().UnixMilli()) || len(store.tickets) >= maxRuntimeEnhancementTargetPairs {
+	if !store.pruneReference(p.clock().UnixMilli()) || store.ticketCount() >= maxRuntimeEnhancementTargetPairs {
 		store.mu.Unlock()
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
-	prior := store.priors[key]
+	prior := store.prior(key)
 	store.mu.Unlock()
 	if prior != nil && input.ColdOriginalIdentity == "" && input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil &&
 		selectionPriorCurrent(prior, p, lease, key, facts.Query.Candidates, captures, now) {
@@ -113,10 +113,12 @@ func selectionPrepareDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, ctx 
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
 	defer store.mu.Unlock()
-	if !store.prune(p.clock().UnixMilli()) || len(store.tickets) >= maxRuntimeEnhancementTargetPairs {
+	if !store.pruneReference(p.clock().UnixMilli()) || store.ticketCount() >= maxRuntimeEnhancementTargetPairs {
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
-	store.tickets[ticket] = true
+	if !store.reserve(ticket, now) {
+		panic("oracle capacity changed")
+	}
 	return ranked, ticket, nil
 }
 
@@ -210,7 +212,7 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 				f.admission.current.Store(true)
 				f.admission.facts = cloneSelectionAdmission(originalFacts)
 				f.learner.private.network = originalNetwork
-				store := &runtimeScopedSelectionStore{tickets: map[*RuntimeEnhancementTargetSelectionTicket]bool{}, priors: map[runtimeEnhancementLearningKey]*runtimeScopedSelectionPrior{}}
+				store := &runtimeScopedSelectionStore{}
 				f.learner.private.cache.selection.Store(store)
 				w := &selectionPrepareDiagnosticAdmission{base: f.admission}
 				chains := make([]*selectionPrepareDiagnosticChain, len(originalFacts.CandidateChains))
@@ -224,8 +226,8 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 				clockCalls := int64(0)
 				f.learner.private.clock = func() time.Time {
 					clockCalls++
-					if scenario == "publish-store-prune" && clockCalls == 6 {
-						store.clock = originalTime + 1
+					if scenario == "publish-store-prune" && clockCalls == 5 {
+						store.clock.Store(originalTime + 1)
 					}
 					return originalClock()
 				}
@@ -255,7 +257,7 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 					store.mu.Lock()
 					defer store.mu.Unlock()
 				case "store-prune":
-					store.clock = originalTime + 1
+					store.clock.Store(originalTime + 1)
 				case "store-capacity":
 					selectionPrepareDiagnosticFillTickets(store, originalTime)
 				case "rank":
@@ -319,6 +321,19 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 				return out
 			}
 			want, got := run(false), run(true)
+			// The old two-visit registry could lose its slot to another
+			// operation after ranking. The original reservation now wins,
+			// without skipping any source or callback checks.
+			if scenario == "store-busy" || scenario == "publish-store-busy" || scenario == "publish-store-capacity" {
+				if want.ticket != nil || want.err == nil || got.err != nil || got.reason != "accepted" ||
+					got.ticket == nil || got.ticket.private.preparing.Load() || !got.ticket.Current() ||
+					got.ticket.private.key.Target != originalFacts.Query.Target.Identity ||
+					got.ticket.private.store.ticketCount() > maxRuntimeEnhancementTargetPairs ||
+					scenario != "store-busy" && (got.calls[1] != want.calls[1] || got.calls[2] != want.calls[2] || got.calls[3] != want.calls[3] || got.calls[5] != want.calls[5]) {
+					t.Fatal("reservation lost its slot or skipped original source checks", got.reason, got.err, got.calls, want.calls)
+				}
+				return
+			}
 			if !reflect.DeepEqual(got.ranked, want.ranked) || (got.ticket == nil) != (want.ticket == nil) || !errors.Is(got.err, want.err) || !slices.Equal(got.calls, want.calls) {
 				t.Fatalf("original return/calls changed: got err=%v calls=%v; want err=%v calls=%v", got.err, got.calls, want.err, want.calls)
 			}
@@ -350,8 +365,10 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 }
 
 func selectionPrepareDiagnosticFillTickets(store *runtimeScopedSelectionStore, now int64) {
-	for len(store.tickets) < maxRuntimeEnhancementTargetPairs {
-		store.tickets[&RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{until: now + 1000}}] = true
+	for store.ticketCount() < maxRuntimeEnhancementTargetPairs {
+		if !store.reserve(&RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{until: now + 1000}}, now) {
+			panic("fixture capacity")
+		}
 	}
 }
 
@@ -449,4 +466,20 @@ func TestScopedSelectionPrepareDiagnosticConcurrentReasonsAreCallerLocal(t *test
 	}
 	close(start)
 	workers.Wait()
+}
+
+// The historical two-visit oracle uses the same capacity and rollback
+// conditions. Production reclaims slots directly, with no global sweep.
+func (s *runtimeScopedSelectionStore) pruneReference(now int64) bool {
+	if now < s.clock.Load() {
+		return false
+	}
+	s.clock.Store(now)
+	for i := range s.tickets {
+		if t := s.tickets[i].Load(); t != nil && t.private.vacant(now) {
+			s.release(t)
+		}
+	}
+	s.prunePriors(now)
+	return true
 }

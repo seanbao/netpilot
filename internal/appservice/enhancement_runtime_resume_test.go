@@ -421,11 +421,11 @@ func TestEnhancementConsentResumePassiveHealthChangesActualNewCandidateOrderWith
 	for _, proof := range []string{"", "sha256:" + strings.Repeat("5", 64)} {
 		changed := key
 		changed.Scope.Network.StableUnderlaySHA256 = proof
-		if _, ok := current.private.resumedPassiveHealth(newLease, changed, newQuery, current.private.cache.view.Load(), now.UnixMilli()); ok {
+		if _, ok := current.private.resumedPassiveHealth(newLease, changed, newQuery, current.private.cache.view.Load(), now.UnixMilli(), now.UnixMilli()); ok {
 			t.Fatal("missing or different real underlay proof reused prior network health")
 		}
 	}
-	if _, ok := current.private.resumedPassiveHealth(newLease, key, newQuery, current.private.cache.view.Load(), now.Add(6*time.Minute).UnixMilli()); ok {
+	if _, ok := current.private.resumedPassiveHealth(newLease, key, newQuery, current.private.cache.view.Load(), now.Add(6*time.Minute).UnixMilli(), now.Add(6*time.Minute).UnixMilli()); ok {
 		t.Fatal("resume renewed expired original passive facts")
 	}
 }

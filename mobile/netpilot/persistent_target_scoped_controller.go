@@ -11,6 +11,7 @@ import (
 )
 
 type persistentTargetScopedController struct {
+	schedule              scopedLeaseSchedule
 	mu                    sync.Mutex
 	service               *appservice.Service
 	profile               string
@@ -175,6 +176,7 @@ func (c *persistentTargetScopedController) refreshLocked(parent context.Context,
 		return err
 	}
 	c.owned, c.service, c.profile = next, service, profile
+	c.schedule.publish(c.makeRenewalLocked())
 	productionScopedEnhancements.startWorker()
 	return ctx.Err()
 }

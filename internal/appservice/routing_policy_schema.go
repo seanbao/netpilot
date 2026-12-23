@@ -233,7 +233,7 @@ func validateCoreBusinessStateV13(state coreBusinessStateFileV13) error {
 }
 
 func validateRoutingPolicyState(state *stateFile, version model.StateVersion) error {
-	business := coreBusinessStateV13FromState(*state)
+	business := coreBusinessStateV13View(*state)
 	// Configuration candidates are reconciled centrally before persistence.
 	// This validator concerns only routing-policy ownership, not grant state.
 	business.EnhancementGrants = nil
@@ -392,6 +392,26 @@ func materializeRoutingPolicyState(state *stateFile) error {
 	return nil
 }
 
+// Borrow the immutable transaction input for synchronous validation and
+// encoding. Never retain, modify or return any of its referenced fields.
+func coreBusinessStateV13View(state stateFile) coreBusinessStateFileV13 {
+	return coreBusinessStateFileV13{
+		EnhancementGrants:            state.EnhancementGrants,
+		RuntimeScopedTargetCache:     state.RuntimeScopedTargetCache,
+		RuntimePersistentRepairs:     state.RuntimePersistentRepairs,
+		RuntimeTargetLearning:        state.RuntimeTargetLearning,
+		RuntimeTemporaryTargetRoutes: state.RuntimeTemporaryTargetRoutes,
+		RuntimeDNSEvidence:           state.RuntimeDNSEvidence,
+		LastProfileID:                state.LastProfileID,
+		Profiles:                     state.Profiles,
+		RoutingPolicy:                state.RoutingPolicy,
+		RoutingPolicyAuthority:       state.RoutingPolicyAuthority,
+		AppVpnScopes:                 state.AppVpnScopes,
+		RuleOverlays:                 state.RuleOverlays,
+		DecisionCache:                state.DecisionCache,
+	}
+}
+
 func coreBusinessStateV13FromState(state stateFile) coreBusinessStateFileV13 {
 	routing := make(map[string]model.RoutingPolicyBundle, len(state.RoutingPolicy))
 	for profileID, bundle := range state.RoutingPolicy {
@@ -402,21 +422,15 @@ func coreBusinessStateV13FromState(state stateFile) coreBusinessStateFileV13 {
 		version := *authority.AdoptedCoreStateVersion
 		authority.AdoptedCoreStateVersion = &version
 	}
-	return coreBusinessStateFileV13{
-		EnhancementGrants:            cloneEnhancementGrants(state.EnhancementGrants),
-		RuntimeScopedTargetCache:     cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache),
-		RuntimePersistentRepairs:     cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs),
-		RuntimeTargetLearning:        cloneRuntimeTargetLearning(state.RuntimeTargetLearning),
-		RuntimeTemporaryTargetRoutes: cloneRuntimeTemporaryTargetRoutes(state.RuntimeTemporaryTargetRoutes),
-		RuntimeDNSEvidence:           cloneRuntimeDNSEvidence(state.RuntimeDNSEvidence),
-		LastProfileID:                state.LastProfileID,
-		Profiles:                     state.Profiles,
-		RoutingPolicy:                routing,
-		RoutingPolicyAuthority:       authority,
-		AppVpnScopes:                 state.AppVpnScopes,
-		RuleOverlays:                 state.RuleOverlays,
-		DecisionCache:                state.DecisionCache,
-	}
+	business := coreBusinessStateV13View(state)
+	business.RoutingPolicy, business.RoutingPolicyAuthority = routing, authority
+	business.EnhancementGrants = cloneEnhancementGrants(state.EnhancementGrants)
+	business.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache)
+	business.RuntimePersistentRepairs = cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs)
+	business.RuntimeTargetLearning = cloneRuntimeTargetLearning(state.RuntimeTargetLearning)
+	business.RuntimeTemporaryTargetRoutes = cloneRuntimeTemporaryTargetRoutes(state.RuntimeTemporaryTargetRoutes)
+	business.RuntimeDNSEvidence = cloneRuntimeDNSEvidence(state.RuntimeDNSEvidence)
+	return business
 }
 
 func normalizeLegacyRuntimePolicy(

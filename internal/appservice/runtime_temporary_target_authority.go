@@ -55,7 +55,7 @@ func resolveRuntimeTemporaryTargetRouteContextLocked(ctx context.Context, store 
 	if err := runtimeTargetClockLocked(store, now); err != nil {
 		return zero, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now)
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now)
 	if err != nil {
 		return zero, err
 	}

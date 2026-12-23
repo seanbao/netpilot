@@ -101,17 +101,20 @@ func (w *ordinaryCoreObservationWitness) Current() bool {
 }
 
 func (w *ordinaryCoreObservationWitness) CheckCurrent() error {
-	if w == nil || w.self != w || w.batch == nil {
+	if w == nil || w.self != w || w.binding == nil || w.binding.self != w.binding || currentOrdinaryCoreObservationBinding.Load() != w.binding ||
+		w.batch == nil || w.index < 0 || w.index >= len(w.batch.facts.Entries) {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	if err := w.binding.checkCurrent(); err != nil {
-		return err
+	entry := &w.batch.facts.Entries[w.index]
+	// The binding and the original pending row must name the very same
+	// owner/DNS objects. Once joined, one live check covers both references.
+	if entry.witness != w.row || entry.owner != w.binding.owner || entry.dns != w.binding.dns {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	if err := w.batch.checkRowNativeCurrent(w.index); err != nil {
 		return err
 	}
-	entry := &w.batch.facts.Entries[w.index]
-	if entry.witness != w.row || entry.sourceFacts() != w.original || !w.row.NativeCurrent() {
+	if entry.sourceFacts() != w.original || currentOrdinaryCoreObservationBinding.Load() != w.binding {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	return nil
@@ -135,30 +138,37 @@ func (w *ordinaryCoreObservationWitness) Facts() appservice.RuntimeOrdinaryTarge
 	return facts
 }
 
+// Build the detached candidate from the original frozen occurrence. Reject
+// a conclusively replaced owner or expired source here so it cannot block
+// unrelated rows. This grants no authority: Core performs the live check
+// when taking the candidate, then on both sides of the actual transaction.
+// In particular a transient read collision cannot be a rejection receipt.
 func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, index int, binding *ordinaryCoreObservationBinding) (*ordinaryCoreObservationWitness, error) {
-	if err := binding.checkCurrent(); err != nil {
-		return nil, err
+	if binding == nil || binding.self != binding || currentOrdinaryCoreObservationBinding.Load() != binding || !batch.pendingCurrent() || index < 0 || index >= len(batch.facts.Entries) {
+		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	if err := batch.checkRowNativeCurrent(index); err != nil {
-		return nil, err
-	}
-	retained := batch.facts.Entries[index]
+	retained := &batch.facts.Entries[index]
 	row := retained.witness
+	if retained.owner == nil || retained.dns == nil || !row.Authentic() ||
+		retained.owner != binding.owner || retained.dns != binding.dns || retained.dns.revoked.Load() ||
+		currentRouteAuthorityOwner.Load() != retained.owner {
+		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
+	}
 	original := retained.sourceFacts()
 	match := original.Match
+	if time.Now().UnixMilli() >= match.ValidUntilUnixMS || ordinaryObservationSourceReplaced(match.Authority) {
+		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
+	}
 	observation := row.Facts()
-	if retained.owner != binding.owner || retained.dns != binding.dns || observation.StartedUnixNS < binding.createdUnixNS {
+	if observation.StartedUnixNS < binding.createdUnixNS {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	source := appservice.RuntimeOrdinaryTargetObservationSource{Profile: binding.profile, ConfigurationRevision: binding.configurationRevision,
 		NetworkContext: binding.network, DNSContextID: original.DNSContextID, IssuedAtUnixMS: match.ObservedAtUnixMS, ValidUntilUnixMS: match.ValidUntilUnixMS,
 		Publication: appservice.RuntimeCatalogPublication{OwnerEpoch: original.OwnerEpoch, ArtifactSHA256: original.ArtifactSHA256,
 			NativeEpoch: match.Authority.NativeEpoch, RuleRevision: match.Authority.RuleRevision, ProxyRevision: match.Authority.ProxyRevision}}
-	if source.Publication.OwnerEpoch != original.OwnerEpoch || source.Publication.ArtifactSHA256 != original.ArtifactSHA256 ||
-		source.Publication.NativeEpoch != match.Authority.NativeEpoch || source.Publication.RuleRevision != match.Authority.RuleRevision || source.Publication.ProxyRevision != match.Authority.ProxyRevision ||
-		source.DNSContextID != original.DNSContextID || source.NetworkContext.AndroidNetworkGeneration != original.AndroidNetworkGeneration ||
-		source.NetworkContext.Revision != original.NetworkGeneration || source.NetworkContext.DNSEpoch != original.DNSEpoch ||
-		source.IssuedAtUnixMS != match.ObservedAtUnixMS || source.ValidUntilUnixMS != match.ValidUntilUnixMS {
+	if binding.network.AndroidNetworkGeneration != original.AndroidNetworkGeneration ||
+		binding.network.Revision != original.NetworkGeneration || binding.network.DNSEpoch != original.DNSEpoch {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	// Public DTO conversion is only a detached copy of this retained row.
@@ -180,9 +190,6 @@ func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, 
 	}
 	w := &ordinaryCoreObservationWitness{batch: batch, row: row, index: index, original: original, binding: binding, source: source, facts: facts}
 	w.self = w
-	if err := w.CheckCurrent(); err != nil {
-		return nil, err
-	}
 	return w, nil
 }
 

@@ -2,9 +2,7 @@ package mihomo
 
 import (
 	"reflect"
-	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
@@ -25,10 +23,12 @@ type nativePersistentScopedUse struct {
 	facts  appservice.RuntimePersistentRepairScopedUseFacts
 }
 
-var persistentScopedUses = struct {
-	mu   sync.Mutex
-	rows map[*tunnel.RouteScopedTCPFlow]*nativePersistentScopedFlow
-}{rows: map[*tunnel.RouteScopedTCPFlow]*nativePersistentScopedFlow{}}
+var persistentScopedUses = repairTerminals[nativePersistentScopedFlow]{
+	slots: make([]atomic.Pointer[nativePersistentScopedFlow], 128),
+	state: func(row *nativePersistentScopedFlow) (*tunnel.RouteScopedTCPFlow, bool) {
+		return row.native, row.settled.Load()
+	},
+}
 
 var persistentScopedObservationSequence atomic.Uint64
 var persistentScopedObservationAcknowledged atomic.Uint64
@@ -84,6 +84,10 @@ func AcknowledgeRuntimePersistentRepairScopedObservation(sequence uint64) {
 func (*nativePersistentScopedPermit) RequiresRouteScopedFirstWriteFence() bool      { return true }
 func (*nativePersistentScopedPermit) RequiresRouteScopedActualDestinationIP() bool  { return true }
 func (*nativePersistentScopedPermit) RetainRouteScopedTCPPrebusinessOutcomes() bool { return true }
+
+// Only observation admission may retry on later activity of this same
+// socket. No redial, replay, new actor or extension of the original window.
+func (*nativePersistentScopedPermit) RetryRouteScopedTCPFlowObservation() bool { return true }
 func (p *nativePersistentScopedPermit) AdmitRouteScopedTCPFlow(flow *tunnel.RouteScopedTCPFlow) bool {
 	if p == nil || flow == nil || !p.Current() || !flow.NativeCurrent() {
 		return false
@@ -91,21 +95,10 @@ func (p *nativePersistentScopedPermit) AdmitRouteScopedTCPFlow(flow *tunnel.Rout
 	l := p.execution.Load()
 	h := installedPersistentScopedHolder.Load()
 	f := flow.Facts()
-	if l == nil || h == nil || !h.owns(p, l) || f.Permit != p.facts || f.StartedAtUnixMS >= l.ValidUntilUnixMS() || !persistentScopedUses.mu.TryLock() {
+	if l == nil || h == nil || !h.owns(p, l) || f.Permit != p.facts || f.StartedAtUnixMS >= l.ValidUntilUnixMS() {
 		return false
 	}
-	defer persistentScopedUses.mu.Unlock()
-	now := time.Now().UnixMilli()
-	for native, old := range persistentScopedUses.rows {
-		if old.settled.Load() || native.ClosedAtUnixMS() > 0 && now-native.ClosedAtUnixMS() >= 500 {
-			delete(persistentScopedUses.rows, native)
-		}
-	}
-	if len(persistentScopedUses.rows) >= 128 || persistentScopedUses.rows[flow] != nil {
-		return false
-	}
-	persistentScopedUses.rows[flow] = &nativePersistentScopedFlow{permit: p, execution: l, collection: h.core, epoch: h.binding.Epoch, native: flow}
-	return true
+	return persistentScopedUses.reserve(&nativePersistentScopedFlow{permit: p, execution: l, collection: h.core, epoch: h.binding.Epoch, native: flow})
 }
 func (p *nativePersistentScopedPermit) ObserveRouteScopedTCPFlowOutcome(o *tunnel.RouteScopedTCPOutcome) {
 	if p != nil && o != nil && o.EstablishedFlow() != nil && o.Facts().Kind == "transport_closed" {
@@ -162,28 +155,16 @@ func DrainRuntimePersistentRepairScopedUsesWithStatus(limit int) ([]appservice.R
 		return nil, true
 	}
 	defer persistentScopedUses.mu.Unlock()
-	rows := make([]appservice.RuntimePersistentRepairScopedUseWitness, 0, min(limit, 128))
-	now := time.Now().UnixMilli()
-	for native, flow := range persistentScopedUses.rows {
-		if flow == nil || flow.settled.Load() {
-			delete(persistentScopedUses.rows, native)
-			continue
-		}
-		o := native.TerminalOutcome()
-		if o == nil {
-			continue
-		}
+	limit = min(limit, 128)
+	var rows []appservice.RuntimePersistentRepairScopedUseWitness
+	persistentScopedUses.closed(func(flow *nativePersistentScopedFlow, o *tunnel.RouteScopedTCPOutcome) bool {
 		f := o.Facts()
-		if now-f.ObservedAtUnixMS >= 500 {
-			delete(persistentScopedUses.rows, native)
-			continue
-		}
 		use := flow.use.Load()
 		if use == nil {
-			r := flow.execution.Record()
+			r := flow.permit.binding.record
 			target, err := routeResolutionTarget(f.Resolution, f.StartedAtUnixMS)
 			if r == nil || err != nil || f.Kind != "transport_closed" || f.Permit != flow.permit.facts {
-				continue
+				return true
 			}
 			outcome := "stream_complete"
 			if f.CloseFailed || f.ErrorKind != "" {
@@ -193,10 +174,9 @@ func DrainRuntimePersistentRepairScopedUsesWithStatus(limit int) ([]appservice.R
 			flow.use.CompareAndSwap(nil, use)
 			use = flow.use.Load()
 		}
-		if len(rows) < min(limit, 128) {
-			rows = append(rows, use)
-		}
-	}
+		rows = append(rows, use)
+		return len(rows) < limit
+	})
 	return rows, false
 }
 func AcknowledgeRuntimePersistentRepairScopedUses(rows []appservice.RuntimePersistentRepairScopedUseWitness, result appservice.RuntimePersistentRepairScopedUseReportResult) {
@@ -214,7 +194,8 @@ func AcknowledgeRuntimePersistentRepairScopedUses(rows []appservice.RuntimePersi
 }
 func RuntimePersistentRepairScopedUsesPending(rows []appservice.RuntimePersistentRepairScopedUseWitness) bool {
 	for _, row := range rows {
-		if w, ok := row.(*nativePersistentScopedUse); ok && w != nil && w.flow != nil && !w.flow.settled.Load() && time.Now().UnixMilli()-w.facts.EndedAtUnixMS < 500 {
+		if w, ok := row.(*nativePersistentScopedUse); ok && w != nil && w.flow != nil &&
+			!w.flow.settled.Load() && w.flow.native.ClosedObservationWithin(repairUseRetention) {
 			return true
 		}
 	}

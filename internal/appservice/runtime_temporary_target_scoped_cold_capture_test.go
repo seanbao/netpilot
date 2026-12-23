@@ -17,7 +17,7 @@ func TestTemporaryScopedColdCaptureUsesPostReadIssuanceClock(t *testing.T) {
 			q := temporaryScopedCollectionRequest(t, service, request)
 			store := service.stateStore()
 			baseMS := max(time.Now().UnixMilli(), store.enhancementRuntimeClockUnixMS,
-				store.runtimeTemporaryTargetClockUnixMS, store.state.EnhancementGrants.ClockUnixMS) + 10
+				store.runtimeTemporaryTargetClockUnixMS.Load(), store.state.EnhancementGrants.ClockUnixMS) + 10
 			base := time.UnixMilli(baseMS)
 			clockNow := base
 			clockCalls, readCalls := 0, 0

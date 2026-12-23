@@ -14,32 +14,15 @@ type adaptiveRoutingPresentation struct {
 	migration *model.AdaptiveRoutingMigrationPreview
 }
 
-// populateAdaptiveRoutingPresentation fills the cached Core projection with a
-// PathGraph, a canonical policy summary, and the migration preview. It uses the
-// same PathGraph and CanonicalPolicySpec compiler as OP123/OP133.
-func populateAdaptiveRoutingPresentation(
-	profileID string,
-	profile *model.Profile,
-	policy model.RuntimePolicy,
-	bundle *model.RoutingPolicyBundle,
-) (adaptiveRoutingPresentation, error) {
-	var presentation adaptiveRoutingPresentation
-	if profile == nil || profile.ID != profileID {
-		return presentation, fmt.Errorf("adaptive routing presentation: Profile identity is invalid")
-	}
-	graph, err := routing.BuildPathGraph(profile, runtimeProfileGraphGeneration(profile.ContentSHA256))
+// Projection of the same immutable default policy as OP133. Migration
+// targets below still compile separately; a preview never authorizes a route.
+func populateAdaptiveRoutingPresentation(profile *model.Profile, base *runtimeCompiledRouting, bundle *model.RoutingPolicyBundle) (adaptiveRoutingPresentation, error) {
+	current := canonicalPolicySummary(base.policy, base.policyID)
+	preview, err := adaptiveRoutingMigrationPreview(profile, bundle, base.graph, current)
 	if err != nil {
-		return presentation, fmt.Errorf("adaptive routing presentation: build PathGraph: %w", err)
+		return adaptiveRoutingPresentation{}, err
 	}
-	current, err := adaptiveRoutingPolicySummary(profile, graph, policy)
-	if err != nil {
-		return presentation, err
-	}
-	preview, err := adaptiveRoutingMigrationPreview(profile, bundle, graph, current)
-	if err != nil {
-		return presentation, err
-	}
-	return adaptiveRoutingPresentation{graph: graph, policy: current, migration: preview}, nil
+	return adaptiveRoutingPresentation{graph: base.graph, policy: current, migration: preview}, nil
 }
 
 func adaptiveRoutingPolicySummary(
@@ -61,6 +44,10 @@ func adaptiveRoutingPolicySummary(
 			err,
 		)
 	}
+	return canonicalPolicySummary(spec, hash), nil
+}
+
+func canonicalPolicySummary(spec routing.CanonicalPolicySpec, hash string) model.AdaptiveRoutingPolicySummary {
 	return model.AdaptiveRoutingPolicySummary{
 		SchemaVersion:             spec.SchemaVersion,
 		CanonicalPolicySHA256:     hash,
@@ -72,7 +59,7 @@ func adaptiveRoutingPolicySummary(
 		ProxyAllowed:              spec.FallbackPermissions.AllowProxy,
 		ConnectionFallbackEnabled: spec.FallbackPermissions.AllowHedge,
 		MaxParallelAttempts:       int(spec.MaxParallelAttempts),
-	}, nil
+	}
 }
 
 func adaptiveRoutingMigrationPreview(

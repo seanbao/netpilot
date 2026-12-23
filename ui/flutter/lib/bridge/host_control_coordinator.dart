@@ -284,6 +284,19 @@ final class HostControlCoordinator {
             .after;
       });
 
+  Future<HostControlAuthority> setStartupSelfTestEnabled(bool enabled) =>
+      _serialize(() async {
+        final authority = await _readAuthorityUnlocked();
+        if (authority.preferences.startupSelfTestDisabled == !enabled) {
+          return authority;
+        }
+        return (await _updateUiPreferencesUnlocked(
+          before: authority,
+          startupSelfTestDisabled: !enabled,
+        ))
+            .after;
+      });
+
   Future<HostControlAuthority> setProfileIntroduction(
     String sha256, {
     String? expectedCurrent,
@@ -842,6 +855,7 @@ final class HostControlCoordinator {
   Future<HostControlMutationResult> _updateUiPreferencesUnlocked({
     String? languageTag,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
     HostControlAuthority? before,
@@ -856,6 +870,7 @@ final class HostControlCoordinator {
         expectedGeneration: authority.preferences.generation,
         expectedHostStateVersion: authority.hostStateVersion,
         quickSettingsHintAcknowledged: quickSettingsHintAcknowledged,
+        startupSelfTestDisabled: startupSelfTestDisabled,
         profileIntroductionSha256: profileIntroductionSha256,
         resumeHandle: handle,
       ),
@@ -869,6 +884,8 @@ final class HostControlCoordinator {
     );
     final preferences = settled.after.preferences;
     if (preferences.language != language ||
+        startupSelfTestDisabled != null &&
+            preferences.startupSelfTestDisabled != startupSelfTestDisabled ||
         quickSettingsHintAcknowledged != null &&
             preferences.quickSettingsHintAcknowledged !=
                 quickSettingsHintAcknowledged ||
@@ -1452,6 +1469,8 @@ final class HostControlCoordinator {
             observed.generation == prior.generation &&
                 (observed.language != prior.language ||
                     observed.smartRouting != prior.smartRouting ||
+                    observed.startupSelfTestDisabled !=
+                        prior.startupSelfTestDisabled ||
                     observed.quickSettingsHintAcknowledged !=
                         prior.quickSettingsHintAcknowledged ||
                     observed.profileIntroductionSha256 !=

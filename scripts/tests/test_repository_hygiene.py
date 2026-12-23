@@ -4,7 +4,12 @@ import subprocess
 import tempfile
 import unittest
 
-from scripts.check_repository_hygiene import check, check_android_navigation_theme
+from scripts.check_repository_hygiene import (
+    check,
+    check_android_navigation_theme,
+    check_document_links,
+    contains_local_home_path,
+)
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -13,6 +18,41 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 class RepositoryHygieneTest(unittest.TestCase):
     def test_current_repository_is_distributable_preview_source(self) -> None:
         self.assertEqual([], check(REPOSITORY))
+
+    def test_documentation_distinguishes_home_module_from_private_paths(self) -> None:
+        self.assertFalse(contains_local_home_path("[Map](lib/home/home_route_atlas.dart)"))
+        for example in ("/home/test/project", "cd /home/test", "file:///home/test", "路径/home/test"):
+            self.assertTrue(contains_local_home_path(example), example)
+
+    def test_document_links_follow_pages_images_and_translated_sections(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            docs = root / "docs"
+            docs.mkdir()
+            page = docs / "guide.md"
+            page.write_text("## 4.3 复测条件？\n## First steps\n", encoding="utf-8")
+            image = docs / "map zh.webp"
+            image.touch()
+            readme = root / "README.md"
+            readme.write_text(
+                "# Quick start\n[Intro](#quick-start)\n"
+                "[授权](docs/guide.md#43-复测条件)\n"
+                "[English](docs/guide.md#first-steps)\n"
+                "[![地图](docs/map%20zh.webp)](docs/guide.md)\n"
+                "<img src='docs/map%20zh.webp' />\n"
+                "[Release](https://example.org/app)\n"
+                "```md\n[not a link](example-only)\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual([], check_document_links(root, [readme]))
+            image.unlink()
+            page.write_text("## Other section\n", encoding="utf-8")
+            problems = check_document_links(root, [readme])
+            self.assertEqual(2, sum("invalid local link" in p.detail for p in problems))
+            self.assertEqual(2, sum("unknown section" in p.detail for p in problems))
+            self.assertTrue(all(p.path == "README.md" for p in problems))
+            page.write_text("[outside](../../)\n[home](../README.md)\n", encoding="utf-8")
+            self.assertEqual(1, len(check_document_links(root, [page])))
 
     @unittest.skipUnless(shutil.which("git"), "Git is required to evaluate ignore rules")
     def test_git_ignores_local_files_without_hiding_build_inputs(self) -> None:

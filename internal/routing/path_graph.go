@@ -357,15 +357,7 @@ func validProfileIdentity(id string, contentSHA256 string) bool {
 }
 
 func validSHA256(value string) bool {
-	if len(value) != len("sha256:")+sha256.Size*2 || !strings.HasPrefix(value, "sha256:") {
-		return false
-	}
-	hexValue := strings.TrimPrefix(value, "sha256:")
-	if strings.ToLower(hexValue) != hexValue {
-		return false
-	}
-	_, err := hex.DecodeString(hexValue)
-	return err == nil
+	return model.ValidSHA256(value)
 }
 
 func validPathName(name string) bool {

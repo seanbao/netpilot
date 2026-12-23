@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
@@ -52,7 +53,7 @@ type routeNativeInspectionSession struct {
 	pages      map[uint32]string
 	created    time.Time
 	deadline   time.Time
-	revoked    bool // operations mutex; an expired slot cannot revive on clock rollback.
+	revoked    atomic.Bool // Expiry observed by any reader is irreversible.
 }
 
 var currentRouteNativeInspection *routeNativeInspectionSession
@@ -64,21 +65,49 @@ func BeginRouteNativeInspectionReadJSON(catalogCaptureID string) (string, error)
 	if !dnsPublicationTokenPattern.MatchString(catalogCaptureID) {
 		return "", errors.New("invalid native inspection catalog identity")
 	}
-	operations.Lock()
-	defer operations.Unlock()
-	s, err := captureRouteNativeInspectionLocked(catalogCaptureID)
+	operations.RLock()
+	previous := currentRouteNativeInspection
+	operations.RUnlock()
+	s, err := prepareRouteNativeInspection(catalogCaptureID)
 	if err != nil {
 		return "", err
+	}
+	operations.Lock()
+	defer operations.Unlock()
+	if currentRouteNativeInspection != previous || !s.currentLocked() {
+		return "", errRouteAuthorityReadStale
 	}
 	currentRouteNativeInspection = s
 	return s.encoded, nil
 }
 
-// The existing operations lock protects capture and its exact parent/owner.
-// Constructing a review snapshot must not publish it as the execution slot.
-func captureRouteNativeInspectionLocked(catalogCaptureID string) (*routeNativeInspectionSession, error) {
+// Freeze the native objects while their exact parent is protected. Encoding
+// uses only the detached capture. Publication rechecks the parent, owner,
+// source and original deadline, and cannot clobber a newer execution slot.
+func prepareRouteNativeInspection(catalogCaptureID string) (*routeNativeInspectionSession, error) {
+	s, err := freezeRouteNativeInspection(catalogCaptureID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.buildPages(); err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(s.header)
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > RouteAuthorityReadMaxPageBytes || len(encoded)+int(s.header.TotalPageBytes) > RouteAuthorityReadMaxBytes {
+		return nil, errRouteAuthorityReadCapacity
+	}
+	s.encoded = string(encoded)
+	return s, nil
+}
+
+func freezeRouteNativeInspection(catalogCaptureID string) (*routeNativeInspectionSession, error) {
+	operations.RLock()
+	defer operations.RUnlock()
 	catalog, owner := currentRouteAuthorityRead, currentRouteAuthorityOwner.Load()
-	if catalog == nil || catalog.header.CaptureID != catalogCaptureID || !catalog.currentLocked() || !owner.currentLocked() {
+	if catalog == nil || catalog.header.CaptureID != catalogCaptureID || !catalog.currentForOwnerLocked(owner) {
 		return nil, errRouteAuthorityReadStale
 	}
 	// The lifetime includes native capture and encoding work. A slow capture
@@ -107,20 +136,6 @@ func captureRouteNativeInspectionLocked(catalogCaptureID string) (*routeNativeIn
 		IssuedAtUnixMS: s.created.UnixMilli(), ValidUntilUnixMS: s.deadline.UnixMilli(),
 		Mode: "rule", ObjectCount: uint32(inspection.Len()), Complete: inspection.Complete(), IncompleteObjectCount: inspection.IncompleteCount(),
 		SemanticSHA256: inspection.SemanticSHA256(), Roots: roots, Pages: []routeAuthorityReadPageDescriptor{}}
-	if err := s.buildPages(); err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(s.header)
-	if err != nil {
-		return nil, err
-	}
-	if len(encoded) > RouteAuthorityReadMaxPageBytes || len(encoded)+int(s.header.TotalPageBytes) > RouteAuthorityReadMaxBytes {
-		return nil, errRouteAuthorityReadCapacity
-	}
-	s.encoded = string(encoded)
-	if !s.currentLocked() {
-		return nil, errRouteAuthorityReadStale
-	}
 	return s, nil
 }
 
@@ -128,8 +143,8 @@ func ReadRouteNativeInspectionPageJSON(captureID string, offset int32) (string, 
 	if !dnsPublicationTokenPattern.MatchString(captureID) || offset < 0 {
 		return "", errors.New("invalid native inspection page request")
 	}
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	s := currentRouteNativeInspection
 	if s == nil || s.header.CaptureID != captureID || !s.currentLocked() {
 		return "", errRouteAuthorityReadStale
@@ -145,8 +160,8 @@ func ValidateRouteNativeInspectionReadJSON(captureID, catalogCaptureID string) (
 	if !dnsPublicationTokenPattern.MatchString(captureID) || !dnsPublicationTokenPattern.MatchString(catalogCaptureID) {
 		return "", errors.New("invalid native inspection identity")
 	}
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	s := currentRouteNativeInspection
 	if s == nil || s.header.CaptureID != captureID || s.header.CatalogCaptureID != catalogCaptureID || !s.currentLocked() {
 		return "", errRouteAuthorityReadStale
@@ -155,16 +170,16 @@ func ValidateRouteNativeInspectionReadJSON(captureID, catalogCaptureID string) (
 }
 
 func (s *routeNativeInspectionSession) currentLocked() bool {
-	if s == nil || s.revoked {
+	if s == nil || s.revoked.Load() {
 		return false
 	}
 	now := time.Now()
 	if s.header.IssuedAtUnixMS <= 0 || s.header.IssuedAtUnixMS != s.created.UnixMilli() || s.header.ValidUntilUnixMS != s.deadline.UnixMilli() ||
 		s.deadline.Sub(s.created) != routeNativeInspectionReadLifetime ||
 		now.Before(s.created) || !now.Before(s.deadline) || now.UnixNano() < s.created.UnixNano() || now.UnixNano() >= s.deadline.UnixNano() ||
-		!s.inspection.Current() || currentRouteAuthorityRead != s.catalog || !s.catalog.currentLocked() ||
-		currentRouteAuthorityOwner.Load() != s.owner || !s.owner.currentLocked() {
-		s.revoked = true
+		!s.inspection.Current() || currentRouteAuthorityRead != s.catalog ||
+		currentRouteAuthorityOwner.Load() != s.owner || !s.catalog.currentForOwnerLocked(s.owner) {
+		s.revoked.Store(true)
 		return false
 	}
 	return true

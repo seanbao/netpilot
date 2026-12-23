@@ -17,6 +17,64 @@ import org.junit.Test
 
 class AndroidPlatformVpnServiceExactOwnerRuntimeTest {
     @Test
+    fun recoveryKeepsTheExactOfflineOwnerAndStillAllowsExplicitRelease() {
+        for (cleanup in listOf(false, true)) {
+            val resources = FakeResources()
+            val runtime = runtime(resources)
+            assertSucceeded(runtime.start(startCommand()), DESIRED_OWNER, null)
+            resources.waiting = true
+            assertEquals(
+                AndroidVpnServiceDurableOwnerObservation.Active(DESIRED_OWNER),
+                observeDurableRecoveryOwnerWithoutActivation(true, runtime::snapshotOwner),
+            )
+            val rejected = runtime.reload(reloadCommand())
+            assertTrue(rejected is AndroidPlatformVpnServiceNativeRuntimeOutcome.RejectedBeforeDispatch)
+            assertEquals(DESIRED_OWNER, runtime.snapshotOwner())
+            assertThrows(IllegalStateException::class.java, resources.snapshot()::requireCompleteOwner)
+            val result = if (cleanup) runtime.cleanup(cleanupCommand()) else runtime.stop(stopCommand())
+            assertSucceeded(result, null, DESIRED_OWNER)
+            assertNull(runtime.snapshotOwner())
+            assertEquals(listOf("start", "release"), resources.calls)
+        }
+    }
+
+    @Test
+    fun handoffDoesNotPublishANewOwnerOrPoisonARetryAfterReconnection() {
+        val incomplete = runtime(FakeResources(waiting = true))
+        assertTrue(incomplete.start(startCommand()) is AndroidPlatformVpnServiceNativeRuntimeOutcome.Uncertain)
+        val resources = FakeResources()
+        val runtime = runtime(resources)
+        assertSucceeded(runtime.start(startCommand()), DESIRED_OWNER, null)
+        resources.waiting = true
+        assertTrue(runtime.reload(reloadCommand()) is AndroidPlatformVpnServiceNativeRuntimeOutcome.RejectedBeforeDispatch)
+        resources.waiting = false
+        assertSucceeded(runtime.reload(reloadCommand()), RELOADED_OWNER, null)
+        assertEquals(listOf("start", "reload"), resources.calls)
+    }
+
+    @Test
+    fun retainedOwnershipRejectsPartialOrMixedResources() {
+        val retained = fullEvidence(DESIRED_OWNER).copy(networkReady = false, networkHandoffPending = true)
+        assertEquals(DESIRED_OWNER, retained.requireRetainedOwner())
+        for (invalid in listOf(
+            retained.copy(networkMonitorRunning = false),
+            retained.copy(networkReady = true),
+            retained.copy(networkHandoffPending = false),
+            retained.copy(tunGeneration = null),
+            retained.copy(pendingTunGeneration = 2),
+            retained.copy(closingTunGeneration = 1),
+            retained.copy(tunOwner = OTHER_REF),
+            retained.copy(monitorOwner = OTHER_REF),
+            retained.copy(commandOwner = OTHER_REF),
+            retained.copy(selfExcludedFromVpn = true),
+            retained.copy(resourceRevision = 3),
+            emptyEvidence().copy(networkHandoffPending = true),
+        )) {
+            assertThrows(IllegalStateException::class.java, invalid::requireRetainedOwner)
+        }
+    }
+
+    @Test
     fun `five native kinds move only between complete artifact owners`() {
         val resources = FakeResources()
         val runtime = runtime(resources)
@@ -400,6 +458,7 @@ class AndroidPlatformVpnServiceExactOwnerRuntimeTest {
     private class FakeResources(
         var physicalOwner: AndroidTunnelArtifactOwner? = null,
         var partialAfterOperation: Boolean = false,
+        var waiting: Boolean = false,
         var abandonFailure: Throwable? = null,
         var startFailure: Throwable? = null,
     ) : AndroidPlatformVpnServiceExactOwnerResources {
@@ -409,6 +468,9 @@ class AndroidPlatformVpnServiceExactOwnerRuntimeTest {
             val owner = physicalOwner
             if (partialAfterOperation && owner != null) {
                 return fullEvidence(owner).copy(runtimeMonitorActive = false)
+            }
+            if (waiting && owner != null) {
+                return fullEvidence(owner).copy(networkReady = false, networkHandoffPending = true)
             }
             return owner?.let(::fullEvidence) ?: emptyEvidence()
         }

@@ -78,6 +78,36 @@ class HomeViewState {
   CompiledProfilePreview get compiledPreview => workspace.compiledPreview;
   bool get tunnelAuthorityReady =>
       tunnelAuthorityState == TunnelAuthoritySyncState.ready;
+  bool get readingInitialProfiles =>
+      profileHydration.status == ProfileHydrationStatus.catalogLoading ||
+      profileHydration.status == ProfileHydrationStatus.hydrating;
+
+  // Never hide a live session, a failed read, a pending choice, or any
+  // action that needs the user. Later refreshes keep the current workspace.
+  bool get initialHomeRead => route == HomeRoute.home && _initialRead;
+  // Opening a file or switching tabs can expose the header while the
+  // first status read is pending. A real warning still takes precedence.
+  bool get initialTunnelRead => !tunnelAuthorityReady && _initialRead;
+
+  bool get _initialRead =>
+      (recoveringStartup ||
+          (profileHydration.attempt == 0 && readingInitialProfiles)) &&
+      !profileEditor.hasUnsavedChanges &&
+      tunnelStatus.lifecycle.state == TunnelLifecycleStateView.stopped &&
+      !tunnelStartInProgress &&
+      !tunnelStopInProgress &&
+      !tunnelFailureResolutionInProgress &&
+      operation.error == null &&
+      operation.notice == null &&
+      tunnelReadWarning == null &&
+      profileHydration.status != ProfileHydrationStatus.failed &&
+      (workspace.profile != null ||
+          workspace.profiles.isEmpty ||
+          readingInitialProfiles) &&
+      (tunnelAuthorityState == TunnelAuthoritySyncState.unknown ||
+          tunnelAuthorityState == TunnelAuthoritySyncState.syncing ||
+          (tunnelAuthorityReady && readingInitialProfiles));
+
   bool get tunnelMutationBlocked =>
       !tunnelAuthorityReady ||
       recoveringStartup &&

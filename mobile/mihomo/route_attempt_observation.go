@@ -79,7 +79,7 @@ type routeAttemptObservationBuffer struct {
 	ring                              []routeAttemptBufferEntry
 	head, size                        int
 	nextSequence, acknowledgedThrough uint64
-	pending                           *routeAttemptBatch
+	pending                           atomic.Pointer[routeAttemptBatch] // Immutable until exact ACK; readers never take the producer lock.
 	pendingWitnessEntries             []routeAttemptBufferEntry
 	lastAck                           *routeAttemptAcknowledgement
 	retained                          atomic.Int32
@@ -122,12 +122,14 @@ func (b *routeAttemptObservationBuffer) offerWitness(w *tunnel.RouteAttemptObser
 	}
 	var owner *routeAuthorityOwner
 	var dns *dnsCaptureState
-	if w.Authentic() && operations.TryLock() {
-		observed := nativeObservedTargetMatches[w.SourceFacts().MatchReference]
+	// The original tuple is immutable. Look up that exact occurrence, never
+	// the current owner. The consumer validates live ownership independently.
+	if ref := w.SourceFacts().MatchReference; ref != "" && nativeTargetMatchRetention.mu.TryRLock() {
+		observed := nativeTargetMatchRetention.byReference[ref]
+		nativeTargetMatchRetention.mu.RUnlock()
 		if observed != nil && w.MatchesObservedContext(observed.native) {
 			owner, dns = observed.owner, observed.dns
 		}
-		operations.Unlock()
 	}
 	b.offerEntry(w.Facts(), w, owner, dns)
 }
@@ -242,11 +244,17 @@ func checkObservationOwner(owner *routeAuthorityOwner, dns *dnsCaptureState) err
 	if owner == nil || dns == nil || currentRouteAuthorityOwner.Load() != owner {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	if !operations.TryLock() {
+	if !operations.TryRLock() {
 		return appservice.ErrRuntimeOrdinaryObservationBusy
 	}
-	defer operations.Unlock()
-	if currentRouteAuthorityOwner.Load() != owner || dnsCapture != dns || dns.revoked.Load() || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 || owner.RuntimeToken != dnsRuntimeToken {
+	defer operations.RUnlock()
+	return checkObservationOwnerLocked(owner, dns)
+}
+
+// Both callers hold the shared lifecycle lock. Keep the packet callback
+// non-blocking, including during a state transition.
+func checkObservationOwnerLocked(owner *routeAuthorityOwner, dns *dnsCaptureState) error {
+	if owner == nil || dns == nil || currentRouteAuthorityOwner.Load() != owner || dnsCapture != dns || dns.revoked.Load() || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 || owner.RuntimeToken != dnsRuntimeToken {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	if !state.mu.TryRLock() {
@@ -258,13 +266,13 @@ func checkObservationOwner(owner *routeAuthorityOwner, dns *dnsCaptureState) err
 	}
 	return nil
 }
+func (w *RouteAttemptObservationBatchWitness) pendingCurrent() bool {
+	return w != nil && w.self == w && w.buffer != nil && w.pending != nil && w.pending.BufferEpoch == w.facts.BufferEpoch &&
+		w.buffer.epoch == w.facts.BufferEpoch && w.buffer.pending.Load() == w.pending
+}
+
 func (w *RouteAttemptObservationBatchWitness) NativeCurrent() bool {
-	if !w.Authentic() || !w.buffer.mu.TryLock() {
-		return false
-	}
-	current := w.buffer.pending == w.pending && w.buffer.epoch == w.facts.BufferEpoch
-	w.buffer.mu.Unlock()
-	if !current {
+	if !w.pendingCurrent() || len(w.facts.Entries) == 0 {
 		return false
 	}
 	for _, row := range w.facts.Entries {
@@ -272,7 +280,7 @@ func (w *RouteAttemptObservationBatchWitness) NativeCurrent() bool {
 			return false
 		}
 	}
-	return true
+	return w.pendingCurrent()
 }
 
 // The existing pending batch can legitimately mix producers and retired
@@ -283,22 +291,20 @@ func (w *RouteAttemptObservationBatchWitness) rowNativeCurrent(index int) bool {
 }
 
 func (w *RouteAttemptObservationBatchWitness) checkRowNativeCurrent(index int) error {
-	if w == nil || w.self != w || w.buffer == nil || w.pending == nil || index < 0 || index >= len(w.facts.Entries) {
+	if !w.pendingCurrent() || index < 0 || index >= len(w.facts.Entries) {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	if !w.buffer.mu.TryLock() {
-		return appservice.ErrRuntimeOrdinaryObservationBusy
-	}
-	current := w.buffer.pending == w.pending && w.buffer.epoch == w.facts.BufferEpoch
-	w.buffer.mu.Unlock()
-	if !current {
+	row := &w.facts.Entries[index]
+	if !row.witness.NativeCurrent() {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	row := w.facts.Entries[index]
-	if row.witness == nil || !row.witness.Authentic() || !row.witness.NativeCurrent() {
+	if err := checkObservationOwner(row.owner, row.dns); err != nil {
+		return err
+	}
+	if !w.pendingCurrent() {
 		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	return checkObservationOwner(row.owner, row.dns)
+	return nil
 }
 
 func (w *RouteAttemptObservationBatchWitness) rowSourceFacts(index int) (RouteAttemptObservationRowSourceFacts, bool) {
@@ -323,7 +329,7 @@ func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObs
 	defer b.witnessMu.Unlock()
 	b.mu.Lock()
 	facts := b.freezeBatchLocked(limit)
-	pending := b.pending
+	pending := b.pending.Load()
 	if b.pendingWitnessEntries != nil {
 		facts.Entries = b.pendingWitnessEntries
 	}
@@ -336,7 +342,7 @@ func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObs
 		return nil, err
 	}
 	b.mu.Lock()
-	if b.pending != pending {
+	if b.pending.Load() != pending {
 		b.mu.Unlock()
 		return nil, errors.New("ordinary observation pending batch changed")
 	}
@@ -350,12 +356,17 @@ func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObs
 	return w, nil
 }
 
-// The synchronous producer never waits for operations. If only that lookup
+// The synchronous producer never waits for the match index. If that lookup
 // was busy, the consumer can still retain the exact original native match.
 // This fills private custody once in the existing pending batch; it does not
 // change public rows, sequence, token, time or any already captured source.
 func resolvePendingOriginalSources(entries []routeAttemptBufferEntry) ([]routeAttemptBufferEntry, error) {
-	var missing []int
+	type missingSource struct {
+		index int
+		ref   string
+		match *nativeObservedTargetMatch
+	}
+	var missing []missingSource
 	now := time.Now().UnixMilli()
 	for i, row := range entries {
 		if row.owner != nil || row.dns != nil || row.witness == nil || !row.witness.Authentic() {
@@ -367,19 +378,22 @@ func resolvePendingOriginalSources(entries []routeAttemptBufferEntry) ([]routeAt
 		if now >= source.ValidUntilUnixMS || ordinaryObservationSourceReplaced(source.Authority) {
 			continue
 		}
-		missing = append(missing, i)
+		missing = append(missing, missingSource{index: i, ref: source.MatchReference})
 	}
 	if len(missing) == 0 {
 		return nil, nil
 	}
-	if !operations.TryLock() {
+	if !nativeTargetMatchRetention.mu.TryRLock() {
 		return nil, appservice.ErrRuntimeOrdinaryObservationBusy
 	}
-	defer operations.Unlock()
+	for i := range missing {
+		missing[i].match = nativeTargetMatchRetention.byReference[missing[i].ref]
+	}
+	nativeTargetMatchRetention.mu.RUnlock()
 	var enriched []routeAttemptBufferEntry
-	for _, i := range missing {
+	for _, item := range missing {
+		i, original := item.index, item.match
 		row := entries[i]
-		original := nativeObservedTargetMatches[row.witness.SourceFacts().MatchReference]
 		if original != nil && row.witness.MatchesObservedContext(original.native) {
 			if enriched == nil {
 				enriched = slices.Clone(entries)
@@ -431,7 +445,7 @@ func (b *routeAttemptObservationBuffer) statusLocked() routeAttemptBufferStatus 
 	dropped := routeAttemptLoss{Capacity: b.droppedCapacity.Load(), Contended: b.droppedContended.Load(), Invalid: b.droppedInvalid.Load(), SequenceExhausted: b.droppedExhausted.Load()}
 	// Producers increment offered first. Read it last so a concurrent TryLock
 	// rejection cannot make this snapshot report more drops than offers.
-	return routeAttemptBufferStatus{BufferEpoch: b.epoch, Capacity: len(b.ring), MaxBatchBytes: routeAttemptBatchByteLimit, Retained: b.size, AcknowledgedThrough: b.acknowledgedThrough, LastSequence: b.nextSequence, Offered: b.offered.Load(), Dropped: dropped, PendingBatch: b.pending != nil, EvidenceKind: "adapter_transport_facts_only"}
+	return routeAttemptBufferStatus{BufferEpoch: b.epoch, Capacity: len(b.ring), MaxBatchBytes: routeAttemptBatchByteLimit, Retained: b.size, AcknowledgedThrough: b.acknowledgedThrough, LastSequence: b.nextSequence, Offered: b.offered.Load(), Dropped: dropped, PendingBatch: b.pending.Load() != nil, EvidenceKind: "adapter_transport_facts_only"}
 }
 
 func cloneRouteAttemptBatch(batch routeAttemptBatch) routeAttemptBatch {
@@ -458,8 +472,8 @@ func (b *routeAttemptObservationBuffer) read(limit int) (routeAttemptBatch, erro
 }
 
 func (b *routeAttemptObservationBuffer) freezeBatchLocked(limit int) routeAttemptBatch {
-	if b.pending != nil {
-		return *b.pending
+	if pending := b.pending.Load(); pending != nil {
+		return *pending
 	}
 	batch := routeAttemptBatch{BufferEpoch: b.epoch, Entries: []routeAttemptBufferEntry{}, Status: b.statusLocked()}
 	if b.size == 0 {
@@ -482,7 +496,7 @@ func (b *routeAttemptObservationBuffer) freezeBatchLocked(limit int) routeAttemp
 	batch.LastSequence = batch.Entries[len(batch.Entries)-1].Sequence
 	batch.BatchToken = b.epoch + ":" + strconv.FormatUint(batch.FirstSequence, 10) + ":" + strconv.FormatUint(batch.LastSequence, 10)
 	batch.Status.PendingBatch = true
-	b.pending = &batch
+	b.pending.Store(&batch)
 	return batch
 }
 
@@ -495,11 +509,12 @@ func (b *routeAttemptObservationBuffer) ack(ack routeAttemptAcknowledgement) (ro
 	if b.lastAck != nil && *b.lastAck == ack {
 		return routeAttemptAckResult{BufferEpoch: b.epoch, AcknowledgedThrough: ack.LastSequence, Replayed: true}, nil
 	}
-	if b.pending == nil || b.pending.BatchToken != ack.BatchToken || b.pending.LastSequence != ack.LastSequence {
+	pending := b.pending.Load()
+	if pending == nil || pending.BatchToken != ack.BatchToken || pending.LastSequence != ack.LastSequence {
 		return routeAttemptAckResult{}, errors.New("route attempt acknowledgement does not match pending batch")
 	}
-	count := len(b.pending.Entries)
-	if count > b.size || b.ring[b.head].Sequence != b.pending.FirstSequence {
+	count := len(pending.Entries)
+	if count > b.size || b.ring[b.head].Sequence != pending.FirstSequence {
 		return routeAttemptAckResult{}, errors.New("route attempt retained batch invariant failed")
 	}
 	for index := 0; index < count; index++ {
@@ -509,7 +524,7 @@ func (b *routeAttemptObservationBuffer) ack(ack routeAttemptAcknowledgement) (ro
 	b.size -= count
 	b.retained.Store(int32(b.size))
 	b.acknowledgedThrough = ack.LastSequence
-	b.pending = nil
+	b.pending.Store(nil)
 	b.pendingWitnessEntries = nil
 	copyAck := ack
 	b.lastAck = &copyAck

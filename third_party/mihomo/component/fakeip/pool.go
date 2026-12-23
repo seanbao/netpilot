@@ -12,17 +12,12 @@ import (
 	"go4.org/netipx"
 )
 
-const (
-	offsetKey = "key-offset-fake-ip"
-	cycleKey  = "key-cycle-fake-ip"
-)
+var ErrEmptyFakeIPHost = errors.New("fake-ip host is empty")
 
 type store interface {
 	GetByHost(host string) (netip.Addr, bool)
-	PutByHost(host string, ip netip.Addr)
+	Bind(host string, ip netip.Addr) error
 	GetByIP(ip netip.Addr) (string, bool)
-	PutByIP(ip netip.Addr, host string)
-	DelByIP(ip netip.Addr)
 	Exist(ip netip.Addr) bool
 	CloneTo(store)
 	FlushFakeIP() error
@@ -34,17 +29,18 @@ type Pool struct {
 	first             netip.Addr
 	last              netip.Addr
 	offset            netip.Addr
-	cycle             bool
+	publishing        netip.Addr
+	published         chan struct{}
 	mux               sync.Mutex
 	ipnet             netip.Prefix
 	store             store
 	mappingRecords    map[netip.Addr]*mappingRecord
 	mappingGeneration uint64
-	pinnedByIP        map[netip.Addr]*mappingRecord
-	pinnedByHost      map[string]*mappingRecord
-	inheritedPins     map[netip.Addr]*mappingRecord
-	pinReferences     atomic.Uint32
-	custodyRetired    bool // Successful owner transfer forbids new old-owner custody, not reads/Release.
+	pinnedByIP        map[netip.Addr]*mappingReservation
+	pinnedByHost      map[string]*mappingReservation
+	heldMappings      sync.Map       // netip.Addr -> *mappingRecord, bounded by pinnedByIP
+	pinReferences     *atomic.Uint32 // Shared by the succession of allocators, never reset by a replacement.
+	custodyRetired    atomic.Bool    // Successful owner transfer forbids new old-owner custody, not reads/Release.
 }
 
 // Lookup return a fake ip with host
@@ -56,39 +52,93 @@ func (p *Pool) Lookup(host string) netip.Addr {
 // DNS callers use the typed error; legacy Lookup never returns another host's
 // pinned address or loops forever when the usable address space is occupied.
 func (p *Pool) TryLookup(host string) (netip.Addr, error) {
+	if strings.Trim(host, ".") == "" {
+		return netip.Addr{}, ErrEmptyFakeIPHost
+	}
+	host = strings.ToLower(host)
 	p.mux.Lock()
 	defer p.mux.Unlock()
-	p.pruneReleasedPinsLocked()
-
-	// RFC4343: DNS Case Insensitive, we SHOULD return result with all cases.
-	host = strings.ToLower(host)
-	if r := p.pinnedByHost[host]; r != nil {
-		return r.ip, nil
-	}
-	for _, r := range p.inheritedPins {
-		if r.host == host {
+	for {
+		if r := p.pinnedByHost[host]; r != nil && r.refs.Load() != 0 {
 			return r.ip, nil
 		}
-	}
-	if ip, exist := p.store.GetByHost(host); exist {
-		if r := p.occupiedMappingLocked(ip); r == nil || r.host == host {
-			return ip, nil
+		if ip, exist := p.store.GetByHost(host); exist && p.usable(ip) && ip != p.publishing {
+			if r := p.occupiedMappingLocked(ip); r == nil || r.host == host {
+				return ip, nil
+			}
 		}
+		// A writer commits outside this lock. Hits on a different
+		// address keep flowing. Recheck colliding addresses and misses
+		// after publication so a second writer never races the cursor.
+		done := p.published
+		if done == nil {
+			break
+		}
+		p.mux.Unlock()
+		<-done
+		p.mux.Lock()
 	}
-
-	ip := p.get(host)
+	// After a successful owner transfer the old resolver may still read
+	// existing answers, but must not rewrite the successor's shared cache.
+	if p.custodyRetired.Load() {
+		return netip.Addr{}, ErrMappingChanged
+	}
+	ip := p.nextAvailable()
 	if !ip.IsValid() {
 		return netip.Addr{}, ErrFakeIPSpaceExhausted
 	}
-	p.store.PutByHost(host, ip)
+	if err := p.bindLocked(host, ip); err != nil {
+		return netip.Addr{}, err
+	}
+	p.forgetUnpinnedObservationLocked(ip)
+	p.offset = ip
 	return ip, nil
+}
+
+func (p *Pool) usable(ip netip.Addr) bool {
+	return ip.IsValid() && p.ipnet.Contains(ip) && !ip.Less(p.first) && ip.Less(p.last)
+}
+
+// Wait only for a colliding lookup or another writer. Private mapping
+// observations never wait: they reject the pending address and may still
+// confirm other connections while a persistent update is in progress.
+func (p *Pool) lockSettled(ip netip.Addr) {
+	for {
+		p.mux.Lock()
+		done := p.published
+		if done == nil || ip.IsValid() && ip != p.publishing {
+			return
+		}
+		p.mux.Unlock()
+		<-done
+	}
+}
+
+func (p *Pool) bindLocked(host string, ip netip.Addr) error {
+	disk, ok := p.store.(*cachefileStore)
+	if !ok {
+		return p.store.Bind(host, ip)
+	}
+	p.publishing, p.published = ip, make(chan struct{})
+	p.mux.Unlock()
+	defer func() {
+		p.mux.Lock()
+		close(p.published)
+		p.publishing, p.published = netip.Addr{}, nil
+	}()
+	return disk.Bind(host, ip)
 }
 
 // LookBack return host with the fake ip
 func (p *Pool) LookBack(ip netip.Addr) (string, bool) {
-	p.mux.Lock()
+	if r := p.heldMapping(ip); r != nil {
+		return r.host, true
+	}
+	p.lockSettled(ip)
 	defer p.mux.Unlock()
-	p.pruneReleasedPinsLocked()
+	if !p.usable(ip) {
+		return "", false
+	}
 	if r := p.occupiedMappingLocked(ip); r != nil {
 		return r.host, true
 	}
@@ -96,18 +146,20 @@ func (p *Pool) LookBack(ip netip.Addr) (string, bool) {
 	return p.store.GetByIP(ip)
 }
 
-// LookBackVerified checks both directions under the pool lock without creating
+// LookBackVerified checks held occupancy or both cache directions without creating
 // a mapping. The result describes this lookup only: pool entries have no TTL
 // and may be recycled or evicted immediately afterwards.
 func (p *Pool) LookBackVerified(ip netip.Addr) (host, confidence string) {
-	p.mux.Lock()
+	if r := p.heldMapping(ip); r != nil {
+		return r.host, "current_mapping"
+	}
+	p.lockSettled(ip)
 	defer p.mux.Unlock()
 	return p.lookBackVerifiedLocked(ip)
 }
 
 func (p *Pool) lookBackVerifiedLocked(ip netip.Addr) (host, confidence string) {
-	p.pruneReleasedPinsLocked()
-	if !p.ipnet.Contains(ip) || ip == p.gateway || ip == p.last {
+	if !p.usable(ip) || p.publishing == ip {
 		return "", "missing"
 	}
 	if r := p.occupiedMappingLocked(ip); r != nil {
@@ -116,6 +168,11 @@ func (p *Pool) lookBackVerifiedLocked(ip netip.Addr) (host, confidence string) {
 	host, exists := p.store.GetByIP(ip)
 	if !exists || host == "" {
 		return "", "missing"
+	}
+	// Persistent reverse reads already join both keys in one bbolt
+	// snapshot. A second transaction could observe a different version.
+	if _, durable := p.store.(*cachefileStore); durable {
+		return host, "current_mapping"
 	}
 	forward, exists := p.store.GetByHost(host)
 	if !exists || forward != ip {
@@ -126,9 +183,14 @@ func (p *Pool) lookBackVerifiedLocked(ip netip.Addr) (host, confidence string) {
 
 // Exist returns if given ip exists in fake-ip pool
 func (p *Pool) Exist(ip netip.Addr) bool {
-	p.mux.Lock()
+	if p.heldMapping(ip) != nil {
+		return true
+	}
+	p.lockSettled(ip)
 	defer p.mux.Unlock()
-	p.pruneReleasedPinsLocked()
+	if !p.usable(ip) {
+		return false
+	}
 	if p.occupiedMappingLocked(ip) != nil {
 		return true
 	}
@@ -168,108 +230,85 @@ func (p *Pool) TryCloneFrom(o *Pool) error {
 	// pin admission on either pool fails promptly while this copy is active.
 	mappingCloneMu.Lock()
 	defer mappingCloneMu.Unlock()
-	o.mux.Lock()
+	o.lockSettled(netip.Addr{})
 	defer o.mux.Unlock()
-	p.mux.Lock()
+	p.lockSettled(netip.Addr{})
 	defer p.mux.Unlock()
-	o.pruneReleasedPinsLocked()
-	occupancy := make(map[netip.Addr]*mappingRecord, len(o.pinnedByIP)+len(o.inheritedPins))
-	for ip, r := range o.inheritedPins {
-		occupancy[ip] = r
-	}
-	for ip, r := range o.pinnedByIP {
-		occupancy[ip] = r
-	}
-	p.pruneReleasedPinsLocked()
-	if p.pinReferences.Load() != 0 || len(p.inheritedPins) != 0 {
+	if p.custodyRetired.Load() || o.custodyRetired.Load() || p.pinReferences.Load() != 0 {
 		return ErrMappingChanged
 	}
-	if len(occupancy) > MaxMappingPinReferences {
+	o.pruneReleasedPinsLocked()
+	if len(o.pinnedByIP) > MaxMappingPinReferences {
 		return ErrMappingPinCapacity
 	}
-	o.store.CloneTo(p.store)
-	for ip, r := range p.mappingRecords {
-		if r.refs.Load() == 0 {
-			delete(p.mappingRecords, ip)
+	if o.ipnet.Masked() == p.ipnet.Masked() {
+		o.store.CloneTo(p.store)
+		if p.usable(o.offset) {
+			p.offset = o.offset
 		}
 	}
-	p.pruneReleasedPinsLocked()
-	if p.inheritedPins == nil {
-		p.inheritedPins = make(map[netip.Addr]*mappingRecord)
-	}
-	for ip, r := range occupancy {
-		if r.refs.Load() > 0 && p.ipnet.Contains(ip) && p.pinnedByIP[ip] == nil && len(p.inheritedPins) < MaxMappingPinReferences {
-			p.inheritedPins[ip] = r
+	// Never share the indexes or an observation token. Pins keep
+	// only a reservation and the common atomic capacity counter.
+	p.mappingRecords, p.pinnedByIP, p.pinnedByHost = nil, nil, nil
+	p.heldMappings.Range(func(ip, _ any) bool {
+		p.heldMappings.Delete(ip)
+		return true
+	})
+	p.pinReferences = o.pinReferences
+	for _, slot := range o.pinnedByIP {
+		if slot.refs.Load() > 0 {
+			p.indexReservationLocked(slot)
 		}
 	}
 	// Commit the transfer before releasing either pool lock. A packet whose
 	// old mapper is still installed cannot admit an uncopied later pin in the
 	// CloneFrom -> mapper-swap interval. Existing old pins/reads remain valid.
-	o.custodyRetired = true
+	o.custodyRetired.Store(true)
 	return nil
 }
 
-func (p *Pool) get(host string) netip.Addr {
-	// At most pinned-count+1 candidates: no address-space-sized scan, even
-	// for IPv6; if a small space is all pinned the typed caller fails closed.
-	for scanned := 0; scanned <= len(p.pinnedByIP)+len(p.inheritedPins); scanned++ {
-		p.offset = p.offset.Next()
-		if !p.offset.Less(p.last) {
-			p.cycle = true
-			p.offset = p.first
+func (p *Pool) nextAvailable() netip.Addr {
+	// At most pinned-count+1 candidates, even in a large IPv6 range.
+	offset := p.offset
+	for scanned := 0; scanned <= len(p.pinnedByIP); scanned++ {
+		offset = offset.Next()
+		if !offset.Less(p.last) {
+			offset = p.first
 		}
-		if p.occupiedMappingLocked(p.offset) != nil {
-			continue
+		if p.occupiedMappingLocked(offset) == nil {
+			return offset
 		}
-		p.forgetUnpinnedObservationLocked(p.offset)
-		if p.cycle || p.store.Exist(p.offset) {
-			p.store.DelByIP(p.offset)
-		}
-		p.store.PutByIP(p.offset, host)
-		return p.offset
 	}
 	return netip.Addr{}
 }
 
 func (p *Pool) FlushFakeIP() error {
-	p.mux.Lock()
+	p.lockSettled(netip.Addr{})
 	defer p.mux.Unlock()
+	if p.custodyRetired.Load() {
+		return ErrMappingChanged
+	}
 	err := p.store.FlushFakeIP()
 	if err == nil {
+		p.pruneReleasedPinsLocked()
 		for ip, r := range p.mappingRecords {
 			if r.refs.Load() == 0 {
 				delete(p.mappingRecords, ip)
 			}
 		}
-		p.cycle = false
 		p.offset = p.first.Prev()
 	}
 	return err
 }
 
-func (p *Pool) StoreState() {
-	if s, ok := p.store.(*cachefileStore); ok {
-		s.PutByHost(offsetKey, p.offset)
-		if p.cycle {
-			s.PutByHost(cycleKey, p.offset)
-		}
-	}
-}
+// Kept for the resolver shutdown hook. Every persistent Bind already
+// committed the cursor, including when shutdown never ran.
+func (p *Pool) StoreState() {}
 
 func (p *Pool) restoreState() {
 	if s, ok := p.store.(*cachefileStore); ok {
-		if _, exist := s.GetByHost(cycleKey); exist {
-			p.cycle = true
-		}
-
-		if offset, exist := s.GetByHost(offsetKey); exist {
-			if p.ipnet.Contains(offset) {
-				p.offset = offset
-			} else {
-				_ = p.FlushFakeIP()
-			}
-		} else if s.Exist(p.first) {
-			_ = p.FlushFakeIP()
+		if offset := s.cache.Offset(p.ipnet); p.usable(offset) {
+			p.offset = offset
 		}
 	}
 }
@@ -300,12 +339,12 @@ func New(options Options) (*Pool, error) {
 	}
 
 	pool := &Pool{
-		gateway: gateway,
-		first:   first,
-		last:    last,
-		offset:  first.Prev(),
-		cycle:   false,
-		ipnet:   options.IPNet,
+		pinReferences: new(atomic.Uint32),
+		gateway:       gateway,
+		first:         first,
+		last:          last,
+		offset:        first.Prev(),
+		ipnet:         options.IPNet,
 	}
 	if options.Persistence {
 		pool.store = newCachefileStore(cachefile.Cache(), options.IPNet)

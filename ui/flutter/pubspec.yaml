@@ -1,7 +1,7 @@
 name: netpilot
 description: Preview Android app for explainable local network path selection and diagnostics.
 publish_to: "none"
-version: 0.1.2+2
+version: 0.1.3-rc.47+6370
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

@@ -215,6 +215,45 @@ class AndroidTunnelStatusProjectorTest {
     }
 
     @Test
+    fun `released startup failure keeps only an exact network reason without reactivating the session`() {
+        fun stopped(detail: String) = project(
+            tunnelControlStateFixture(
+                phase = AndroidTunnelSessionPhase.Stopped,
+                runtimeApply = AndroidRuntimeApplyOutcome.failed(
+                    targetCoreStateVersion = testCoreStateVersion(20),
+                    appliedCoreStateVersion = null,
+                    error = detail,
+                    recoveryRequired = false,
+                ),
+                artifactPhase = AndroidTunnelArtifactLifecyclePhase.Failed,
+            ),
+        ).lifecycle
+
+        val prefix = "native operation failed after dispatch: "
+        val observed = "no complete physical underlay became ready within 39999 ms (UNVALIDATED)"
+        for (reason in AndroidPhysicalNetworkInvalidationReason.entries) {
+            val timeout = AndroidBootstrapNetworkTimeout(39_999L, reason)
+            val value = stopped(prefix + timeout.message)
+            assertEquals(TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED, value.state)
+            assertFalse(value.artifactApply.recoveryRequired)
+            assertEquals(mapOf("vpn_start_network" to reason.name), value.failure.metadataMap)
+            assertEquals(value.failure, value.artifactApply.failure)
+        }
+        assertEquals("UNVALIDATED", stopped(prefix + observed).failure.metadataMap["vpn_start_network"])
+        val provider = "configuration provider unavailable"
+        val failed = stopped(prefix + provider)
+        assertEquals(mapOf("vpn_start_config" to "PROVIDERS_UNAVAILABLE"), failed.failure.metadataMap)
+        assertEquals(failed.failure, failed.artifactApply.failure)
+        for (text in listOf(provider, prefix + provider + " extra", prefix + "invalid provider")) {
+            assertTrue(stopped(text).failure.metadataMap.isEmpty())
+        }
+        for (detail in listOf(observed, prefix + "UNVALIDATED", prefix + observed + " via node",
+            prefix + observed.replace("UNVALIDATED", "OTHER"), "cancelled")) {
+            assertTrue(stopped(detail).failure.metadataMap.isEmpty())
+        }
+    }
+
+    @Test
     fun `pending permission publishes its exact prepared artifact as desired`() {
         val version = testCoreStateVersion(21)
         val owner = artifactOwner(version)

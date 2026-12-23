@@ -358,6 +358,7 @@ class UiPreferencesView {
     required this.smartRouting,
     required this.generation,
     this.quickSettingsHintAcknowledged = false,
+    this.startupSelfTestDisabled = false,
     this.profileIntroductionSha256 = '',
   });
 
@@ -365,6 +366,7 @@ class UiPreferencesView {
   final bool smartRouting;
   final int generation;
   final bool quickSettingsHintAcknowledged;
+  final bool startupSelfTestDisabled;
   final String profileIntroductionSha256;
 }
 

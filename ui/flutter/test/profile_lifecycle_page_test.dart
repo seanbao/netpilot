@@ -1938,9 +1938,9 @@ void main() {
     expect(command.profileId, 'profile-a');
     expect(
         find.textContaining('Restore 10 access repair inputs'), findsOneWidget);
-    expect(
-        find.textContaining('Restoring pauses active enhancement permissions'),
+    expect(find.textContaining('Restoring pauses active rerouting permissions'),
         findsOneWidget);
+    expect(find.textContaining('Setup → Smart routing'), findsOneWidget);
     await tester.tap(find.text('Apply'));
     await _frame(tester);
     expect(h.client.applies.single.$1, same(command));
@@ -2681,8 +2681,13 @@ void main() {
         expect(h.client.previews.single.kind, ProfileUpdateKindView.yaml);
         expect(
             find.textContaining(language == AppLanguage.zh
-                ? '范围已变化的增强授权将暂停'
-                : 'The update pauses routing permissions'),
+                ? '范围已变化的换线授权将暂停'
+                : 'The update pauses rerouting permissions'),
+            suspended ? findsOneWidget : findsNothing);
+        expect(
+            find.textContaining(language == AppLanguage.zh
+                ? '配置 → 智能选路'
+                : 'Setup → Smart routing'),
             suspended ? findsOneWidget : findsNothing);
         expect(h.client.applies, isEmpty);
       });
@@ -3298,8 +3303,8 @@ void main() {
       await _frame(tester);
       expect(
           find.textContaining(language == AppLanguage.zh
-              ? '历史增强来源仅作为待审阅记录保留'
-              : 'Historical enhancement records are retained for review'),
+              ? '原换线授权仅供审阅'
+              : 'Previous rerouting permissions are for review only'),
           findsOneWidget);
       expect(
           find.textContaining(language == AppLanguage.zh
@@ -3308,13 +3313,13 @@ void main() {
           findsOneWidget);
       expect(
           find.textContaining(language == AppLanguage.zh
-              ? '先到规则页明确结束此配置的待审阅状态'
-              : 'first explicitly end its local pending review in Rules'),
+              ? '新配置的「换线授权」中点「结束待审阅」'
+              : 'In the new profile, open Rerouting permissions and select End pending review'),
           findsOneWidget);
       expect(
           find.textContaining(language == AppLanguage.zh
               ? '撤销历史会保留，来源配置的授权不受影响'
-              : 'Revocation history is retained and source-configuration permissions are unaffected'),
+              : 'Revocation history and permissions in the source profile stay unchanged'),
           findsOneWidget);
       expect(find.text('restored_enhancement_inputs_require_review'),
           findsNothing);

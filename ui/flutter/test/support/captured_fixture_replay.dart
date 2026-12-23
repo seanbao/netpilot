@@ -60,8 +60,12 @@ import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 // decoded bodies, and no historical replay can invoke OP167.
 const capturedFixtureFingerprint =
     'sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46';
+// 3677 to d71f adds OP123 batch and display-only route evidence. Stripping
+// these fields, message and enum recovers the previous descriptor exactly.
+// c938 to f9c3 adds only the direct address-family explanation.
+// No captured request, response or operation closure is rewritten.
 const _targetFingerprint =
-    'sha256:367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08';
+    'sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1';
 const _root = 'android/app/src/test/resources';
 const _bindings = <String, (String, Set<String>)>{
   'ordinary_datagram_six_current': (

@@ -200,13 +200,35 @@ func (s *stateStore) ensureGenerationAvailableLocked() error {
 	return err
 }
 
-func (s *stateStore) commitMutationLocked(before stateFile) error {
+// commitRuntimeEvidenceLocked publishes a detached observation partition.
+// Callers hold the state writer and the runtime-evidence guard. No profile,
+// authorization, policy or membership can change in this transaction.
+// The detached candidate shares all unchanged fields with the predecessor.
+// Unlike periodic telemetry, a native receipt always waits for this commit.
+func (s *stateStore) commitRuntimeEvidenceLocked(before stateFile, updates ...interactionRow) error {
+	if s.backend != nil {
+		if err := s.takeRuntimeSaveErrorLocked(); err != nil {
+			s.state = before
+			return err
+		}
+		return s.commitMutationLocked(before, updates...)
+	}
+	version, err := s.nextVersionLocked()
+	if err != nil {
+		s.state = before
+		return err
+	}
+	s.setVersionLocked(version)
+	return nil
+}
+
+func (s *stateStore) commitMutationLocked(before stateFile, updates ...interactionRow) error {
 	// Candidate construction/validation is not publication. Close an old
 	// allocating head only for an actual compact authority delta before I/O;
 	// telemetry/cache-only writes leave the committed permission head usable.
 	authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
 	defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
-	err := s.saveLockedFrom(&before)
+	err := s.saveLockedFrom(&before, updates...)
 	if err != nil && !persistenceWasInstalled(err) {
 		s.state = before
 	}
@@ -225,6 +247,7 @@ func (s *stateStore) takeRuntimeSaveErrorLocked() error {
 
 func cloneStateFile(state stateFile) stateFile {
 	clone := cloneStateFileForRuntimeMutation(state)
+	clone.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache)
 	for id, rows := range clone.Observations {
 		clone.Observations[id] = cloneRuntimeObservations(rows)
 	}
@@ -273,11 +296,12 @@ func cloneStateFile(state stateFile) stateFile {
 }
 
 // Runtime reporters replace whole observation slices and only read business
-// and journal state. Copy the map of slices and isolate the mutable telemetry.
+// and journal state. Scoped evidence is replaced as a complete immutable
+// container, including on profile removal. Preserve its exact pointer so a
+// telemetry batch neither clones nor compares all targets on every report.
 func cloneStateFileForRuntimeMutation(state stateFile) stateFile {
 	clone := state
 	clone.Observations = cloneStateMap(state.Observations)
-	clone.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache)
 	clone.RuntimePersistentRepairs = cloneRuntimePersistentRepairs(state.RuntimePersistentRepairs)
 	clone.RuntimeTemporaryTargetRoutes = cloneRuntimeTemporaryTargetRoutes(state.RuntimeTemporaryTargetRoutes)
 	clone.RuntimeTargetLearning = cloneRuntimeTargetLearning(state.RuntimeTargetLearning)
@@ -379,12 +403,19 @@ func cloneRuntimeObservations(observations []model.RuntimeObservation) []model.R
 		return nil
 	}
 	clone := cloneStateSlice(observations)
-	for index := range clone {
-		clone[index].Chain = cloneStateSlice(observations[index].Chain)
-		clone[index].Provenance = cloneRuntimeEvidenceProvenance(observations[index].Provenance)
-		clone[index].Transfer = model.CloneRuntimeTransferObservation(observations[index].Transfer)
-	}
+	detachRuntimeObservationFields(clone)
 	return clone
+}
+
+// The caller owns the outer slice, but its nested fields may still belong
+// to the committed history or to the live table.
+func detachRuntimeObservationFields(observations []model.RuntimeObservation) {
+	for i := range observations {
+		o := &observations[i]
+		o.Chain = cloneStateSlice(o.Chain)
+		o.Provenance = cloneRuntimeEvidenceProvenance(o.Provenance)
+		o.Transfer = model.CloneRuntimeTransferObservation(o.Transfer)
+	}
 }
 
 func cloneRuntimeChanges(changes []model.RuntimeChange) []model.RuntimeChange {

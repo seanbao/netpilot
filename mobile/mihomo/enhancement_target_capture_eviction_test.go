@@ -112,3 +112,6 @@ func BenchmarkNativeTargetCaptureEviction256(b *testing.B) {
 		})
 	}
 }
+
+// Direct index access is confined to tests holding the lifecycle writer lock.
+var nativeObservedTargetMatches = nativeTargetMatchRetention.byReference

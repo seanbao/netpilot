@@ -27,6 +27,7 @@ type runtimeEnhancementAuthority struct {
 }
 
 type runtimeEnhancementAuthorityHead struct {
+	repairs                                             *runtimeRepairAuthority
 	version                                             model.StateVersion
 	lifecycle                                           stateLifecycle
 	durabilityUncertain                                 bool
@@ -353,6 +354,7 @@ func buildRuntimeEnhancementAuthorityHeadForStateLocked(store *stateStore, state
 	profiles := map[string]bool{}
 	if h.catalogProfileID != "" {
 		profiles[h.catalogProfileID] = true
+		h.repairs = committedRepairAuthority(state, h.catalogProfileID, h.version.Lineage)
 	}
 	for id, anchor := range store.enhancementGrantCommitted {
 		if len(anchor.Roots) > maxEnhancementRuntimeRoots {
@@ -362,14 +364,23 @@ func buildRuntimeEnhancementAuthorityHeadForStateLocked(store *stateStore, state
 		anchor.Roots = slices.Clone(anchor.Roots)
 		h.anchors[id] = anchor
 		profiles[anchor.ProfileID] = true
-		if state.EnhancementGrants != nil {
-			for _, slot := range state.EnhancementGrants.Slots {
-				if slot.Record == nil || slot.Record.ID != id || slot.State != model.EnhancementGrantActive {
-					continue
-				}
-				h.slots[id] = runtimeEnhancementAuthoritySlot{profileID: slot.ProfileID, scopeHash: slot.ScopeSHA256, slotRevision: slot.Revision, recordID: slot.Record.ID,
-					recordRevision: slot.Record.Revision, recordIdentity: slot.Record.IdentitySHA256, source: slot.Record.Source, expires: slot.Record.ExpiresAtUnixMS}
+	}
+	// Scan the slots once per publication, not once per committed record.
+	if state.EnhancementGrants != nil && len(h.anchors) > 0 {
+		for _, slot := range state.EnhancementGrants.Slots {
+			if slot.Record == nil || slot.State != model.EnhancementGrantActive {
+				continue
 			}
+			id := slot.Record.ID
+			if _, active := h.anchors[id]; !active {
+				continue
+			}
+			if _, duplicate := h.slots[id]; duplicate {
+				h.shapeValid = false
+				return h
+			}
+			h.slots[id] = runtimeEnhancementAuthoritySlot{profileID: slot.ProfileID, scopeHash: slot.ScopeSHA256, slotRevision: slot.Revision, recordID: id,
+				recordRevision: slot.Record.Revision, recordIdentity: slot.Record.IdentitySHA256, source: slot.Record.Source, expires: slot.Record.ExpiresAtUnixMS}
 		}
 	}
 	if len(profiles) > maxEnhancementGrantCurrent+1 {

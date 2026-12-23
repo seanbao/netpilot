@@ -4,7 +4,8 @@ package mihomo
 // descriptor and listener tests remain in their platform-constrained file.
 type testPlatform struct{}
 
-func (testPlatform) ProtectSocket(int32) bool { return true }
+func (testPlatform) ProtectSocket(int32) bool                     { return true }
+func (testPlatform) BackgroundHandshakeAllowed(int64, int64) bool { return false }
 
 func (testPlatform) ResolveConnectionOwner(int32, string, int32, string, int32) *ConnectionOwner {
 	return nil

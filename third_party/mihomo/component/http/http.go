@@ -12,6 +12,7 @@ import (
 
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inner"
@@ -111,6 +112,9 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
 		TLSClientConfig: tlsConfig,
 	}
 
+	if bootstrap != nil && opt.dialer != nil && method == http.MethodGet && body == nil && urlRes.Scheme == "https" {
+		proxydialer.BindBootstrapHTTPS(requestCtx, transport, opt.dialer)
+	}
 	client := http.Client{Transport: transport}
 	response, err := client.Do(req)
 	return response, redactHTTPError(err)

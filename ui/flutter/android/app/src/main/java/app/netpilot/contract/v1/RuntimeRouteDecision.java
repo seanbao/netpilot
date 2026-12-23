@@ -224,6 +224,380 @@ public  final class RuntimeRouteDecision extends
     
   }
 
+  public static final int SELECTION_BASIS_FIELD_NUMBER = 5;
+  private int selectionBasis_;
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @return The enum numeric value on the wire for selectionBasis.
+   */
+  @java.lang.Override
+  public int getSelectionBasisValue() {
+    return selectionBasis_;
+  }
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @return The selectionBasis.
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeRouteSelectionBasis getSelectionBasis() {
+    app.netpilot.contract.v1.RuntimeRouteSelectionBasis result = app.netpilot.contract.v1.RuntimeRouteSelectionBasis.forNumber(selectionBasis_);
+    return result == null ? app.netpilot.contract.v1.RuntimeRouteSelectionBasis.UNRECOGNIZED : result;
+  }
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @param value The enum numeric value on the wire for selectionBasis to set.
+   */
+  private void setSelectionBasisValue(int value) {
+      selectionBasis_ = value;
+  }
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @param value The selectionBasis to set.
+   */
+  private void setSelectionBasis(app.netpilot.contract.v1.RuntimeRouteSelectionBasis value) {
+    selectionBasis_ = value.getNumber();
+    
+  }
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   */
+  private void clearSelectionBasis() {
+    
+    selectionBasis_ = 0;
+  }
+
+  public static final int CANDIDATE_COUNT_FIELD_NUMBER = 6;
+  private int candidateCount_;
+  /**
+   * <code>uint32 candidate_count = 6;</code>
+   * @return The candidateCount.
+   */
+  @java.lang.Override
+  public int getCandidateCount() {
+    return candidateCount_;
+  }
+  /**
+   * <code>uint32 candidate_count = 6;</code>
+   * @param value The candidateCount to set.
+   */
+  private void setCandidateCount(int value) {
+    
+    candidateCount_ = value;
+  }
+  /**
+   * <code>uint32 candidate_count = 6;</code>
+   */
+  private void clearCandidateCount() {
+    
+    candidateCount_ = 0;
+  }
+
+  public static final int DIRECT_CANDIDATE_FIELD_NUMBER = 7;
+  private boolean directCandidate_;
+  /**
+   * <code>bool direct_candidate = 7;</code>
+   * @return The directCandidate.
+   */
+  @java.lang.Override
+  public boolean getDirectCandidate() {
+    return directCandidate_;
+  }
+  /**
+   * <code>bool direct_candidate = 7;</code>
+   * @param value The directCandidate to set.
+   */
+  private void setDirectCandidate(boolean value) {
+    
+    directCandidate_ = value;
+  }
+  /**
+   * <code>bool direct_candidate = 7;</code>
+   */
+  private void clearDirectCandidate() {
+    
+    directCandidate_ = false;
+  }
+
+  public static final int DIRECT_RACED_FIELD_NUMBER = 8;
+  private boolean directRaced_;
+  /**
+   * <code>bool direct_raced = 8;</code>
+   * @return The directRaced.
+   */
+  @java.lang.Override
+  public boolean getDirectRaced() {
+    return directRaced_;
+  }
+  /**
+   * <code>bool direct_raced = 8;</code>
+   * @param value The directRaced to set.
+   */
+  private void setDirectRaced(boolean value) {
+    
+    directRaced_ = value;
+  }
+  /**
+   * <code>bool direct_raced = 8;</code>
+   */
+  private void clearDirectRaced() {
+    
+    directRaced_ = false;
+  }
+
+  public static final int SERVER_HELLO_US_FIELD_NUMBER = 9;
+  private long serverHelloUs_;
+  /**
+   * <pre>
+   * Winner only. Zero means no timing. No result for the losing path is implied.
+   * </pre>
+   *
+   * <code>uint64 server_hello_us = 9;</code>
+   * @return The serverHelloUs.
+   */
+  @java.lang.Override
+  public long getServerHelloUs() {
+    return serverHelloUs_;
+  }
+  /**
+   * <pre>
+   * Winner only. Zero means no timing. No result for the losing path is implied.
+   * </pre>
+   *
+   * <code>uint64 server_hello_us = 9;</code>
+   * @param value The serverHelloUs to set.
+   */
+  private void setServerHelloUs(long value) {
+    
+    serverHelloUs_ = value;
+  }
+  /**
+   * <pre>
+   * Winner only. Zero means no timing. No result for the losing path is implied.
+   * </pre>
+   *
+   * <code>uint64 server_hello_us = 9;</code>
+   */
+  private void clearServerHelloUs() {
+    
+    serverHelloUs_ = 0L;
+  }
+
+  public static final int DIRECT_MISSING_IP_VERSION_FIELD_NUMBER = 10;
+  private int directMissingIpVersion_;
+  /**
+   * <pre>
+   * 4 or 6 only if DIRECT was qualified but filtered by the network
+   * available to this selection. Zero gives no address-family explanation.
+   * </pre>
+   *
+   * <code>uint32 direct_missing_ip_version = 10;</code>
+   * @return The directMissingIpVersion.
+   */
+  @java.lang.Override
+  public int getDirectMissingIpVersion() {
+    return directMissingIpVersion_;
+  }
+  /**
+   * <pre>
+   * 4 or 6 only if DIRECT was qualified but filtered by the network
+   * available to this selection. Zero gives no address-family explanation.
+   * </pre>
+   *
+   * <code>uint32 direct_missing_ip_version = 10;</code>
+   * @param value The directMissingIpVersion to set.
+   */
+  private void setDirectMissingIpVersion(int value) {
+    
+    directMissingIpVersion_ = value;
+  }
+  /**
+   * <pre>
+   * 4 or 6 only if DIRECT was qualified but filtered by the network
+   * available to this selection. Zero gives no address-family explanation.
+   * </pre>
+   *
+   * <code>uint32 direct_missing_ip_version = 10;</code>
+   */
+  private void clearDirectMissingIpVersion() {
+    
+    directMissingIpVersion_ = 0;
+  }
+
+  public static final int TLS_RACE_SKIP_FIELD_NUMBER = 11;
+  private int tlsRaceSkip_;
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @return The enum numeric value on the wire for tlsRaceSkip.
+   */
+  @java.lang.Override
+  public int getTlsRaceSkipValue() {
+    return tlsRaceSkip_;
+  }
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @return The tlsRaceSkip.
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeTLSRaceSkip getTlsRaceSkip() {
+    app.netpilot.contract.v1.RuntimeTLSRaceSkip result = app.netpilot.contract.v1.RuntimeTLSRaceSkip.forNumber(tlsRaceSkip_);
+    return result == null ? app.netpilot.contract.v1.RuntimeTLSRaceSkip.UNRECOGNIZED : result;
+  }
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @param value The enum numeric value on the wire for tlsRaceSkip to set.
+   */
+  private void setTlsRaceSkipValue(int value) {
+      tlsRaceSkip_ = value;
+  }
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @param value The tlsRaceSkip to set.
+   */
+  private void setTlsRaceSkip(app.netpilot.contract.v1.RuntimeTLSRaceSkip value) {
+    tlsRaceSkip_ = value.getNumber();
+    
+  }
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   */
+  private void clearTlsRaceSkip() {
+    
+    tlsRaceSkip_ = 0;
+  }
+
+  public static final int SELECTION_DETAIL_FIELD_NUMBER = 12;
+  private int selectionDetail_;
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @return The enum numeric value on the wire for selectionDetail.
+   */
+  @java.lang.Override
+  public int getSelectionDetailValue() {
+    return selectionDetail_;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @return The selectionDetail.
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.RuntimeSelectionDetail getSelectionDetail() {
+    app.netpilot.contract.v1.RuntimeSelectionDetail result = app.netpilot.contract.v1.RuntimeSelectionDetail.forNumber(selectionDetail_);
+    return result == null ? app.netpilot.contract.v1.RuntimeSelectionDetail.UNRECOGNIZED : result;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @param value The enum numeric value on the wire for selectionDetail to set.
+   */
+  private void setSelectionDetailValue(int value) {
+      selectionDetail_ = value;
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @param value The selectionDetail to set.
+   */
+  private void setSelectionDetail(app.netpilot.contract.v1.RuntimeSelectionDetail value) {
+    selectionDetail_ = value.getNumber();
+    
+  }
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   */
+  private void clearSelectionDetail() {
+    
+    selectionDetail_ = 0;
+  }
+
+  public static final int PRIOR_DELIVERY_GAP_MS_FIELD_NUMBER = 13;
+  private int priorDeliveryGapMs_;
+  /**
+   * <pre>
+   * Lower bound across the earlier independent short exchanges, in ms.
+   * Never a prediction, live saving, or route authorization. Zero = absent.
+   * </pre>
+   *
+   * <code>uint32 prior_delivery_gap_ms = 13;</code>
+   * @return The priorDeliveryGapMs.
+   */
+  @java.lang.Override
+  public int getPriorDeliveryGapMs() {
+    return priorDeliveryGapMs_;
+  }
+  /**
+   * <pre>
+   * Lower bound across the earlier independent short exchanges, in ms.
+   * Never a prediction, live saving, or route authorization. Zero = absent.
+   * </pre>
+   *
+   * <code>uint32 prior_delivery_gap_ms = 13;</code>
+   * @param value The priorDeliveryGapMs to set.
+   */
+  private void setPriorDeliveryGapMs(int value) {
+    
+    priorDeliveryGapMs_ = value;
+  }
+  /**
+   * <pre>
+   * Lower bound across the earlier independent short exchanges, in ms.
+   * Never a prediction, live saving, or route authorization. Zero = absent.
+   * </pre>
+   *
+   * <code>uint32 prior_delivery_gap_ms = 13;</code>
+   */
+  private void clearPriorDeliveryGapMs() {
+    
+    priorDeliveryGapMs_ = 0;
+  }
+
   public static app.netpilot.contract.v1.RuntimeRouteDecision parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -537,6 +911,404 @@ public  final class RuntimeRouteDecision extends
       return this;
     }
 
+    /**
+     * <pre>
+     * These fields never authorize a dial or contribute to learning. Zero
+     * candidates means there is no record of the set on this connection.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+     * @return The enum numeric value on the wire for selectionBasis.
+     */
+    @java.lang.Override
+    public int getSelectionBasisValue() {
+      return instance.getSelectionBasisValue();
+    }
+    /**
+     * <pre>
+     * These fields never authorize a dial or contribute to learning. Zero
+     * candidates means there is no record of the set on this connection.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+     * @param value The selectionBasis to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSelectionBasisValue(int value) {
+      copyOnWrite();
+      instance.setSelectionBasisValue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * These fields never authorize a dial or contribute to learning. Zero
+     * candidates means there is no record of the set on this connection.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+     * @return The selectionBasis.
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeRouteSelectionBasis getSelectionBasis() {
+      return instance.getSelectionBasis();
+    }
+    /**
+     * <pre>
+     * These fields never authorize a dial or contribute to learning. Zero
+     * candidates means there is no record of the set on this connection.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+     * @param value The enum numeric value on the wire for selectionBasis to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSelectionBasis(app.netpilot.contract.v1.RuntimeRouteSelectionBasis value) {
+      copyOnWrite();
+      instance.setSelectionBasis(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * These fields never authorize a dial or contribute to learning. Zero
+     * candidates means there is no record of the set on this connection.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSelectionBasis() {
+      copyOnWrite();
+      instance.clearSelectionBasis();
+      return this;
+    }
+
+    /**
+     * <code>uint32 candidate_count = 6;</code>
+     * @return The candidateCount.
+     */
+    @java.lang.Override
+    public int getCandidateCount() {
+      return instance.getCandidateCount();
+    }
+    /**
+     * <code>uint32 candidate_count = 6;</code>
+     * @param value The candidateCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCandidateCount(int value) {
+      copyOnWrite();
+      instance.setCandidateCount(value);
+      return this;
+    }
+    /**
+     * <code>uint32 candidate_count = 6;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCandidateCount() {
+      copyOnWrite();
+      instance.clearCandidateCount();
+      return this;
+    }
+
+    /**
+     * <code>bool direct_candidate = 7;</code>
+     * @return The directCandidate.
+     */
+    @java.lang.Override
+    public boolean getDirectCandidate() {
+      return instance.getDirectCandidate();
+    }
+    /**
+     * <code>bool direct_candidate = 7;</code>
+     * @param value The directCandidate to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDirectCandidate(boolean value) {
+      copyOnWrite();
+      instance.setDirectCandidate(value);
+      return this;
+    }
+    /**
+     * <code>bool direct_candidate = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDirectCandidate() {
+      copyOnWrite();
+      instance.clearDirectCandidate();
+      return this;
+    }
+
+    /**
+     * <code>bool direct_raced = 8;</code>
+     * @return The directRaced.
+     */
+    @java.lang.Override
+    public boolean getDirectRaced() {
+      return instance.getDirectRaced();
+    }
+    /**
+     * <code>bool direct_raced = 8;</code>
+     * @param value The directRaced to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDirectRaced(boolean value) {
+      copyOnWrite();
+      instance.setDirectRaced(value);
+      return this;
+    }
+    /**
+     * <code>bool direct_raced = 8;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDirectRaced() {
+      copyOnWrite();
+      instance.clearDirectRaced();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Winner only. Zero means no timing. No result for the losing path is implied.
+     * </pre>
+     *
+     * <code>uint64 server_hello_us = 9;</code>
+     * @return The serverHelloUs.
+     */
+    @java.lang.Override
+    public long getServerHelloUs() {
+      return instance.getServerHelloUs();
+    }
+    /**
+     * <pre>
+     * Winner only. Zero means no timing. No result for the losing path is implied.
+     * </pre>
+     *
+     * <code>uint64 server_hello_us = 9;</code>
+     * @param value The serverHelloUs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setServerHelloUs(long value) {
+      copyOnWrite();
+      instance.setServerHelloUs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Winner only. Zero means no timing. No result for the losing path is implied.
+     * </pre>
+     *
+     * <code>uint64 server_hello_us = 9;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearServerHelloUs() {
+      copyOnWrite();
+      instance.clearServerHelloUs();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * 4 or 6 only if DIRECT was qualified but filtered by the network
+     * available to this selection. Zero gives no address-family explanation.
+     * </pre>
+     *
+     * <code>uint32 direct_missing_ip_version = 10;</code>
+     * @return The directMissingIpVersion.
+     */
+    @java.lang.Override
+    public int getDirectMissingIpVersion() {
+      return instance.getDirectMissingIpVersion();
+    }
+    /**
+     * <pre>
+     * 4 or 6 only if DIRECT was qualified but filtered by the network
+     * available to this selection. Zero gives no address-family explanation.
+     * </pre>
+     *
+     * <code>uint32 direct_missing_ip_version = 10;</code>
+     * @param value The directMissingIpVersion to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDirectMissingIpVersion(int value) {
+      copyOnWrite();
+      instance.setDirectMissingIpVersion(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * 4 or 6 only if DIRECT was qualified but filtered by the network
+     * available to this selection. Zero gives no address-family explanation.
+     * </pre>
+     *
+     * <code>uint32 direct_missing_ip_version = 10;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDirectMissingIpVersion() {
+      copyOnWrite();
+      instance.clearDirectMissingIpVersion();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Optional diagnostic from the selection or handshake on this TCP flow.
+     * Absence cannot establish why the candidate paths did not overlap.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+     * @return The enum numeric value on the wire for tlsRaceSkip.
+     */
+    @java.lang.Override
+    public int getTlsRaceSkipValue() {
+      return instance.getTlsRaceSkipValue();
+    }
+    /**
+     * <pre>
+     * Optional diagnostic from the selection or handshake on this TCP flow.
+     * Absence cannot establish why the candidate paths did not overlap.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+     * @param value The tlsRaceSkip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTlsRaceSkipValue(int value) {
+      copyOnWrite();
+      instance.setTlsRaceSkipValue(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Optional diagnostic from the selection or handshake on this TCP flow.
+     * Absence cannot establish why the candidate paths did not overlap.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+     * @return The tlsRaceSkip.
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeTLSRaceSkip getTlsRaceSkip() {
+      return instance.getTlsRaceSkip();
+    }
+    /**
+     * <pre>
+     * Optional diagnostic from the selection or handshake on this TCP flow.
+     * Absence cannot establish why the candidate paths did not overlap.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+     * @param value The enum numeric value on the wire for tlsRaceSkip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTlsRaceSkip(app.netpilot.contract.v1.RuntimeTLSRaceSkip value) {
+      copyOnWrite();
+      instance.setTlsRaceSkip(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Optional diagnostic from the selection or handshake on this TCP flow.
+     * Absence cannot establish why the candidate paths did not overlap.
+     * </pre>
+     *
+     * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTlsRaceSkip() {
+      copyOnWrite();
+      instance.clearTlsRaceSkip();
+      return this;
+    }
+
+    /**
+     * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+     * @return The enum numeric value on the wire for selectionDetail.
+     */
+    @java.lang.Override
+    public int getSelectionDetailValue() {
+      return instance.getSelectionDetailValue();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+     * @param value The selectionDetail to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSelectionDetailValue(int value) {
+      copyOnWrite();
+      instance.setSelectionDetailValue(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+     * @return The selectionDetail.
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.RuntimeSelectionDetail getSelectionDetail() {
+      return instance.getSelectionDetail();
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+     * @param value The enum numeric value on the wire for selectionDetail to set.
+     * @return This builder for chaining.
+     */
+    public Builder setSelectionDetail(app.netpilot.contract.v1.RuntimeSelectionDetail value) {
+      copyOnWrite();
+      instance.setSelectionDetail(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearSelectionDetail() {
+      copyOnWrite();
+      instance.clearSelectionDetail();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Lower bound across the earlier independent short exchanges, in ms.
+     * Never a prediction, live saving, or route authorization. Zero = absent.
+     * </pre>
+     *
+     * <code>uint32 prior_delivery_gap_ms = 13;</code>
+     * @return The priorDeliveryGapMs.
+     */
+    @java.lang.Override
+    public int getPriorDeliveryGapMs() {
+      return instance.getPriorDeliveryGapMs();
+    }
+    /**
+     * <pre>
+     * Lower bound across the earlier independent short exchanges, in ms.
+     * Never a prediction, live saving, or route authorization. Zero = absent.
+     * </pre>
+     *
+     * <code>uint32 prior_delivery_gap_ms = 13;</code>
+     * @param value The priorDeliveryGapMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPriorDeliveryGapMs(int value) {
+      copyOnWrite();
+      instance.setPriorDeliveryGapMs(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Lower bound across the earlier independent short exchanges, in ms.
+     * Never a prediction, live saving, or route authorization. Zero = absent.
+     * </pre>
+     *
+     * <code>uint32 prior_delivery_gap_ms = 13;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPriorDeliveryGapMs() {
+      copyOnWrite();
+      instance.clearPriorDeliveryGapMs();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.RuntimeRouteDecision)
   }
   @java.lang.Override
@@ -557,10 +1329,20 @@ public  final class RuntimeRouteDecision extends
             "originalLeaf_",
             "reason_",
             "grantSha256_",
+            "selectionBasis_",
+            "candidateCount_",
+            "directCandidate_",
+            "directRaced_",
+            "serverHelloUs_",
+            "directMissingIpVersion_",
+            "tlsRaceSkip_",
+            "selectionDetail_",
+            "priorDeliveryGapMs_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\f\u0004\u0208";
+              "\u0000\r\u0000\u0000\u0001\r\r\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\f" +
+              "\u0004\u0208\u0005\f\u0006\u000b\u0007\u0007\b\u0007\t\u0003\n\u000b\u000b\f\f\f" +
+              "\r\u000b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

@@ -330,6 +330,41 @@ func TestNativeBindingSilentActualBaseSwapRetiresOnlyHandle(t *testing.T) {
 	}
 }
 
+func TestNativeBindingCurrentSkipsDetachedResultOnly(t *testing.T) {
+	preserveNativeInspectionConfig(t)
+	direct := adapter.NewProxy(outbound.NewDirect())
+	selector, group := nativeInspectionSelector(t, "manual", "DIRECT", direct, []C.Proxy{direct})
+	UpdateProxies(map[string]C.Proxy{"manual": group}, nil)
+	c, rows := nativeBindingCapture(t)
+	root := nativeInspectionNamed(t, rows, "manual")
+	ctx := context.Background()
+	b, err := c.BindExecutionBranch(ctx, nativeBindingRequest(root.ObjectID, root.EffectiveMembers[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := testing.AllocsPerRun(30, func() {
+		if !b.Current() {
+			t.Fatal("valid selector rejected")
+		}
+	})
+	full := testing.AllocsPerRun(30, func() {
+		r, err := b.Resolve(ctx)
+		if err != nil || r.RootProxy() != group || r.LeafProxy() != direct {
+			t.Fatal("missing live branch", err)
+		}
+	})
+	t.Logf("allocations per selector validation: guard %.0f, full %.0f", guard, full)
+	if guard >= full {
+		t.Fatal("guard built an unused resolved branch")
+	}
+	// Warm guards must not reuse a previous validation after a silent swap.
+	other, _ := nativeInspectionSelector(t, "manual", "DIRECT", direct, []C.Proxy{direct})
+	selector.GroupBase = other.GroupBase
+	if b.Current() || !c.Current() {
+		t.Fatal("guard failed to recheck live group identity")
+	}
+}
+
 func TestNativeBindingNormalDeepManualPathAndDepthCap(t *testing.T) {
 	preserveNativeInspectionConfig(t)
 	direct := adapter.NewProxy(outbound.NewDirect())

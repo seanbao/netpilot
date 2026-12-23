@@ -1,11 +1,11 @@
 package appservice
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -66,6 +66,31 @@ func captureRuntimeConfigSnapshotLocked(
 	return captureRuntimeConfigSnapshotAtLocked(store, req, time.Now())
 }
 
+// All projections, including internal authority checks, use the same committed
+// baseline. Pending telemetry never becomes part of a configuration proof.
+func committedConfigBaseLocked(store *stateStore, requested string) (stateFile, *runtimeConfigStaticProjection, error) {
+	sourceState := store.state
+	if store.runtimeSavePending {
+		if store.runtimeSaveBaseline == nil {
+			return stateFile{}, nil, errors.New("runtime config: pending runtime baseline is missing")
+		}
+		sourceState = *store.runtimeSaveBaseline
+	}
+	profileID := strings.TrimSpace(requested)
+	if profileID == "" {
+		profileID = strings.TrimSpace(sourceState.LastProfileID)
+	}
+	stored, ok := sourceState.Profiles[profileID]
+	if !ok {
+		return stateFile{}, nil, fmt.Errorf("%w: profile %q", ErrProfileNotFound, profileID)
+	}
+	static, err := store.runtimeConfigProjectionLocked(sourceState, profileID, stored)
+	if err != nil {
+		return stateFile{}, nil, err
+	}
+	return sourceState, static, nil
+}
+
 func captureRuntimeConfigSnapshotAtLocked(
 	store *stateStore,
 	req model.ListRuntimeConfigRequest,
@@ -74,25 +99,12 @@ func captureRuntimeConfigSnapshotAtLocked(
 	if now.IsZero() {
 		now = time.Now()
 	}
-	sourceState := store.state
-	if store.runtimeSavePending {
-		if store.runtimeSaveBaseline == nil {
-			return runtimeConfigSnapshot{}, errors.New("runtime config: pending runtime baseline is missing")
-		}
-		sourceState = *store.runtimeSaveBaseline
-	}
-	profileID := strings.TrimSpace(req.ProfileID)
-	if profileID == "" {
-		profileID = strings.TrimSpace(sourceState.LastProfileID)
-	}
-	stored, ok := sourceState.Profiles[profileID]
-	if !ok {
-		return runtimeConfigSnapshot{}, fmt.Errorf("%w: profile %q", ErrProfileNotFound, profileID)
-	}
-	static, err := store.runtimeConfigProjectionLocked(sourceState, profileID, stored)
+	sourceState, static, err := committedConfigBaseLocked(store, req.ProfileID)
 	if err != nil {
 		return runtimeConfigSnapshot{}, err
 	}
+	profileID := static.key.profileID
+	stored := sourceState.Profiles[profileID]
 	history := sourceState.Observations[profileID]
 	live := store.liveObservations[profileID]
 	observations, observationTotal := captureRuntimeObservationWindow(
@@ -158,22 +170,32 @@ func captureRuntimeObservationWindow(
 	limit int,
 	nowUnixSeconds int64,
 ) ([]model.RuntimeObservation, int) {
-	active := make([]model.RuntimeObservation, 0, len(live))
-	liveIDs := make(map[string]bool, len(live))
-	matches := make(map[string]int, len(live))
-	for _, entry := range live {
+	// Sort just the live index. Full observations, transfer windows and
+	// provenance are copied only for the rows that survive the page limit.
+	type liveRef struct {
+		key, id                           string
+		observed, created, sessionUpdated int64
+		predecessor                       *model.RuntimeObservation
+	}
+	active := make([]liveRef, 0, len(live))
+	var identities observationIdentities
+	var matches map[observationKey]int
+	if len(history) > 0 && len(live) > 0 {
+		matches = make(map[observationKey]int, len(live))
+	}
+	for key, entry := range live {
 		if runtimeObservationIsExpired(entry, nowUnixSeconds) {
 			continue
 		}
-		observation := entry.observation
-		if len(observation.Chain) == 0 {
-			observation.Chain = nil
+		o := &entry.observation
+		ref := liveRef{key: key, id: o.ID, observed: o.ObservedAt, created: o.CreatedAt}
+		if o.Provenance != nil {
+			ref.sessionUpdated = o.Provenance.TunnelSession.UpdatedUnixMS
 		}
-		active = append(active, observation)
-		if observation.ID != "" {
-			liveIDs[observation.ID] = true
-			matches[runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)] = -1
+		if matches != nil && o.ID != "" {
+			matches[identities.key(o)] = len(active)
 		}
+		active = append(active, ref)
 	}
 	size := len(history) + len(active)
 	if limit <= 0 || limit > size {
@@ -182,71 +204,66 @@ func captureRuntimeObservationWindow(
 	if len(active) == 0 && logLevel == "debug" && limit != 0 {
 		return cloneRuntimeObservations(history[len(history)-limit:]), len(history)
 	}
-	window := make([]model.RuntimeObservation, 0, limit)
-	total := 0
+	keep := max(0, limit-len(active))
+	indices := make([]int, 0, keep)
+	total := len(active)
 	for i := len(history) - 1; i >= 0; i-- {
-		observation := history[i]
-		if !runtimeObservationVisibleAtLogLevel(observation, logLevel) {
+		row := &history[i]
+		if !runtimeObservationVisibleAtLogLevel(*row, logLevel) {
 			continue
 		}
-		if liveIDs[observation.ID] {
-			key := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
-			if index, ok := matches[key]; ok && index == -1 {
-				matches[key] = i
+		if len(matches) > 0 {
+			key := identities.key(row)
+			if index, ok := matches[key]; ok {
+				active[index].predecessor = row
+				delete(matches, key)
 				continue
 			}
 		}
 		total++
-		if len(window) < limit {
-			window = append(window, observation)
+		if len(indices) < keep {
+			indices = append(indices, i)
 		}
 	}
-	if len(active) != 0 {
-		sortRuntimeObservations(active)
-		upserts := runtimeObservationUpserts{}
-		for _, index := range matches {
-			if index >= 0 {
-				upserts.base = append(upserts.base, history[index])
-			}
+	// Equal second-resolution clocks and connection IDs are possible
+	// across sessions. Use the session update time, then the complete
+	// existing owner key so repeated reads cannot shuffle the boundary.
+	slices.SortFunc(active, func(a, b liveRef) int {
+		if a.observed != b.observed {
+			return cmp.Compare(a.observed, b.observed)
 		}
-		for _, observation := range active {
-			key := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
-			upserts.upsertRuntimeObservation(key, observation)
+		if a.created != b.created {
+			return cmp.Compare(a.created, b.created)
 		}
-		active = upserts.ordered()
-	}
-	total += len(active)
-	slices.Reverse(window)
-	if len(active) >= limit {
-		window = active[len(active)-limit:]
-	} else {
-		if start := len(window) + len(active) - limit; start > 0 {
-			kept := copy(window, window[start:])
-			window = window[:kept]
+		if a.id != b.id {
+			return cmp.Compare(a.id, b.id)
 		}
-		window = append(window, active...)
+		if a.sessionUpdated != b.sessionUpdated {
+			return cmp.Compare(a.sessionUpdated, b.sessionUpdated)
+		}
+		return cmp.Compare(a.key, b.key)
+	})
+	window := make([]model.RuntimeObservation, 0, min(limit, total))
+	for i := len(indices) - 1; i >= 0; i-- {
+		window = append(window, history[indices[i]])
 	}
-	if len(window) == 0 {
-		return []model.RuntimeObservation{}, total
+	for _, ref := range active[max(0, len(active)-limit):] {
+		row := live[ref.key].observation
+		if len(row.Chain) == 0 {
+			row.Chain = nil
+		}
+		if ref.predecessor != nil {
+			row = mergeRuntimeObservation(*ref.predecessor, row)
+		}
+		window = append(window, row)
 	}
-	return cloneRuntimeObservations(window), total
+	detachRuntimeObservationFields(window)
+	return window, total
 }
 
 func runtimeObservationIsExpired(observation processRuntimeObservation, nowUnixSeconds int64) bool {
 	return observation.seenAt > 0 &&
 		nowUnixSeconds-observation.seenAt > liveRuntimeObservationTTLSeconds
-}
-
-func sortRuntimeObservations(observations []model.RuntimeObservation) {
-	sort.SliceStable(observations, func(left, right int) bool {
-		if observations[left].ObservedAt != observations[right].ObservedAt {
-			return observations[left].ObservedAt < observations[right].ObservedAt
-		}
-		if observations[left].CreatedAt != observations[right].CreatedAt {
-			return observations[left].CreatedAt < observations[right].CreatedAt
-		}
-		return observations[left].ID < observations[right].ID
-	})
 }
 
 func runtimeObservationVisibleAtLogLevel(observation model.RuntimeObservation, level string) bool {

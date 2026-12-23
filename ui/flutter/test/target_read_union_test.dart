@@ -35,6 +35,63 @@ import 'support/target_evidence_fixtures.dart';
 void main() {
   setUpAll(loadProductTestFonts);
 
+  for (final details in [false, true]) {
+    testWidgets(
+        'only a real return to visible history refreshes local data, details=$details',
+        (tester) async {
+      final pair = _ReadPair();
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      // The app shell disables tickers when paused, then enables them in
+      // its first build after resume. An offstage tab stays disabled.
+      final active = ValueNotifier(true);
+      addTearDown(active.dispose);
+      await tester.pumpWidget(ValueListenableBuilder<bool>(
+          valueListenable: active,
+          builder: (_, visible, child) =>
+              TickerMode(enabled: visible, child: child!),
+          child: _app(pair, details: details)));
+      await tester.pumpAndSettle();
+      int reads() =>
+          details ? pair.ordinary.detailReads : pair.ordinary.listReads;
+      final initial = reads();
+      final scopedReads = pair.scoped.reads;
+      expect(initial, greaterThan(0));
+      var visibleTab = true;
+      Future<void> lifecycle(AppLifecycleState state) async {
+        active.value = visibleTab && state == AppLifecycleState.resumed;
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pumpAndSettle();
+      }
+
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(reads(), initial);
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.hidden);
+      await lifecycle(AppLifecycleState.paused);
+      await lifecycle(AppLifecycleState.hidden);
+      await lifecycle(AppLifecycleState.inactive);
+      expect(reads(), initial);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(reads(), initial + 1);
+      expect(pair.scoped.reads, scopedReads + 1);
+      visibleTab = false;
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.hidden);
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(reads(), initial + 1);
+      expect(pair.scoped.reads, scopedReads + 1);
+      _expectReadOnly(pair);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await lifecycle(AppLifecycleState.hidden);
+      await lifecycle(AppLifecycleState.resumed);
+      expect(reads(), initial + 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (size, embedded, factor) in [
     (const Size(500, 470), true, 1.0),
     (const Size(393, 852), false, 1.0),
@@ -411,10 +468,77 @@ void main() {
     });
   }
 
+  for (final mode in [
+    'same direct',
+    'same relay',
+    'another member',
+    'another source',
+    'unanswered',
+    'stale owner',
+  ]) {
+    testWidgets('concurrent exits show only a shared confirmed route: $mode',
+        (tester) async {
+      final pair = _ReadPair();
+      pair.ordinary.firstDetails =
+          targetFixturePage(details: true, found: false, items: []);
+      final proxy = mode == 'same relay' || mode == 'another member';
+      final entry = cacheEntry('b', targetFixtureIdentity)
+        ..transfer = sampledTransfer(originalProxy: proxy);
+      final second = entry.transfer.adoptions.single.deepCopy()
+        ..attemptId = 'sample-2';
+      if (mode == 'another member') second.adapterChain[0] = 'Node 2';
+      if (mode == 'unanswered') second.downloadBytes = Int64.ZERO;
+      final entries = [entry];
+      if (mode == 'another source') {
+        entries.add(cacheEntry('c', targetFixtureIdentity)
+          ..transfer = sampledTransfer());
+        entries.last.transfer.adoptions.single.attemptId = 'sample-2';
+      } else {
+        entry.transfer.adoptions.add(second);
+      }
+      pair.scoped.response = _scopedRead(entries: entries);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: mode == 'stale owner'
+                      ? 'rm1:other:1'
+                      : entry.source.publication.ownerEpoch,
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      await tester.pumpWidget(_app(pair, details: true, tunnel: status));
+      await tester.pumpAndSettle();
+      final route = find.byKey(const Key('target-visit-route'));
+      await _reveal(tester, route);
+      final shared = mode.startsWith('same');
+      final exit = proxy ? 'Original Proxy → Node 1' : 'Direct';
+      expect(lastRecordedTargetExit(tester.element(route), entries),
+          shared || mode == 'stale owner' ? exit : isNull);
+      expect(find.descendant(of: route, matching: find.text('Shared exit')),
+          shared ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: route, matching: find.text(exit)),
+          shared ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(
+              of: route, matching: find.textContaining('NetPilot · ')),
+          findsNothing);
+      _expectReadOnly(pair);
+    });
+  }
+
   for (final (basis, originalProxy, sameOwner, mode) in [
     ('short_connection_exploration', false, true, 'New connection sample'),
     ('short_connection_exploration', true, true, 'New connection sample'),
     ('short_connection_exploration', false, false, null),
+    ('post_hello_reply_preferred', false, true, 'Post-handshake response'),
+    ('post_hello_reply_preferred', false, false, null),
+    ('interaction_history_preferred', false, true, 'Faster recent responses'),
+    ('interaction_history_preferred', true, true, 'Faster recent responses'),
+    ('interaction_history_preferred', false, false, null),
     ('original_rule_preferred', true, true, 'Original rule preferred'),
     ('original_rule_preferred', false, true, null),
   ]) {
@@ -458,6 +582,11 @@ void main() {
               matching:
                   find.textContaining('too early to tell which is faster')),
           mode == 'New connection sample' ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(
+              of: route,
+              matching: find.textContaining('repeatedly responded faster')),
+          mode == 'Faster recent responses' ? findsOneWidget : findsNothing);
       expect(find.descendant(of: route, matching: find.text('Past record')),
           sameOwner ? findsNothing : findsOneWidget);
       _expectReadOnly(pair);

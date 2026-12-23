@@ -225,7 +225,7 @@ func BuildTemporaryTargetRouteRecord(input TemporaryTargetRouteBuildInput) (Temp
 		return TemporaryTargetRouteRecord{}, err
 	}
 	r := TemporaryTargetRouteRecord{SchemaVersion: TemporaryTargetRouteSchemaVersion, RecordID: input.RecordID, Revision: input.Revision,
-		Authority: authority, MatchScope: cloneTemporaryTargetScope(input.MatchScope), SelectedPath: input.SelectedPath, Mode: TemporaryTargetExclusivePath,
+		Authority: authority, MatchScope: CloneTemporaryTargetScope(input.MatchScope), SelectedPath: input.SelectedPath, Mode: TemporaryTargetExclusivePath,
 		CreatedAtUnixMS: input.Context.NowUnixMS, ExpiresAtUnixMS: input.Context.NowUnixMS + lifetime}
 	if r.MatchScope.DomainAndVerifiedAddresses != nil {
 		slices.SortFunc(r.MatchScope.DomainAndVerifiedAddresses.Addresses, func(a, b TemporaryTargetVerifiedAddress) int { return strings.Compare(a.Address, b.Address) })
@@ -711,7 +711,8 @@ func temporaryTargetScopeTarget(scope TemporaryTargetMatchScope) TargetIdentity 
 	return TargetIdentity{}
 }
 
-func cloneTemporaryTargetScope(scope TemporaryTargetMatchScope) TemporaryTargetMatchScope {
+// CloneTemporaryTargetScope detaches the exact target and any verified addresses.
+func CloneTemporaryTargetScope(scope TemporaryTargetMatchScope) TemporaryTargetMatchScope {
 	if scope.ExactTarget != nil {
 		target := *scope.ExactTarget
 		scope.ExactTarget = &target

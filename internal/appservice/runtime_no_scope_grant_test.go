@@ -86,6 +86,33 @@ func TestNoScopeGrantPreservesPolicyIdentityAndDisablesAutomaticProbes(t *testin
 	}
 }
 
+// The custom permission is saved, but is not a switch for the legacy global
+// reactive-probe queue. It also cannot stand in for an independent TLS hedge.
+func TestSavedProbePermissionKeepsLegacyPlannerOff(t *testing.T) {
+	for _, hedge := range []bool{false, true} {
+		f := newSelectionFixtureWithGrant(t, nil, "balanced", hedge, true)
+		t.Cleanup(func() { _ = f.svc.Close() })
+		binding := f.lease.Binding()
+		if binding.Permissions.ActiveProbe == nil || !*binding.Permissions.ActiveProbe ||
+			binding.Permissions.Hedge == nil || *binding.Permissions.Hedge != hedge {
+			t.Fatal("probe and handshake permissions must remain independent")
+		}
+		config := runtimeConfigForMutationTest(t, f.svc, binding.ProfileID)
+		net := enhancementCollectionRequest(t, f.svc, binding.ProfileID).NetworkContext
+		if !config.RuntimePolicy.Enabled || runtimeProbePolicy(config).Enabled {
+			t.Fatal("expected enabled sorting with no global active probing")
+		}
+		for _, host := range []string{f.query.Target.Identity.Value, "other.example", ""} {
+			plan, err := PlanRuntimePath(model.RuntimePathPlanRequest{
+				RuntimeConfig: config, Host: host, NetworkContext: net, NowUnixMS: f.clock.Load(),
+			})
+			if err != nil || plan.ProbePolicy.Enabled {
+				t.Fatalf("legacy reactive probe permission escaped the grant for %q: %v", host, err)
+			}
+		}
+	}
+}
+
 func TestNoScopeGrantRetainsHistoryAndRejectsLegacyAutomaticPlanCache(t *testing.T) {
 	svc, req, _, _ := runtimeCatalogTestFixture(t)
 	cold := runtimeCatalogTestBuild(t, svc, req)

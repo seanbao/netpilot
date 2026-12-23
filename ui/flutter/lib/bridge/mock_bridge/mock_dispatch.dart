@@ -223,6 +223,8 @@ Map<String, dynamic> _executeOperation(
     _uiPreferences = {
       ..._uiPreferences,
       'language': language,
+      if (request.containsKey('startup_self_test_disabled'))
+        'startup_self_test_disabled': request['startup_self_test_disabled'],
       if (request.containsKey('profile_introduction_sha256'))
         'profile_introduction_sha256': request['profile_introduction_sha256'],
     };

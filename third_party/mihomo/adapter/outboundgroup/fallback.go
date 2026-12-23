@@ -39,7 +39,10 @@ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
 	}
 	speculative := scoped && scopedTLSHelloAttempt(ctx, metadata)
 	if !scoped {
-		proxy = f.findAliveProxy(true)
+		proxy, err = f.dialMember(ctx, metadata)
+		if err != nil {
+			return nil, err
+		}
 	} else if !speculative {
 		f.Touch()
 	}

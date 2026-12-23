@@ -443,7 +443,7 @@ func routeSelectionCaptureReviewStage(value string, omitted *bool) string {
 func routeSelectionCaptureRankBasis(value string, omitted *bool) string {
 	switch value {
 	case "", "unspecified", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred",
-		"short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
+		"short_connection_exploration", "post_hello_reply_preferred", "interaction_history_preferred", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
 		return value
 	}
 	*omitted = true
@@ -604,7 +604,7 @@ func routeSelectionCaptureCode(value string) string {
 		"scoped_target_prepare_comparison_fence_missing", "scoped_target_prepare_comparison_write_current", "scoped_target_prepare_comparison_changed",
 		"scoped_target_prepare_store_busy", "scoped_target_prepare_store_prune", "scoped_target_prepare_store_capacity", "scoped_target_prepare_rank",
 		"scoped_target_prepare_post_rank_context_done", "scoped_target_prepare_post_rank_admission_current", "scoped_target_prepare_post_rank_lease_current",
-		"scoped_target_prepare_rank_expired", "scoped_target_prepare_ticket_current", "scoped_target_prepare_publish_store_busy",
+		"scoped_target_prepare_rank_expired", "scoped_target_prepare_setup_window", "scoped_target_prepare_ticket_current", "scoped_target_prepare_publish_store_busy",
 		"scoped_target_prepare_publish_store_prune", "scoped_target_prepare_publish_store_capacity":
 		return value
 	case "scoped_cohort_current_nil", "scoped_cohort_current_retired", "scoped_cohort_current_store_nil", "scoped_cohort_current_clock_nil", "scoped_cohort_current_validator_nil",
@@ -615,7 +615,7 @@ func routeSelectionCaptureCode(value string) string {
 		"scoped_cohort_current_catalog_nil", "scoped_cohort_current_publication", "scoped_cohort_current_catalog_capture", "scoped_cohort_current_catalog_identity",
 		"scoped_cohort_current_profile_missing", "scoped_cohort_current_profile_nil", "scoped_cohort_current_profile_hash", "scoped_cohort_current_profile_ref_hash",
 		"scoped_cohort_current_lease_context", "scoped_cohort_current_lease_nil", "scoped_cohort_current_lease_private_nil", "scoped_cohort_current_lease_retired",
-		"scoped_cohort_current_lease_core_current", "scoped_cohort_current_validator_context", "scoped_cohort_current_validator_transient", "scoped_cohort_current_validator_source",
+		"scoped_cohort_current_lease_core_current", "scoped_cohort_current_validator_context", "scoped_cohort_current_validator_busy", "scoped_cohort_current_validator_transient", "scoped_cohort_current_validator_source",
 		"scoped_cohort_current_after_clock_rollback", "scoped_cohort_current_after_runtime_clock_rollback", "scoped_cohort_current_after_deadline",
 		"scoped_cohort_current_after_binding_deadline", "scoped_cohort_current_final_context", "scoped_cohort_current_final_retired", "scoped_cohort_current_current":
 		return value
@@ -640,7 +640,7 @@ func routeSelectionCaptureCode(value string) string {
 		"selector_panic", "selection_identity_invalid", "selection_scope_invalid", "observe_only", "primary_adapter_missing", "primary_udp_unsupported",
 		"primary_selected", "secondary_adapter_missing", "primary_and_secondary_selected", "scoped_single_primary_selected", "scoped_selection_mixed_lane", "scoped_selection_declined",
 		"confirmed_scoped_native_rank", "confirmed_scoped_native_udp_rank", "confirmed_temporary_scoped_native_branch", "confirmed_persistent_scoped_native_recipe",
-		"scoped_selector_panic", "scoped_input_declined", "scoped_udp_lane_unavailable", "scoped_source_check_declined",
+		"scoped_selector_panic", "scoped_input_declined", "scoped_udp_lane_unavailable", "scoped_source_check_declined", "scoped_renewal_in_progress",
 		"scoped_network_lane_declined", "scoped_candidate_check_declined", "scoped_candidate_set_declined", "scoped_rank_prepare_declined", "scoped_target_query_declined",
 		"scoped_target_prepare_declined", "scoped_rank_result_declined", "scoped_sequence_declined", "scoped_selection_facts_declined", "scoped_ticket_bind_declined",
 		"scoped_budget_exhausted", "scoped_check_cancelled", "scoped_declaration_conflict", "scoped_declaration_check_declined", "scoped_owner_check_declined", "scoped_owner_return_declined":

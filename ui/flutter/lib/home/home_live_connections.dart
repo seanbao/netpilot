@@ -8,6 +8,7 @@ import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
 import '../app_scope/app_launcher_icon.dart';
 import '../app_strings.dart';
+import '../bridge/control_v1_transport.dart' show DesktopNavigationShortcuts;
 import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
@@ -23,6 +24,7 @@ import '../rules/routing_grant_status.dart';
 import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
+import 'home_route_outcome.dart';
 import 'home_selector_group_sheet.dart';
 import 'home_session_routing_wins.dart';
 import 'throughput_sparkline.dart';
@@ -43,7 +45,11 @@ enum HomeConnectionFilter { all, rerouted, attention }
 
 // Both maps stay mounted while the expanded route is open. A request
 // belongs only to the map that opened the connection list.
-typedef HomeMapLocation = ({bool fullscreen, HomeNetworkConnection line});
+typedef HomeMapLocation = ({
+  bool fullscreen,
+  HomeNetworkConnection line,
+  bool fromReview
+});
 
 Future<bool> confirmCloseAllLiveConnections(BuildContext context,
     Future<LiveConnectionsCloseResult> Function() close) async {
@@ -105,6 +111,22 @@ class _LiveConnectionProjection {
       if (isRerouted) {
         rerouted.add(line);
       }
+      // Keep the purple filter tied to an actual change of exit. A scoped
+      // decision can also retain the original route. Candidate presence alone
+      // never proves that a second connection was made.
+      final review = line.observation.routeDecision?.review;
+      if (line.observation.routeSource == RuntimeRouteSource.yaml &&
+          review != null &&
+          review.basis != RuntimeSelectionBasis.fixed) {
+        keptAfterSelection++;
+        if (review.directCandidate) {
+          keptWithDirectCandidate++;
+          if (review.tlsRaceSkip case final skip?) {
+            skippedWithDirect[skip] = (skippedWithDirect[skip] ?? 0) + 1;
+          }
+        }
+        if (review.directRaced) keptAfterDirectRace++;
+      }
       if (needsAttention) attention.add(line);
       // Recency can rotate the visible paths without changing any exit.
       topology.add((
@@ -116,9 +138,6 @@ class _LiveConnectionProjection {
       hasError |= scene.unresolvedSuspects.contains(line.id);
       hasUnknownSource |=
           line.observation.routeSource == RuntimeRouteSource.unknown;
-      hasYamlTransfer |=
-          line.observation.routeSource == RuntimeRouteSource.yaml &&
-              line.observation.downloadBytes > 0;
       for (final node in line.nodeIds) {
         final stats = nodeStats.putIfAbsent(node, _NodeStats.new);
         if (line.observation.active) {
@@ -166,7 +185,11 @@ class _LiveConnectionProjection {
   final attention = <HomeNetworkConnection>[];
   int active = 0;
   int activeUpload = 0, activeDownload = 0;
-  bool hasError = false, hasUnknownSource = false, hasYamlTransfer = false;
+  final skippedWithDirect = <RuntimeTlsRaceSkip, int>{};
+  int keptAfterSelection = 0,
+      keptWithDirectCandidate = 0,
+      keptAfterDirectRace = 0;
+  bool hasError = false, hasUnknownSource = false;
 }
 
 class _NodeStats {
@@ -205,12 +228,12 @@ class HomeLiveConnections extends StatefulWidget {
     required this.onInspectLine,
     required this.onBrowseNodes,
     required this.onBrowseLines,
-    required this.onOpenMap,
     this.onCheck,
     this.onAdjustRouting,
     this.onBrowseFiltered,
+    this.onReviewRoutes,
     this.mapLocation,
-    this.onExpandSelection,
+    required this.onExpandSelection,
     this.onMapClosed,
     this.fullscreen = false,
     this.initialFilter = HomeConnectionFilter.all,
@@ -252,14 +275,15 @@ class HomeLiveConnections extends StatefulWidget {
   final ValueListenable<List<LiveThroughputSample>>? throughput;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
-  final VoidCallback onBrowseNodes, onBrowseLines, onOpenMap;
+  final VoidCallback onBrowseNodes, onBrowseLines;
+  final VoidCallback? onReviewRoutes;
   final ValueChanged<TargetIdentityView>? onOpenTarget,
       onCheck,
       onAdjustRouting;
   final void Function(HomeConnectionFilter, HomeNetworkConnection?)?
       onBrowseFiltered;
   final ValueListenable<HomeMapLocation?>? mapLocation;
-  final Future<HomeMapFocus?> Function(HomeMapFocus)? onExpandSelection;
+  final Future<HomeMapFocus?> Function(HomeMapFocus) onExpandSelection;
   final ValueChanged<HomeMapFocus>? onMapClosed;
   final VoidCallback? onOpenProfile;
   final bool guideVisible;
@@ -287,7 +311,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
 
   Future<void> _expandMap(HomeMapFocus initial) async {
     final app = widget.appFilter;
-    final focus = await widget.onExpandSelection!(initial);
+    final focus = await widget.onExpandSelection(initial);
     if (!mounted ||
         focus == null ||
         widget.appFilter != app ||
@@ -407,10 +431,26 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   void _locate() {
     final request = widget.mapLocation?.value;
     if (request == null || request.fullscreen != widget.fullscreen) return;
-    if (_atlasKey.currentState?.locate(request.line) != true) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text(targetText(context, '这条连接已不在当前线路图中',
-              'This connection is no longer on the map.'))));
+    void unavailable() => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+            content: Text(targetText(context, '这条连接已不在当前线路图中',
+                'This connection is no longer on the map.'))));
+    if (_atlasKey.currentState?.locate(request.line) == true) return;
+    // The review also contains exits hidden by the reroutes filter. Reveal
+    // a row only on explicit Locate, never on closing the sheet.
+    if (_filter != HomeConnectionFilter.all && request.fromReview) {
+      final producer = _producer;
+      setState(() => _filter = HomeConnectionFilter.all);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            producer != _producer ||
+            _filter != HomeConnectionFilter.all) {
+          return;
+        }
+        if (_atlasKey.currentState?.locate(request.line) != true) unavailable();
+      });
+    } else {
+      unavailable();
     }
   }
 
@@ -491,10 +531,20 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       _updateNodeTraffic();
     }
     final projection = _projection;
-    final grants = RoutingGrantStatus.maybeOf(context)?.active;
+    final grantStatus = RoutingGrantStatus.maybeOf(context);
+    final grants = grantStatus?.active;
+    final review =
+        grants?.isEmpty == true && (grantStatus?.reviewCount ?? 0) > 0;
+    final kept = projection.keptAfterSelection;
+    late final keptSummary = text('$kept 条连接经选路后保留原出口',
+        'Kept the original route on $kept ${kept == 1 ? 'connection' : 'connections'}');
     String zeroReroutes() {
       if (widget.smartRoutingEnabled == false) {
         return text('智能选路已暂停', 'Smart routing is paused');
+      }
+      if (review) {
+        return text(
+            '配置已变更，选路授权待确认', 'Profile changed. Review routing permissions.');
       }
       if (grants?.isEmpty == true) {
         return text('当前配置还没有自动换线授权。',
@@ -503,26 +553,60 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       if (projection.lines.isEmpty) {
         return text('当前没有可查看的近期连接。', 'No recent connections to show.');
       }
-      if (grants != null &&
-          !grants.any((g) => g.permissions.withinOriginalGroup)) {
-        return text('本次尚无换线记录。当前授权未开启组内换线。',
-            'No reroutes recorded this session. Current permissions do not allow switching within a group.');
+      if (kept > 0) {
+        final raced = projection.keptAfterDirectRace;
+        final candidates = projection.keptWithDirectCandidate;
+        if (raced == kept) {
+          return text('$kept 条连接在直连与代理握手竞速后保留了原出口。',
+              '$keptSummary after racing direct against proxy.');
+        }
+        // Explain the recorded gate only for its own subset. A minority
+        // reason must not stand in for unrelated TCP or UDP connections.
+        if (raced == 0) {
+          for (final entry in projection.skippedWithDirect.entries) {
+            final n = entry.value;
+            if (n * 2 <= candidates) continue;
+            final reason = homeTlsRaceSkipLabel(context, entry.key)!;
+            return text('$keptSummary。$n 条可选直连但未竞速（$reason）。',
+                '$keptSummary. Direct was eligible on $n, but no race ran ($reason).');
+          }
+        }
+        final detail = raced > 0
+            ? text('其中 $raced 条有直连参与握手竞速。', 'Direct raced on $raced of them.')
+            : candidates > 0
+                ? text('其中 $candidates 条有直连候选，未记录直连竞速。',
+                    'Direct eligible on $candidates, no direct race recorded.')
+                : text('这些连接没有直连候选。', 'Direct was not a candidate.');
+        return text('$keptSummary。$detail', '$keptSummary. $detail');
       }
       if (projection.hasUnknownSource) {
         return text('本次尚无已确认的换线，部分连接的线路来源待确认。',
             'No reroutes confirmed this session. Some connections have an unknown route.');
       }
-      if (projection.hasYamlTransfer &&
-          projection.attention.isEmpty &&
-          projection.rerouted.isEmpty) {
-        return text('近期连接在原线路上收到了数据，本次尚无换线记录。',
-            'Recent connections received data on their configured routes. No reroutes recorded this session.');
+      if (grants != null) {
+        return text('已保存授权，近期连接未记录选路依据。可在连接详情核对命中规则。',
+            'Permissions saved. No recent selection evidence. Check the matched rule in connection details.');
       }
       return text('本次尚无换线记录。只有连接实际改走其他线路才会计入。',
           'No reroutes recorded this session. A connection counts when it actually takes another path.');
     }
 
     late final zeroLabel = zeroReroutes();
+    // The strip reports the observed route. Keep the explanation for the
+    // empty Smart routing filter, where the user asked why it is empty.
+    String configuredRouteSummary() {
+      if (widget.smartRoutingEnabled == false || grants?.isEmpty == true) {
+        return zeroLabel;
+      }
+      if (projection.lines.isEmpty) {
+        return text('等待新的访问', 'Waiting for connections');
+      }
+      if (kept > 0) return keptSummary;
+      if (projection.hasUnknownSource) {
+        return text('部分线路待确认', 'Some routes unconfirmed');
+      }
+      return text('按原配置连接', 'Using configured routes');
+    }
 
     if (_lastProbe != widget.pathProbeResult) {
       _lastProbe = widget.pathProbeResult;
@@ -597,8 +681,13 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final reroutedCount = ownerMatches ? wins.reroutes : 0;
       final trialCount = ownerMatches ? wins.trials : 0;
       final attentionCount = projection.attention.length;
+      // The first-connection guide sits above the entire map. Once it has
+      // scrolled away, keep its action with the explanation below the map.
+      // Do not insert or reposition a strip on an empty map while scrolling.
+      final afterGuide = projection.lines.isNotEmpty &&
+          AtlasViewport.maybeOf(context)?.pastHeader == true;
       final showSetup = current &&
-          !widget.guideVisible &&
+          (!widget.guideVisible || afterGuide) &&
           attentionCount == 0 &&
           reroutedCount == 0 &&
           (widget.needsRoutingSetup ??
@@ -651,7 +740,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                 label: reroutedCount == 0 &&
                         attentionCount == 0 &&
                         widget.smartRoutingEnabled != null
-                    ? zeroLabel
+                    ? configuredRouteSummary()
                     : projection.lines.isEmpty && reroutedCount == 0
                         ? text('等待本次连接的访问记录', 'Waiting for access records')
                         : attentionCount > 0 && reroutedCount > 0
@@ -699,7 +788,9 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                         : showSetup
                             ? widget.smartRoutingEnabled == false
                                 ? text('选路设置', 'Routing settings')
-                                : text('选择规则', 'Choose rules')
+                                : review
+                                    ? text('重新确认', 'Review rules')
+                                    : text('选择规则', 'Choose rules')
                             : text('展开线路图', 'Expand map'),
                 onPressed: attentionCount > 0
                     ? () => _showFilter(HomeConnectionFilter.attention)
@@ -709,7 +800,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                             : openImpact
                         : showSetup
                             ? widget.onConfigureAdaptiveRouting
-                            : widget.onOpenMap,
+                            : () => _atlasKey.currentState?.openMap(),
                 onOpenProblem: attentionCount == 0
                     ? null
                     : () => openLine(projection.attention.first),
@@ -788,7 +879,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             final columns = ((grid.maxWidth + tileGap) / (tileWidth + tileGap))
                 .floor()
                 .clamp(1, 3);
-            Widget nodeTile(HomeNetworkNode node) => KeyedSubtree(
+            Widget nodeTile(HomeNetworkNode node, {bool fullRow = false}) =>
+                KeyedSubtree(
                   key: ValueKey((node.kind, node.name)),
                   child: _NodeCell(
                     key: ValueKey(node.id),
@@ -806,31 +898,42 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                     current: current,
                     onTap: () => widget.onInspectNode(node),
                     selectorControl: _selectorControl(node),
+                    inlineSelector: fullRow &&
+                        grid.maxWidth >= 308 * math.max(1.0, textScale),
                   ),
                 );
-            final tiles = projection.nodes.map(nodeTile).toList();
+            // A selector carries an interactive member row. Mixing it with a
+            // plain exit stretched the shorter card to nearly twice its height.
+            // Keep the ranking within each section and fill partial rows.
+            final groups = <HomeNetworkNode>[], exits = <HomeNetworkNode>[];
+            for (final node in projection.nodes) {
+              (node.selectorGroup == null ? exits : groups).add(node);
+            }
+            final rows = <Widget>[];
+            for (final section in [groups, exits]) {
+              for (var index = 0; index < section.length; index += columns) {
+                final end = math.min(index + columns, section.length);
+                if (end - index == 1) {
+                  rows.add(nodeTile(section[index], fullRow: true));
+                } else {
+                  rows.add(IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: tileGap,
+                      children: [
+                        for (var i = index; i < end; i++)
+                          Expanded(child: nodeTile(section[i])),
+                      ],
+                    ),
+                  ));
+                }
+              }
+            }
             return Column(
+              key: const ValueKey('live-exit-grid'),
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: tileGap,
-              children: [
-                if (columns == 1)
-                  ...tiles
-                else
-                  for (var index = 0; index < tiles.length; index += columns)
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: tileGap,
-                        children: [
-                          for (var offset = 0; offset < columns; offset++)
-                            Expanded(
-                                child: index + offset < tiles.length
-                                    ? tiles[index + offset]
-                                    : const SizedBox.shrink()),
-                        ],
-                      ),
-                    ),
-              ],
+              children: rows,
             );
           });
 
@@ -904,6 +1007,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       };
       void browseSelected() {
         if (_filter == HomeConnectionFilter.all ||
+            selected.isEmpty ||
             widget.onBrowseFiltered == null) {
           widget.onBrowseLines();
         } else {
@@ -946,13 +1050,27 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         icon: Icons.list_rounded,
         onPressed: browseSelected,
       );
+      final emptySelection = current &&
+              _filter == HomeConnectionFilter.rerouted &&
+              selected.isEmpty
+          ? appFilter != null
+              ? text('这个应用近期没有换线记录。', 'No recent reroutes for this app.')
+              : reroutedCount > 0
+                  ? text('本次有过换线，近期列表已没有对应的连接。',
+                      'Earlier reroutes are no longer in the recent connections list.')
+                  : zeroLabel
+          : null;
       final routeMap = _HomeRouteAtlas(
         host: widget,
-        onExpand: widget.onExpandSelection == null ? null : _expandMap,
+        onExpand: _expandMap,
         returnedFocus: _returnedFocus,
         projection: projection,
         lines: selected,
+        allLines: allLines,
         filter: _filter,
+        emptySelection: emptySelection,
+        reviewRoutes:
+            current && allLines.isNotEmpty ? widget.onReviewRoutes : null,
         filters: filters,
         wide: wide,
         book: book,
@@ -963,7 +1081,13 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         key: _atlasKey,
         producer: producer,
       );
-      if (widget.fullscreen) return routeMap;
+      if (widget.fullscreen) {
+        return HomeExpandedRouteMap(
+          onBrowseNodes: projection.byId.isEmpty ? null : widget.onBrowseNodes,
+          onBrowseLines: allLines.isEmpty ? null : browseSelected,
+          child: routeMap,
+        );
+      }
       final streamBody = LayoutBuilder(
           key: ValueKey((_filter, selected.isEmpty)),
           builder: (context, box) {
@@ -985,15 +1109,10 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                        _filter != HomeConnectionFilter.rerouted || !current
+                        emptySelection == null
                             ? text('此筛选暂无记录', 'No matching observations')
-                            : appFilter != null
-                                ? text('这个应用近期没有换线记录。',
-                                    'No recent reroutes for this app.')
-                                : reroutedCount > 0
-                                    ? text('本次有过换线，近期列表已没有对应的连接。',
-                                        'Earlier reroutes are no longer in the recent connections list.')
-                                    : zeroLabel,
+                            : text('这里只显示 NetPilot 实际改选出口的连接。',
+                                'Only connections that switched routes appear here.'),
                         style: theme.textTheme.bodySmall),
                   ),
                 if (tabular && selected.isNotEmpty)
@@ -1681,6 +1800,7 @@ class _NodeCell extends StatelessWidget {
     required this.current,
     required this.onTap,
     this.selectorControl,
+    required this.inlineSelector,
   });
 
   final HomeNetworkNode node;
@@ -1690,6 +1810,7 @@ class _NodeCell extends StatelessWidget {
   final bool current;
   final VoidCallback onTap;
   final Widget? selectorControl;
+  final bool inlineSelector;
 
   @override
   Widget build(BuildContext context) {
@@ -1717,7 +1838,8 @@ class _NodeCell extends StatelessWidget {
         Tooltip(
           message:
               t.isZh ? '此出口有 NetPilot 选中的线路' : 'Carrying rerouted connections',
-          child: const Icon(Icons.circle, size: 7, color: NetPilotTheme.brand),
+          child: const Icon(Icons.circle,
+              size: 7, color: NetPilotTheme.selectedRoute),
         ),
       if (hasAttention)
         Tooltip(
@@ -1727,11 +1849,76 @@ class _NodeCell extends StatelessWidget {
               size: 7, color: attentionTone.palette(theme.colorScheme).$2),
         ),
     ];
+    final overview =
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 2,
+          children: [
+            Text(node.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w700,
+                    color: NetPilotTheme.ink)),
+            Text(current ? (t.isZh ? '$count 活跃' : '$count active') : '—',
+                style: caption?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: hasAttention
+                        ? attentionTone.palette(theme.colorScheme).$2
+                        : count > 0
+                            ? NetPilotTheme.healthy
+                            : NetPilotTheme.graphMuted)),
+          ],
+        ),
+      ),
+      const SizedBox(height: 4),
+      ValueListenableBuilder(
+        valueListenable: traffic.bytes,
+        builder: (_, bytes, __) {
+          final label = bytes != null
+              ? '↑${formatByteCount(bytes.upload)} ↓${formatByteCount(bytes.download)}'
+              : stats != null
+                  ? (t.isZh ? '已记录' : 'Observed')
+                  : current
+                      ? (t.isZh ? '待命' : 'Standby')
+                      : '—';
+          return Tooltip(
+              message: label,
+              child: Text(label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: bytes != null ? monoCaption : caption));
+        },
+      ),
+      const SizedBox(height: 4),
+      if (latency != null)
+        Wrap(
+          spacing: 5,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [protocol, latency, ...statuses],
+        )
+      else
+        Row(children: [
+          Flexible(child: protocol),
+          for (final status in statuses)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 5),
+              child: status,
+            ),
+        ]),
+    ]);
     return ExperienceTactile(
       pressedScale: 0.975,
       child: Material(
         color: rerouted
-            ? const Color(0xffeff4ff)
+            ? NetPilotTheme.selectedRouteSurface
             : count > 0
                 ? Colors.white
                 : const Color(0xfffafbfd),
@@ -1743,7 +1930,7 @@ class _NodeCell extends StatelessWidget {
               color: hasAttention
                   ? attentionTone.border(theme.colorScheme)
                   : rerouted
-                      ? const Color(0xffbfdbfe)
+                      ? const Color(0xffd7ccff)
                       : count > 0
                           ? NetPilotTheme.graphBorder
                           : NetPilotTheme.hairline),
@@ -1756,74 +1943,18 @@ class _NodeCell extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(9, 8, 9, 8),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  runSpacing: 2,
-                  children: [
-                    Text(node.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w700,
-                            color: NetPilotTheme.ink)),
-                    Text(
-                        current
-                            ? (t.isZh ? '$count 活跃' : '$count active')
-                            : '—',
-                        style: caption?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: hasAttention
-                                ? attentionTone.palette(theme.colorScheme).$2
-                                : count > 0
-                                    ? NetPilotTheme.healthy
-                                    : NetPilotTheme.graphMuted)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 4),
-              ValueListenableBuilder(
-                valueListenable: traffic.bytes,
-                builder: (_, bytes, __) {
-                  final label = bytes != null
-                      ? '↑${formatByteCount(bytes.upload)} ↓${formatByteCount(bytes.download)}'
-                      : stats != null
-                          ? (t.isZh ? '已记录' : 'Observed')
-                          : current
-                              ? (t.isZh ? '待命' : 'Standby')
-                              : '—';
-                  return Tooltip(
-                      message: label,
-                      child: Text(label,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: bytes != null ? monoCaption : caption));
-                },
-              ),
-              const SizedBox(height: 4),
-              if (latency != null)
-                Wrap(
-                  spacing: 5,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [protocol, latency, ...statuses],
-                )
-              else
+              if (inlineSelector && selectorControl != null)
                 Row(children: [
-                  Flexible(child: protocol),
-                  for (final status in statuses)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(start: 5),
-                      child: status,
-                    ),
-                ]),
-              if (selectorControl != null) ...[
-                const SizedBox(height: 5),
-                selectorControl!,
+                  Expanded(child: overview),
+                  const SizedBox(width: 16),
+                  Expanded(child: selectorControl!),
+                ])
+              else ...[
+                overview,
+                if (selectorControl != null) ...[
+                  const SizedBox(height: 5),
+                  selectorControl!
+                ]
               ],
               if (current)
                 ValueListenableBuilder(
@@ -1844,7 +1975,9 @@ class _NodeCell extends StatelessWidget {
                                         ? attentionTone
                                             .palette(theme.colorScheme)
                                             .$2
-                                        : NetPilotTheme.brand,
+                                        : rerouted
+                                            ? NetPilotTheme.selectedRoute
+                                            : NetPilotTheme.brand,
                                     duration:
                                         ExperienceMotion.inspection(context) ==
                                                 Duration.zero

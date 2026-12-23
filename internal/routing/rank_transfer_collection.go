@@ -40,8 +40,8 @@ func preferTransferCollectionBaseline(input RankInput, validated rankValidation,
 	if _, ok := findRankCandidate(candidates, v.Baseline); !ok {
 		return false
 	}
-	baseline := validated.healthByPath[pathIdentityOf(v.Baseline)]
-	winner := validated.healthByPath[pathIdentityOf(candidates[0].path)]
+	baseline := validated.healthByPath.get(pathIdentityOf(v.Baseline))
+	winner := validated.healthByPath.get(pathIdentityOf(candidates[0].path))
 	if !transferPathHasNoAvailabilityLoss(baseline, validated, input.NowUnixMS) ||
 		transferAvailabilityLower(baseline, winner) {
 		return false

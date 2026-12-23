@@ -86,7 +86,14 @@ func connectionObservation(profile string, event statistic.ConnectionMonitorEven
 	}
 	if r.RouteSource != 0 && m.RouteOriginalAdapter != "" {
 		r.RouteDecision = &pb.RuntimeRouteDecision{OriginalAdapter: m.RouteOriginalAdapter, OriginalLeaf: m.RouteMatchedAdapter,
-			GrantSha256: m.RouteGrantSHA256, Reason: pb.RuntimeRouteChangeReason(pb.RuntimeRouteChangeReason_value["RUNTIME_ROUTE_CHANGE_REASON_"+strings.ToUpper(m.RouteChangeReason)])}
+			SelectionBasis: pb.RuntimeRouteSelectionBasis(pb.RuntimeRouteSelectionBasis_value["RUNTIME_ROUTE_SELECTION_BASIS_"+strings.ToUpper(m.RouteSelectionBasis)]),
+			CandidateCount: uint32(m.RouteCandidateCount), DirectCandidate: m.RouteDirectCandidate,
+			DirectRaced: m.RouteDirectRaced, ServerHelloUs: uint64(m.RouteServerHelloUS),
+			DirectMissingIpVersion: uint32(m.RouteDirectMissingIPVersion),
+			TlsRaceSkip:            pb.RuntimeTLSRaceSkip(pb.RuntimeTLSRaceSkip_value["RUNTIME_TLS_RACE_SKIP_"+strings.ToUpper(m.RouteTLSRaceSkip)]),
+			SelectionDetail:        pb.RuntimeSelectionDetail(pb.RuntimeSelectionDetail_value["RUNTIME_SELECTION_DETAIL_"+strings.ToUpper(m.RouteSelectionDetail)]),
+			PriorDeliveryGapMs:     m.RoutePriorDeliveryGapMS,
+			GrantSha256:            m.RouteGrantSHA256, Reason: pb.RuntimeRouteChangeReason(pb.RuntimeRouteChangeReason_value["RUNTIME_ROUTE_CHANGE_REASON_"+strings.ToUpper(m.RouteChangeReason)])}
 	}
 	return r
 }

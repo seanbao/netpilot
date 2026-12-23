@@ -274,7 +274,7 @@ String _tunElevationHint(bool zh, TargetPlatform? platform) {
       : 'You can keep using the local proxy. Install the Ubuntu .deb package to enable TUN for this user.';
 }
 
-class _DesktopProxyTileState extends State<DesktopProxyTile> {
+abstract class _ProxyActions<T extends StatefulWidget> extends State<T> {
   bool _changing = false;
 
   void _feedback(String text) {
@@ -284,17 +284,164 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _copy(String address, {DesktopProxyShell? shell}) async {
+  Future<void> _copy(String address,
+      {DesktopProxyShell? shell, bool addressOnly = false}) async {
     final t = context.t;
+    final transport =
+        context.getInheritedWidgetOfExactType<DesktopProxyScope>()?.transport;
+    if (transport?.interruption != null ||
+        transport?.latestSnapshot?.mixedProxy != address) {
+      _feedback(t.isZh ? '代理地址已变更，请重试' : 'Proxy address changed. Try again.');
+      return;
+    }
     try {
-      await writePlatformClipboardText(
-          desktopProxyCommand(address, t.desktopPlatform!, shell: shell));
-      _feedback(t.isZh ? '代理命令已复制' : 'Proxy command copied');
+      await writePlatformClipboardText(addressOnly
+          ? address
+          : desktopProxyCommand(address, t.desktopPlatform!, shell: shell));
+      _feedback(addressOnly
+          ? (t.isZh ? '代理地址已复制' : 'Proxy address copied')
+          : (t.isZh ? '代理命令已复制' : 'Proxy command copied'));
     } catch (_) {
       _feedback(t.isZh ? '无法访问剪贴板' : 'Clipboard unavailable');
     }
   }
 
+  Future<void> _setProxy(DesktopProxyController transport,
+      DesktopProxySnapshot event, bool enabled) async {
+    if (_changing) return;
+    final zh = context.t.isZh;
+    setState(() => _changing = true);
+    try {
+      await transport.setSystemProxy(event, enabled);
+    } catch (_) {
+      _feedback(zh ? '系统代理设置失败' : 'Could not update system proxy');
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+}
+
+/// Keep the actual random listener port within reach while the map is open.
+/// Use the daemon's owner-bound snapshot for every toggle, never the YAML port.
+class DesktopProxyQuickActions extends StatefulWidget {
+  const DesktopProxyQuickActions({super.key});
+
+  @override
+  State<DesktopProxyQuickActions> createState() =>
+      _DesktopProxyQuickActionsState();
+}
+
+class _DesktopProxyQuickActionsState
+    extends _ProxyActions<DesktopProxyQuickActions> {
+  @override
+  Widget build(BuildContext context) {
+    final host = context
+        .dependOnInheritedWidgetOfExactType<DesktopProxyScope>()
+        ?.transport;
+    if (host == null) return const SizedBox.shrink();
+    final zh = context.t.isZh;
+    final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    return StreamBuilder<DesktopProxySnapshot>(
+      stream: host.events,
+      initialData: host.latestSnapshot,
+      builder: (context, state) {
+        final event = state.data;
+        final address = event?.mixedProxy;
+        if (state.hasError ||
+            host.interruption != null ||
+            event == null ||
+            event.owner == null ||
+            address == null ||
+            event.restorePending) {
+          return const SizedBox.shrink();
+        }
+        final proxy = zh ? '系统代理' : 'System proxy';
+        final copy = zh ? '复制代理地址' : 'Copy proxy address';
+        return LayoutBuilder(builder: (context, box) {
+          final available = box.maxWidth;
+          // Keep the port legible. Drop the switch label before shortening
+          // the address, and keep the full copy value in its tooltip.
+          final canToggle = event.systemProxyAvailable && available >= 126;
+          final space = available - (canToggle ? 78.0 : 6.0);
+          final port = address
+              .substring(address.lastIndexOf(':').clamp(0, address.length));
+          final addressWidth = 48.0 + 8.5 * address.length * scale;
+          final wantLabel =
+              canToggle && space >= addressWidth + (zh ? 64 : 99) * scale;
+          final visible = space >= addressWidth
+              ? address
+              : space >= 48 + 8.5 * port.length * scale
+                  ? port
+                  : null;
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+              child: TextButton(
+                key: const Key('desktop-copy-endpoint'),
+                onPressed: () => _copy(address, addressOnly: true),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(40, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  backgroundColor: Colors.white.withValues(alpha: .84),
+                  side: const BorderSide(color: NetPilotTheme.graphBorder),
+                  foregroundColor: NetPilotTheme.brand,
+                ),
+                child: Tooltip(
+                  message: '$copy · HTTP / SOCKS5 · $address',
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (visible != null) ...[
+                      Flexible(
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(visible,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: NetPilotTheme.graphInk,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures()
+                                      ])))),
+                      const SizedBox(width: 8),
+                    ],
+                    const Icon(Icons.copy_rounded, size: 16),
+                  ]),
+                ),
+              ),
+            ),
+            if (canToggle) ...[
+              const SizedBox(width: 10),
+              Tooltip(
+                message: proxy,
+                child: MergeSemantics(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (wantLabel)
+                      Text(proxy,
+                          maxLines: 1,
+                          style: const TextStyle(
+                              fontSize: 13,
+                              color: NetPilotTheme.graphMuted,
+                              fontWeight: FontWeight.w600)),
+                    Switch(
+                      key: const Key('desktop-quick-system-proxy'),
+                      value: event.systemProxyActive,
+                      onChanged: _changing
+                          ? null
+                          : (value) => _setProxy(host, event, value),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
+            const SizedBox(width: 6),
+          ]);
+        });
+      },
+    );
+  }
+}
+
+class _DesktopProxyTileState extends _ProxyActions<DesktopProxyTile> {
   Future<void> _relaunch(DesktopWindowChannel window) async {
     final zh = context.t.isZh;
     setState(() => _changing = true);
@@ -335,19 +482,6 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       _feedback(zh
           ? '未能为当前用户启用 TUN。可继续使用本地代理。'
           : 'Could not enable TUN for this user. You can keep using the local proxy.');
-    } finally {
-      if (mounted) setState(() => _changing = false);
-    }
-  }
-
-  Future<void> _setProxy(DesktopProxyController transport,
-      DesktopProxySnapshot event, bool enabled) async {
-    final zh = context.t.isZh;
-    setState(() => _changing = true);
-    try {
-      await transport.setSystemProxy(event, enabled);
-    } catch (_) {
-      _feedback(zh ? '系统代理设置失败' : 'Could not update system proxy');
     } finally {
       if (mounted) setState(() => _changing = false);
     }

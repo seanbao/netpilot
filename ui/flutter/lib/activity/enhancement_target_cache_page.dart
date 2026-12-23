@@ -347,8 +347,8 @@ class _EnhancementTargetCachePageState
                                   '仅解除此目标的试用暂停。新连接仍需当前来源、授权、合格样本与预算；不会重放下载、恢复旧权限或延长期限。',
                                   'Only remove this target’s trial pause. New connections still require current sources, permissions, qualifying samples and budgets. Downloads are not replayed, and old permissions or deadlines are not renewed.')
                               : text(
-                                  '仅停止此目标后续新连接的传输试用，不中断已有下载，不清除学习，不撤销增强授权，也不更改原 YAML 或规则。',
-                                  'Only pause transfer trials on future connections for this target. Existing downloads, learning, enhancement permissions, original YAML and rules are unchanged.')),
+                                  '只暂停这个目标的新连接试用。已有下载继续，学习记录、换线授权、原 YAML 和规则不变。',
+                                  'Pause transfer trials on new connections to this destination. Current downloads continue. History, rerouting permissions, YAML and rules stay unchanged.')),
                     ]),
                 actions: [
                   TextButton(
@@ -484,8 +484,8 @@ class _EnhancementTargetCachePageState
                           ? text('范围：这个配置的全部增强学习记录',
                               'Scope: all enhancement learning in this configuration')
                           : _endpointLabel(target)),
-                      Text(text('清除学习与传输历史，只影响后续新连接的评估。原 YAML、规则、增强授权和已有连接不变。',
-                          'Clear learning and transfer history for future connection assessment. Original YAML, rules, enhancement permissions and existing connections remain unchanged.')),
+                      Text(text('清除历史后，新连接会重新评估线路。已有连接、换线授权、原 YAML 和规则不变。',
+                          'New connections will be assessed again after clearing history. Original YAML, rules, rerouting permissions and open connections stay unchanged.')),
                       Text(text(
                           '若 Core 保存了原快照，可在原期限内单独审阅恢复；清除本身不恢复自动选择或解除临时线路。',
                           'If Core saves an original snapshot, it can be reviewed separately for restoration within its original deadline. Clearing does not remove temporary routing settings.')),

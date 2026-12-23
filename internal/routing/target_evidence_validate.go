@@ -52,10 +52,25 @@ func ValidateTargetEvidenceSnapshot(snapshot TargetEvidenceSnapshot, scope Targe
 		leases[lease.Target] = lease
 	}
 	keys := make(map[TargetEvidenceKey]struct{}, len(snapshot.Records))
-	pairCounts := make(map[targetEvidencePair]int)
-	pairWatermarks := make(map[targetEvidencePair]int64)
+	type pairState struct {
+		count     int
+		watermark int64
+	}
+	pairs := make(map[targetEvidencePair]pairState)
+	// Size once, without trusting raw record lengths. The two usual paths
+	// fit in a local array. Larger histories use one pre-sized index. The
+	// per-pair limits below still reject an oversized row before insertion.
 	type receiptIdentity struct{ request, attempt, level, contract string }
-	receipts := make(map[receiptIdentity]struct{})
+	var recent [2 * MaxTargetEvidencePerEntry]receiptIdentity
+	total := 0
+	for i := range snapshot.Records {
+		total += min(len(snapshot.Records[i].Events), int(limits.EventsPerEntry))
+	}
+	var receipts map[receiptIdentity]struct{}
+	if total > len(recent) {
+		receipts = make(map[receiptIdentity]struct{}, min(total, int(limits.MaxEntries)*int(limits.EventsPerEntry)))
+	}
+	count := 0
 	for _, record := range snapshot.Records {
 		lease, exists := leases[record.Key.Target]
 		if !exists || lease.Epoch != record.TargetEpoch || record.DiscardThroughUnixMS < 0 ||
@@ -67,29 +82,43 @@ func ValidateTargetEvidenceSnapshot(snapshot TargetEvidenceSnapshot, scope Targe
 		}
 		keys[record.Key] = struct{}{}
 		pair := targetEvidencePairOf(record.Key)
-		if watermark, exists := pairWatermarks[pair]; exists && watermark != record.DiscardThroughUnixMS {
+		state, present := pairs[pair]
+		if present && state.watermark != record.DiscardThroughUnixMS {
 			return ErrTargetEvidenceFence
 		}
-		pairWatermarks[pair] = record.DiscardThroughUnixMS
-		pairCounts[pair] += max(1, len(record.Events))
-		if len(pairCounts) > int(limits.MaxEntries) || pairCounts[pair] > int(limits.EventsPerEntry) {
+		state.watermark = record.DiscardThroughUnixMS
+		state.count += max(1, len(record.Events))
+		pairs[pair] = state
+		if len(pairs) > int(limits.MaxEntries) || state.count > int(limits.EventsPerEntry) {
 			return ErrTargetEvidenceCapacity
 		}
-		if len(record.Events) > int(limits.EventsPerEntry) {
-			return ErrTargetEvidenceCapacity
+		// Both lookup tables were built from fully validated identities.
+		// Check the layer once for this record. Each event must name that
+		// exact record, including the target, path and verification ID.
+		if _, ok := paths[record.Key.Path]; !ok {
+			return ErrTargetEvidenceFence
 		}
-		if err := validateTargetEvidenceKey(snapshot, record.Key); err != nil {
+		if err := validateTargetEvidenceLayer(record.Key); err != nil {
 			return err
 		}
-		for i, event := range record.Events {
-			if event.Key != record.Key || targetObservationEpoch(event) != record.TargetEpoch ||
-				(i > 0 && compareTargetObservation(record.Events[i-1], event) >= 0) {
+		for i := range record.Events {
+			event := &record.Events[i]
+			if event.Key != record.Key || targetObservationEpoch(*event) != record.TargetEpoch ||
+				(i > 0 && compareTargetObservation(record.Events[i-1], *event) >= 0) {
 				return ErrInvalidTargetEvidence
 			}
-			if err := validateTargetObservation(snapshot, event, snapshot.ObservedAtUnixMS); err != nil {
+			if err := validateObservationForKey(&snapshot, event, lease, snapshot.ObservedAtUnixMS); err != nil {
 				return err
 			}
 			identity := receiptIdentity{event.RequestID, event.AttemptID, string(event.Key.Level), event.Key.VerificationID}
+			if receipts == nil {
+				if slices.Contains(recent[:count], identity) {
+					return ErrInvalidTargetEvidence
+				}
+				recent[count] = identity
+				count++
+				continue
+			}
 			if _, duplicate := receipts[identity]; duplicate {
 				return ErrInvalidTargetEvidence
 			}
@@ -107,8 +136,20 @@ func validTargetEvidenceScope(scope TargetEvidenceScope) bool {
 
 func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObservation, nowUnixMS int64) error {
 	lease, exists := targetEvidenceLease(snapshot, event.Key.Target)
-	if !exists || event.Scope != snapshot.Scope || event.ScopeEpoch != snapshot.ScopeEpoch ||
-		targetObservationEpoch(event) != lease.Epoch || event.Target.Identity != event.Key.Target {
+	if !exists || !slices.Contains(snapshot.Paths, event.Key.Path) {
+		return ErrTargetEvidenceFence
+	}
+	if err := validateTargetEvidenceLayer(event.Key); err != nil {
+		return err
+	}
+	return validateObservationForKey(&snapshot, &event, lease, nowUnixMS)
+}
+
+// The key has already joined the exact validated lease and path. All producer
+// data, admission metadata, provenance, timing and outcome checks stay per event.
+func validateObservationForKey(snapshot *TargetEvidenceSnapshot, event *TargetObservation, lease TargetEvidenceLease, nowUnixMS int64) error {
+	if event.Scope != snapshot.Scope || event.ScopeEpoch != snapshot.ScopeEpoch ||
+		targetObservationEpoch(*event) != lease.Epoch || event.Target.Identity != event.Key.Target {
 		return ErrTargetEvidenceFence
 	}
 	if event.TargetEpoch == 0 {
@@ -120,9 +161,6 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 		}
 	} else if event.CoreAdmission != (TargetColdAdmission{}) || event.StartedAtUnixMS < lease.IssuedAtUnixMS {
 		return ErrTargetEvidenceFence
-	}
-	if err := validateTargetEvidenceKey(snapshot, event.Key); err != nil {
-		return err
 	}
 	if event.StartedAtUnixMS <= 0 || event.ObservedAtUnixMS < event.StartedAtUnixMS || event.ObservedAtUnixMS > nowUnixMS ||
 		event.ValidUntilUnixMS <= event.ObservedAtUnixMS ||
@@ -136,7 +174,7 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 		event.PlanGeneration == 0 && event.PlanIdentitySHA256 != "" {
 		return ErrInvalidTargetEvidence
 	}
-	if err := validateTargetDescriptor(event.Target, event.ObservedAtUnixMS, event.ValidUntilUnixMS); err != nil {
+	if err := validateTargetDescriptorSource(event.Target, event.ObservedAtUnixMS, event.ValidUntilUnixMS); err != nil {
 		return err
 	}
 	switch event.Source {
@@ -179,13 +217,7 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 	return nil
 }
 
-func validateTargetEvidenceKey(snapshot TargetEvidenceSnapshot, key TargetEvidenceKey) error {
-	if err := ValidateTargetIdentity(key.Target); err != nil {
-		return err
-	}
-	if !slices.Contains(snapshot.Paths, key.Path) {
-		return ErrTargetEvidenceFence
-	}
+func validateTargetEvidenceLayer(key TargetEvidenceKey) error {
 	switch key.Level {
 	case TargetEvidenceDial, TargetEvidenceBidirectional:
 		if key.VerificationID != "" {
@@ -202,10 +234,12 @@ func validateTargetEvidenceKey(snapshot TargetEvidenceSnapshot, key TargetEviden
 }
 
 func validTargetReceiptID(value string) bool {
-	if !validOpaqueContextID(value) {
+	if len(value) == 0 || len(value) > 256 {
 		return false
 	}
-	for _, character := range value {
+	// This alphabet is a strict subset of printable ASCII.
+	for i := 0; i < len(value); i++ {
+		character := value[i]
 		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
 			character >= '0' && character <= '9' || character == ':' || character == '_' || character == '-' || character == '.') {
 			return false
@@ -214,10 +248,7 @@ func validTargetReceiptID(value string) bool {
 	return true
 }
 
-func validateTargetDescriptor(target TargetDescriptor, observedAt, validUntil int64) error {
-	if err := ValidateTargetIdentity(target.Identity); err != nil {
-		return err
-	}
+func validateTargetDescriptorSource(target TargetDescriptor, observedAt, validUntil int64) error {
 	if target.Confidence != TargetConfidenceObserved && target.Confidence != TargetConfidenceCorroborated && target.Confidence != TargetConfidenceCurrentMapping {
 		return ErrInvalidTargetEvidence
 	}

@@ -41,7 +41,8 @@ class SmartRoutingStatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     String s(String zh, String en) => t.isZh ? zh : en;
-    final active = RoutingGrantStatus.maybeOf(context)?.active;
+    final grantStatus = RoutingGrantStatus.maybeOf(context);
+    final active = grantStatus?.active;
     final policy = routingPolicyPresentation(config);
     final name = routingPolicyName(t, policy);
     final count = active?.length;
@@ -85,12 +86,18 @@ class SmartRoutingStatusBanner extends StatelessWidget {
       if (policy.kind != RoutingPolicyPresentationKind.unavailable) {
         preference = s('已选排序偏好「$name」', 'Selected preference “$name”');
       }
-      summary = s('尚未授权自动换线', 'No rerouting permissions saved');
+      final reviewCount = grantStatus?.reviewCount ?? 0;
+      summary = reviewCount > 0
+          ? s('配置已变更，$reviewCount 条选路授权待确认',
+              'Profile changed · $reviewCount routing permissions need review')
+          : s('尚未授权自动换线', 'No rerouting permissions saved');
       if (onOpenGrants != null) {
         action = FilledButton(
             key: const Key('smart-routing-authorize-cta'),
             onPressed: busy ? null : onOpenGrants,
-            child: Text(s('去授权范围', 'Authorize scopes')));
+            child: Text(reviewCount > 0
+                ? s('查看授权', 'Review permissions')
+                : s('去授权范围', 'Authorize scopes')));
       }
     } else if (!connected) {
       summary = s('已保存 $count 条授权 · 连接后查看加载状态',

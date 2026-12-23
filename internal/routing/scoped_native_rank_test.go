@@ -136,6 +136,52 @@ func TestScopedMatchWithFiveProxiesIncludesUntriedDirectInAttemptBudget(t *testi
 	}
 }
 
+func TestScopedDirectMatchGivesAnUnmeasuredProxyTimeToCompete(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "local", Direction: "direct"}, {Identity: "relay", Direction: "proxy"}}
+	ranker, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ScopedNativeRankInput{
+		NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_005_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "target.example"}, ColdOriginalIdentity: "local",
+	}
+	check := func(wantDelay uint32) {
+		t.Helper()
+		got, err := ranker.Rank(input)
+		if err != nil || !slices.Equal(got.OrderedCandidateIdentities, []string{"local", "relay"}) ||
+			got.Plan.Secondary == nil || *got.Plan.Secondary != ranker.paths["relay"] || got.Plan.HedgeDelayMS != wantDelay {
+			t.Fatalf("order %v, delay %d, want %d: %v", got.OrderedCandidateIdentities, got.Plan.HedgeDelayMS, wantDelay, err)
+		}
+	}
+	check(policy.HedgeDelayMS) // No final MATCH authorization.
+	input.ProfileFallbackProtocol = TargetTCP
+	check(minimumHedgeDelayMS)
+	input.ColdOriginalIdentity = ""
+	input.HealthObservedAtUnixMS = input.NowUnixMS - 1
+	local := healthyPath(9900, 160, 180, 1_000_000)
+	local.ContextID, local.LastObservedUnixMS = input.Network.OpaqueID, input.HealthObservedAtUnixMS
+	input.Health = []ScopedNativeRankHealth{{"local", local}}
+	check(policy.HedgeDelayMS) // A hot DIRECT winner may have come from a proxy rule.
+	relay := local
+	relay.ConnectLatencyP50MS, relay.ConnectLatencyP95MS = 210, 230
+	input.Health = append(input.Health, ScopedNativeRankHealth{"relay", relay})
+	check(policy.HedgeDelayMS) // Both paths now have evidence.
+	input.Health[1].Health.ConnectLatencyP50MS, input.Health[1].Health.ConnectLatencyP95MS = 60, 80
+	got, err := ranker.Rank(input)
+	if err != nil || !slices.Equal(got.OrderedCandidateIdentities, []string{"relay", "local"}) ||
+		got.Plan.HedgeDelayMS != policy.HedgeDelayMS {
+		t.Fatal("measured faster proxy did not become the primary", got, err)
+	}
+	input.Health[1].Health.State, input.Health[1].Health.ConsecutiveFailures = PathHealthDegraded, 1
+	got, err = ranker.Rank(input)
+	if err != nil || got.Plan.Secondary != nil || got.Plan.HedgeDelayMS != 0 ||
+		!slices.Equal(got.OrderedCandidateIdentities, []string{"local", "relay"}) {
+		t.Fatal("a failing proxy must stay a serial fallback", got, err)
+	}
+}
+
 func scopedNativeRankFixture(t *testing.T) (*ScopedNativeRanker, ScopedNativeRankInput) {
 	t.Helper()
 	graph, behavior := rankFixture(t, "latency_first", 491)
@@ -481,5 +527,173 @@ func TestScopedTLSHelloRankUsesCanonicalStaggerAndHealthFilter(t *testing.T) {
 	result, err = r.Rank(input)
 	if err != nil || result.Plan.Secondary != nil || result.Plan.HedgeDelayMS != 0 {
 		t.Fatal("serial policy acquired a secondary", result, err)
+	}
+}
+
+func TestQUICInitialDiversifiesOnlyTheColdFallbackTie(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}}
+	proxies := []string{"base", "p2", "p3", "p4", "p5"}
+	for _, id := range proxies {
+		paths = append(paths, ScopedNativeRankCandidate{Identity: id, Direction: "proxy"})
+	}
+	r, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_001_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "site.example"}, ColdOriginalIdentity: "base", OriginalGroup: proxies,
+		ProfileFallbackProtocol: TargetUDP}
+	rankOrder := func(in ScopedNativeRankInput) []string {
+		result, err := r.Rank(in)
+		if err != nil || result.Plan.Secondary != nil || result.Plan.HedgeDelayMS != 0 || len(result.OrderedCandidateIdentities) != len(paths) {
+			t.Fatal(err, result.Plan)
+		}
+		return result.OrderedCandidateIdentities
+	}
+	plain := rankOrder(base)
+	in := base
+	in.QUICOpening = true
+	order := rankOrder(in)
+	if plain[0] != "base" || plain[2] != "direct" || order[0] != "base" || order[1] != "direct" ||
+		order[2] != plain[1] || !slices.Equal(order[3:], plain[3:]) {
+		t.Fatalf("unexpected backup change UDP=%v Initial=%v", plain, order)
+	}
+	for _, proto := range []TargetProtocol{"", TargetTCP} {
+		base.ProfileFallbackProtocol, in.ProfileFallbackProtocol = proto, proto
+		if !slices.Equal(rankOrder(base), rankOrder(in)) {
+			t.Fatal("leaked out of QUIC")
+		}
+	}
+	in.ProfileFallbackProtocol = TargetUDP
+	in.ColdOriginalIdentity = ""
+	in.HealthObservedAtUnixMS = in.NowUnixMS - 1
+	h := healthyPath(9900, 40, 42, 1_000_000)
+	h.ContextID, h.LastObservedUnixMS = in.Network.OpaqueID, in.HealthObservedAtUnixMS
+	in.Health = []ScopedNativeRankHealth{{"base", h}}
+	warm := rankOrder(in)
+	in.QUICOpening = false
+	if !slices.Equal(rankOrder(in), warm) {
+		t.Fatal("changed warm order")
+	}
+}
+
+func TestScopedColdDirectUDPReservesFirstBackupOnlyOnTies(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}}
+	for _, id := range []string{"one", "two", "three", "four", "five"} {
+		paths = append(paths, ScopedNativeRankCandidate{Identity: id, Direction: "proxy"})
+	}
+	r, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_001_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "site.example"}, ColdOriginalIdentity: "direct"}
+	order := func() []string {
+		t.Helper()
+		got, err := r.Rank(in)
+		if err != nil || got.Plan.Secondary != nil || len(got.OrderedCandidateIdentities) != len(paths) {
+			t.Fatalf("serial result %v: %v", got, err)
+		}
+		return got.OrderedCandidateIdentities
+	}
+	normal := order()
+	last := normal[len(normal)-1]
+	in.BackupChallengers = []string{last}
+	if !slices.Equal(order(), normal) {
+		t.Fatal("explicit rule inherited MATCH preference")
+	}
+	in.ProfileFallbackProtocol = TargetUDP
+	if got := order(); got[0] != "direct" || got[1] != last || !slices.Equal(got[2:], normal[1:len(normal)-1]) {
+		t.Fatalf("group default outside QUIC attempt budget: %v -> %v", normal, got)
+	}
+	in.ColdOriginalIdentity = ""
+	in.HealthObservedAtUnixMS = in.NowUnixMS - 1
+	bad := healthyPath(9900, 100, 150, 1_000_000)
+	bad.ContextID, bad.LastObservedUnixMS = in.Network.OpaqueID, in.HealthObservedAtUnixMS
+	bad.State, bad.ConsecutiveFailures = PathHealthDegraded, 1
+	in.Health = []ScopedNativeRankHealth{{last, bad}}
+	if got := order(); got[len(got)-1] != last {
+		t.Fatalf("preference overrode failure: %v", got)
+	}
+}
+
+func TestScopedBackupChallengersOnlyAffectEligibleSecondHandshake(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}, {Identity: "a", Direction: "proxy"}, {Identity: "b", Direction: "proxy"}, {Identity: "c", Direction: "proxy"}}
+	r, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_005_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "site.example"}, ColdOriginalIdentity: "direct", ProfileFallbackProtocol: TargetTCP}
+	cold, err := r.Rank(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := cold.OrderedCandidateIdentities
+	last, other := order[3], order[2]
+	in.BackupChallengers = []string{last, other}
+	check := func(second string) {
+		t.Helper()
+		got, err := r.Rank(in)
+		if err != nil || got.Plan.Primary != r.paths["direct"] || got.Plan.Secondary == nil || *got.Plan.Secondary != r.paths[second] ||
+			got.Plan.HedgeDelayMS != minimumHedgeDelayMS || got.OrderedCandidateIdentities[1] != second {
+			t.Fatalf("unexpected secondary for %q: %v %v", second, got.OrderedCandidateIdentities, err)
+		}
+	}
+	check(last)
+	in.ProfileFallbackProtocol = ""
+	ungranted, err := r.Rank(in)
+	if err != nil || !slices.Equal(ungranted.OrderedCandidateIdentities, order) || ungranted.Plan.HedgeDelayMS != policy.HedgeDelayMS {
+		t.Fatal("non-MATCH rule inherited fast challenger", ungranted, err)
+	}
+	in.ProfileFallbackProtocol = TargetTCP
+	in.ColdOriginalIdentity = ""
+	in.HealthObservedAtUnixMS = in.NowUnixMS - 1
+	fail := healthyPath(9900, 160, 180, 1_000_000)
+	fail.ContextID, fail.LastObservedUnixMS = in.Network.OpaqueID, in.HealthObservedAtUnixMS
+	fail.State, fail.ConsecutiveFailures = PathHealthDegraded, 1
+	in.Health = []ScopedNativeRankHealth{{last, fail}}
+	check(other)
+	for _, id := range []string{"direct", "outside"} {
+		in.BackupChallengers = []string{id}
+		if _, err := r.Rank(in); err == nil {
+			t.Fatal("unqualified backup", id)
+		}
+	}
+}
+
+func TestScopedGroupHedgePreservesDirectFallbackAndScoredPrimary(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}, {Identity: "a", Direction: "proxy"}, {Identity: "b", Direction: "proxy"}, {Identity: "c", Direction: "proxy"}}
+	r, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_005_000, Network: rankNetwork(t, graph, policy), MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "site.example"}, ColdOriginalIdentity: "a", ProfileFallbackProtocol: TargetTCP, OriginalGroup: []string{"a", "b", "c"}}
+	normal, err := r.Rank(in)
+	if err != nil || normal.OrderedCandidateIdentities[0] != "a" || normal.OrderedCandidateIdentities[1] != "direct" {
+		t.Fatal("first comparison", err, normal.OrderedCandidateIdentities)
+	}
+	in.BackupChallengers = []string{"b"}
+	changed, err := r.Rank(in)
+	if err != nil || !slices.Equal(changed.OrderedCandidateIdentities[:3], []string{"a", "b", "direct"}) || changed.Plan.Primary != normal.Plan.Primary || changed.Plan.Secondary == nil || *changed.Plan.Secondary != r.paths["b"] {
+		t.Fatal("lost fallback or changed primary", err, changed.OrderedCandidateIdentities)
+	}
+	in.ColdOriginalIdentity = ""
+	in.HealthObservedAtUnixMS = in.NowUnixMS - 1
+	direct := healthyPath(9900, 18, 20, 1_000_000)
+	direct.ContextID, direct.LastObservedUnixMS = in.Network.OpaqueID, in.HealthObservedAtUnixMS
+	in.Health = []ScopedNativeRankHealth{{"direct", direct}}
+	with, err := r.Rank(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.BackupChallengers = nil
+	without, err := r.Rank(in)
+	if err != nil || !slices.Equal(with.OrderedCandidateIdentities, without.OrderedCandidateIdentities) || with.Plan.HedgeDelayMS != without.Plan.HedgeDelayMS {
+		t.Fatal("group coverage displaced measured direct", err)
 	}
 }

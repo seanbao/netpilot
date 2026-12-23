@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -121,6 +120,7 @@ type measuredTransferProxySocketReceipt struct {
 }
 
 type measuredTransferLab struct {
+	relearning         bool
 	releaseHeld        chan struct{}
 	heldOnce           sync.Once
 	sessionStartMS     int64
@@ -179,13 +179,14 @@ func newMeasuredTransferLab(t *testing.T, direction string, scoped bool) (*measu
 	progressBudget := strings.HasSuffix(direction, "_progress_budget")
 	baseDirection := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(direction, "_metered"), "_degraded"), "_autogroup"), "_repeated"), "_progress_budget")
 	baseDirection = strings.TrimSuffix(strings.TrimSuffix(baseDirection, "_late_cohort"), "_late_collect")
+	baseDirection = strings.TrimSuffix(baseDirection, "_relearn")
 	if baseDirection != "proxy_to_direct" && baseDirection != "direct_to_proxy" {
 		t.Fatal("unknown transfer lab direction", direction)
 	}
 	if baseDirection == "direct_to_proxy" {
 		original, fast = "DIRECT", "AUTO"
 	}
-	lab := &measuredTransferLab{releaseHeld: make(chan struct{}), receiptReady: make(chan measuredTransferReceipt, 64), sessionStartMS: time.Now().UnixMilli(), svc: appservice.New(), owner: "rm1:" + strings.Repeat("c", 32) + ":1", events: make(chan tunnel.RouteAttemptObservation, 512),
+	lab := &measuredTransferLab{relearning: strings.HasSuffix(direction, "_relearn"), releaseHeld: make(chan struct{}), receiptReady: make(chan measuredTransferReceipt, 64), sessionStartMS: time.Now().UnixMilli(), svc: appservice.New(), owner: "rm1:" + strings.Repeat("c", 32) + ":1", events: make(chan tunnel.RouteAttemptObservation, 512),
 		network: &model.RuntimeNetworkContextObservation{AndroidNetworkGeneration: 7, Revision: 3, Transport: "wifi", IPv4Available: true, DNSEpoch: 3, RouteEpoch: 3},
 		body:    bytes.Repeat([]byte("actual measured download content\n"), 32768), fastPath: fast, autoGroup: autoGroup, repeatedReview: repeatedReview,
 		progressBudget: progressBudget, scopedProgress: scoped && progressBudget, progressRelease: make(chan struct{})}
@@ -271,167 +272,6 @@ rules:
 	return lab, original, parsed.Proxies
 }
 
-func runMeasuredTransferLab(t *testing.T, direction string) {
-	lab, original, proxies := newMeasuredTransferLab(t, direction, false)
-	fast := lab.fastPath
-	degradation := strings.HasSuffix(direction, "_degraded")
-	tunnel.OnInnerLoading()
-	defer tunnel.OnSuspend()
-	tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
-	defer tunnel.ClearRouteResolutionSelector()
-	if err := tunnel.SetRouteAttemptObserver(func(e tunnel.RouteAttemptObservation) { lab.events <- e }); err != nil {
-		t.Fatal(err)
-	}
-	defer tunnel.SetRouteAttemptObserver(routeAttemptObservations.offer)
-	lab.build(t)
-	finishHeld := lab.openHeld(t, original)
-	var baseline []measuredTransferReceipt
-	for i := 0; i < 3; i++ {
-		r := lab.download(t, "download.example", fmt.Sprintf("baseline-%d", i), true)
-		if r.Path != original {
-			t.Fatalf("baseline %d changed early: %+v", i, r)
-		}
-		baseline = append(baseline, r)
-		next := lab.build(t)
-		if i < 2 && len(next.CatalogExecution.TargetPlans) > 0 && next.CatalogExecution.TargetPlans[0].TransferTrial != nil {
-			t.Fatal("issued before three real samples")
-		}
-	}
-	trialSnapshot := lab.build(t)
-	hot := lab.targetPlan(t, trialSnapshot)
-	if hot.TransferTrial == nil || routePlanPathTag(hot.TransferTrial.Candidate) != fast {
-		t.Fatalf("real measured baseline did not issue default trial: %+v", hot)
-	}
-	if hot.TransferTrial.MaxNewConnections != 3 || hot.TransferTrial.MaxConcurrentConnections != 1 {
-		t.Fatalf("default trial cannot collect the required three independent samples: %+v", hot.TransferTrial)
-	}
-	trialID := hot.TransferTrial.IdentitySHA256
-	if lab.lateCohort != nil {
-		lab.checkLateCohortProgress(t, direction, original, fast, hot, finishHeld)
-		return
-	}
-	if lab.progressBudget {
-		lab.checkTrialProgressBudget(t, direction, original, fast, *hot.TransferTrial, finishHeld)
-		return
-	}
-	for i := 0; i < 3; i++ {
-		r := lab.download(t, "download.example", fmt.Sprintf("trial-%d", i), true)
-		if r.Path != fast {
-			t.Fatalf("actual trial did not use candidate: %+v", r)
-		}
-		last := lab.accepted[len(lab.accepted)-1]
-		if last.TransferTrialIdentitySHA256 != trialID {
-			t.Fatal("real trial event lost admission marker", last)
-		}
-		next := lab.build(t)
-		hot = lab.targetPlan(t, next)
-		if i < 2 && routePlanPathTag(hot.Plan.Primary) != original {
-			t.Fatalf("partial comparison changed primary after trial %d: %+v", i, hot)
-		}
-	}
-	if routePlanPathTag(hot.Plan.Primary) != fast || hot.Plan.ReasonCode != routing.RoutePlanReasonTargetTransfer || hot.TransferTrial != nil {
-		t.Fatalf("measured samples failed comparative promotion: %+v", hot)
-	}
-	if lab.repeatedReview {
-		lab.checkRepeatedTransferReview(t, direction, original, fast, finishHeld)
-		return
-	}
-	if lab.autoGroup {
-		guard := hot.TransferPathGuard
-		lab.checkAutomaticGroupBeforeDial(t, direction, proxies, finishHeld)
-		if os.Getenv("NETPILOT_RELEARN_LAB_CHILD") != "" {
-			if guard == nil {
-				t.Fatal("missing original cohort guard")
-			}
-			lab.checkFreshTransferCohort(t, direction, *guard, original, fast)
-		}
-		return
-	}
-	var warm []measuredTransferReceipt
-	for i := 0; i < 20; i++ {
-		r := lab.download(t, "download.example", fmt.Sprintf("adopted-%d", i), true)
-		if r.Path != fast {
-			t.Fatal("canonical preference not adopted by actual socket", r)
-		}
-		last := lab.accepted[len(lab.accepted)-1]
-		if last.TransferTrialIdentitySHA256 != "" {
-			t.Fatal("adopted flow still consumed trial credit")
-		}
-		warm = append(warm, r)
-		other := lab.download(t, "proxy-only.example", fmt.Sprintf("other-%d", i), false)
-		if other.Path != "AUTO" {
-			t.Fatal("unrelated proxy target was rerouted", other)
-		}
-		lab.build(t)
-	}
-	expectedReceipts := 47
-	var rateChange map[string]any
-	if degradation {
-		before := lab.targetPlan(t, lab.build(t))
-		lab.degradedPath.Store(true)
-		slow := []measuredTransferReceipt{}
-		for i := 0; i < 3; i++ {
-			r := lab.download(t, "download.example", fmt.Sprintf("same-path-slow-%d", i), true)
-			if r.Path != fast || r.ElapsedMS <= baseline[0].ElapsedMS {
-				t.Fatalf("controlled same-path degradation did not occur: %+v", r)
-			}
-			slow = append(slow, r)
-			after := lab.targetPlan(t, lab.build(t))
-			if !reflect.DeepEqual(before.Binding, after.Binding) {
-				t.Fatal("same-node speed change unexpectedly changed target or rule binding")
-			}
-			if i < 2 && after.Plan.Primary != before.Plan.Primary {
-				t.Fatal("one or two changed-rate samples triggered a route change")
-			}
-			if i == 2 && after.Plan.Primary == before.Plan.Primary {
-				t.Fatalf("three slower complete downloads on the same real path left the stale preference active: %+v", slow)
-			}
-			if after.TransferTrial != nil {
-				t.Fatal("speed review refilled the existing trial allowance")
-			}
-		}
-		rateChange = map[string]any{"same_binding": true, "same_node_and_destination": true, "slow_downloads": slow, "stale_preference_retired": true}
-		expectedReceipts += 3
-		after := lab.download(t, "download.example", "after-rate-review", true)
-		if after.Path != baseline[0].Path || after.ElapsedMS >= slow[0].ElapsedMS {
-			t.Fatalf("new complete download did not return to the better original path: %+v", after)
-		}
-		rateChange["after_review_download"] = after
-		expectedReceipts++
-		lab.checkRetiredTransferRead(t, direction)
-	}
-	var addressChange map[string]any
-	if fast == "DIRECT" && !degradation {
-		before := lab.targetPlan(t, lab.build(t))
-		if before.Plan.ReasonCode != routing.RoutePlanReasonTargetTransfer {
-			t.Fatal("comparison expired before address-change experiment")
-		}
-		// This is a real socket to a second namespace address, with the same
-		// domain, rule, catalog and body. No configuration reload or fabricated
-		// native event retires the comparison. The real UDP resolver returns a
-		// new zero-TTL answer; neither resolver nor its cache is replaced here.
-		lab.changedDNS.Store(true)
-		changed := lab.downloadAt(t, "download.example", "new-address", true, "198.51.100.11")
-		last := lab.accepted[len(lab.accepted)-1]
-		if changed.Path != "DIRECT" || changed.Origin != "198.51.100.11:443" || last.DestinationIP != "198.51.100.11" || last.TransferTrialIdentitySHA256 != "" {
-			t.Fatalf("new requested/actual address not proven: receipt=%+v event=%+v", changed, last)
-		}
-		after := lab.targetPlan(t, lab.build(t))
-		if !reflect.DeepEqual(before.Binding, after.Binding) || after.Plan.ReasonCode == routing.RoutePlanReasonTargetTransfer || after.TransferTrial != nil {
-			t.Fatalf("actual address change did not retire comparison under the same binding: %+v", after)
-		}
-		other := lab.download(t, "proxy-only.example", "other-after-address-change", false)
-		if other.Path != "AUTO" {
-			t.Fatal("address retirement changed an unrelated target", other)
-		}
-		addressChange = map[string]any{"client_receipt": changed, "same_observed_binding": true,
-			"comparison_retired": true, "new_trial_published": false, "after_reason": after.Plan.ReasonCode}
-		expectedReceipts += 2
-	}
-	finishHeld()
-	lab.verifyMeasuredResources(t, direction, baseline, warm, expectedReceipts, addressChange, rateChange)
-}
-
 func (lab *measuredTransferLab) verifyMeasuredResources(t *testing.T, direction string, baseline, warm []measuredTransferReceipt, expectedReceipts int, addressChange, rateChange map[string]any) {
 	t.Helper()
 	for _, b := range baseline {
@@ -481,43 +321,6 @@ func (lab *measuredTransferLab) verifyMeasuredResources(t *testing.T, direction 
 		}
 		if err := os.WriteFile(filepath.Join(dir, direction+".json"), data, 0644); err != nil {
 			t.Fatal(err)
-		}
-	}
-}
-
-// Export the actual Core response reached by the complete-resource experiment,
-// so the UI test reads the same retirement facts instead of relabeling a sample.
-func (lab *measuredTransferLab) checkRetiredTransferRead(t *testing.T, direction string) {
-	t.Helper()
-	version, fingerprint, id, deadline := contractv1.ProtocolVersion, contractv1.SchemaFingerprint, "actual-rate-review-read", time.Now().Add(time.Minute).UnixMilli()
-	operation := &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ReadRuntimeTargetEvidence{ReadRuntimeTargetEvidence: &contractv1.ReadRuntimeTargetEvidenceRequest{
-		Selector: &contractv1.ReadRuntimeTargetEvidenceRequest_FirstPage{FirstPage: &contractv1.RuntimeTargetEvidenceFirstPage{ProfileId: lab.profile, PageSize: 1,
-			Target: &contractv1.RuntimeTargetIdentity{Kind: "domain", Value: "download.example", Port: 443, Protocol: "tcp", Family: "any"}}}}}}
-	input, err := proto.Marshal(&contractv1.RequestEnvelope{ProtocolVersion: &version, SchemaFingerprint: &fingerprint, RequestId: &id, DeadlineUnixMs: &deadline, Request: &contractv1.RequestEnvelope_Execute{Execute: operation}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	output := controlv1.NewExecutor(lab.svc).Execute(context.Background(), input)
-	var response contractv1.ResponseEnvelope
-	if err := proto.Unmarshal(output, &response); err != nil || response.GetError() != nil {
-		t.Fatal("review read", err, response.GetError())
-	}
-	page := response.GetExecute().GetReadRuntimeTargetEvidence()
-	if len(page.GetItems()) != 1 {
-		t.Fatal("review read row missing", page)
-	}
-	v := page.Items[0].Transfer
-	if v == nil || v.State != "preference_retired" || len(v.ReviewPaths) != 1 || v.ReviewPaths[0].SampleCount != 3 || v.ReviewPaths[0].TrialSampleCount != 0 || len(v.Paths) != 2 {
-		t.Fatal("real review read lost original and follow-up cohorts", v)
-	}
-	if dir := os.Getenv("NETPILOT_TRANSFER_REVIEW_FIXTURE_DIR"); dir != "" && direction == "proxy_to_direct_degraded" {
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			t.Fatal(err)
-		}
-		for suffix, data := range map[string][]byte{"request": input, "response": output} {
-			if err := os.WriteFile(filepath.Join(dir, "retired."+suffix+".pb"), data, 0644); err != nil {
-				t.Fatal(err)
-			}
 		}
 	}
 }
@@ -755,8 +558,10 @@ func (lab *measuredTransferLab) startServers(t *testing.T) {
 				ClientLocal: client.LocalAddr().String(), ClientRemote: client.RemoteAddr().String(),
 				UpstreamLocal: upstream.LocalAddr().String(), UpstreamRemote: upstream.RemoteAddr().String(), ObservedUnixNS: time.Now().UnixNano()})
 			lab.mu.Unlock()
-			_ = client.SetDeadline(time.Now().Add(5 * time.Minute))
-			_ = upstream.SetDeadline(time.Now().Add(5 * time.Minute))
+			// The local proxy must outlive the unrelated held stream too.
+			deadline := time.Now().Add(lab.controlLifetime() + time.Minute)
+			_ = client.SetDeadline(deadline)
+			_ = upstream.SetDeadline(deadline)
 			_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
 			_ = rw.Flush()
 			done := make(chan struct{})
@@ -912,7 +717,7 @@ func (lab *measuredTransferLab) downloadAt(t *testing.T, host, id string, large 
 	done := make(chan struct{})
 	metadata := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: netip.MustParseAddr(address), DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 33001}
 	if lab.scoped != nil {
-		lab.scoped.ensureSource(t)
+		lab.scoped.ensureSourceForDownload(t)
 		metadata.DNSMode = C.DNSNormal
 		lab.scoped.metadataByID[id] = metadata
 	}
@@ -968,17 +773,27 @@ func (lab *measuredTransferLab) downloadAt(t *testing.T, host, id string, large 
 		completed <- result{body: body, path: response.Header.Get("X-Lab-Path"), origin: response.Header.Get("X-Lab-Origin"), err: err, pauses: pauses, pauseNS: pauseNS,
 			tlsState: conn.ConnectionState(), applicationLocal: conn.LocalAddr().String(), applicationRemote: conn.RemoteAddr().String(), status: response.StatusCode, contentLength: response.ContentLength}
 	}()
+	// Use the real queue notification, as the production learner does.
+	// Polling alone could defer a connect receipt past its original lease
+	// even though it was delivered before expiry. The ticker still drives
+	// periodic review and catches any coalesced wakeups.
+	var wake <-chan struct{}
+	if lab.scoped != nil {
+		wake = ScopedEnhancementTCPOutcomeWake()
+	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	nextBudgetReview := start.Add(10 * time.Second)
 	nextCohortReview := start.Add(time.Second)
 	for {
 		select {
+		case <-wake:
+			lab.pump(t)
 		case <-ticker.C:
 			lab.pump(t)
 			if lab.lateCohort != nil && id == "late-cohort" && !time.Now().Before(nextCohortReview) {
 				nextCohortReview = time.Now().Add(time.Second)
-				lab.observeLateCohortProgress(t)
+				lab.observeScopedLateProgress(t)
 			}
 			if lab.progressBudget && id == "progress-budget" && !lab.progressStopPublished && !time.Now().Before(nextBudgetReview) {
 				nextBudgetReview = time.Now().Add(time.Second)
@@ -1026,7 +841,18 @@ func (lab *measuredTransferLab) transferProgressStopped(t *testing.T) bool {
 
 // Keep a pre-learning TLS stream open through every subsequent publication.
 // Only the original client resumes it; no request is reissued or copied.
+// The existing control stream spans two sets of samples and a complete
+// five-minute decision in the relearning lab. No download, attempt or
+// production deadline is changed.
+func (lab *measuredTransferLab) controlLifetime() time.Duration {
+	if lab.relearning {
+		return 7 * time.Minute
+	}
+	return 4 * time.Minute
+}
+
 func (lab *measuredTransferLab) openHeld(t *testing.T, original string) func() {
+	budget := lab.controlLifetime()
 	t.Helper()
 	start := time.Now()
 	client, ingress := net.Pipe()
@@ -1036,7 +862,7 @@ func (lab *measuredTransferLab) openHeld(t *testing.T, original string) func() {
 		close(done)
 	}()
 	t.Cleanup(func() { client.Close() })
-	_ = client.SetDeadline(time.Now().Add(4 * time.Minute))
+	_ = client.SetDeadline(start.Add(budget))
 	conn := tls.Client(client, &tls.Config{RootCAs: lab.roots, ServerName: "download.example", MinVersion: tls.VersionTLS12})
 	if err := conn.Handshake(); err != nil {
 		t.Fatal(err)
@@ -1072,7 +898,7 @@ func (lab *measuredTransferLab) openHeld(t *testing.T, original string) func() {
 		body := append(first, rest...)
 		finished := time.Now()
 		receipt := measuredTransferReceipt{ID: "held-original", Host: "download.example", Path: original, Origin: response.Header.Get("X-Lab-Origin"), Bytes: len(body), SHA256: fmt.Sprintf("%x", sha256.Sum256(body)), ElapsedMS: finished.Sub(start).Milliseconds()}
-		lab.observeE4EClientBody("held-original", "download.example", body, conn.ConnectionState(), conn.LocalAddr().String(), conn.RemoteAddr().String(), response.StatusCode, response.ContentLength, start, finished, start.Add(4*time.Minute), err == nil)
+		lab.observeE4EClientBody("held-original", "download.example", body, conn.ConnectionState(), conn.LocalAddr().String(), conn.RemoteAddr().String(), response.StatusCode, response.ContentLength, start, finished, start.Add(budget), err == nil)
 		lab.confirmServerReceipt(t, receipt)
 	}
 }

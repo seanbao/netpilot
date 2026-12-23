@@ -408,10 +408,37 @@ func (l *scopedRepeatedResourceLab) authorizeWithBackup(t *testing.T, direction,
 // publication, trial pointer/metadata or owner-owned quota registry.
 func (l *scopedRepeatedResourceLab) ensureSource(t *testing.T) {
 	t.Helper()
-	if time.Now().UnixMilli() < l.collection.ValidUntilUnixMS() {
+	l.ensureSourceThrough(t, time.Now())
+}
+
+// The measured download fixture has no controller timer. Before admitting
+// a new resource it can request the same renewal lead as the controller.
+// Natural expiry fixtures still wait for their original deadline.
+func (l *scopedRepeatedResourceLab) ensureSourceForDownload(t *testing.T) {
+	t.Helper()
+	// Match scopedLeaseRenewalLead in the mobile controller.
+	l.ensureSourceThrough(t, time.Now().Add(ScopedSetupWindow+2*time.Second))
+}
+
+func (l *scopedRepeatedResourceLab) ensureSourceThrough(t *testing.T, through time.Time) {
+	t.Helper()
+	if through.UnixMilli() < l.collection.ValidUntilUnixMS() {
 		return
 	}
 	old := l.collection.private.core.Binding()
+	if time.Now().UnixMilli() < old.ValidUntilUnixMS {
+		// A normal catalog read reuses its current inspection until expiry.
+		// Mirror the controller's explicit metadata refresh for a live lease.
+		ref, err := l.collection.ReadContextForRenewal(t.Context())
+		if err != nil || ref.CatalogCaptureID != old.CatalogCaptureID || ref.Publication != old.Publication {
+			t.Fatal("download renewal lost its current source", err)
+		}
+		if ref.RefreshRequired {
+			if err := l.f.service.RefreshRuntimeScopedExecutionMetadata(t.Context(), l.f.profile.ID, ref.CatalogCaptureID, ref.Publication); err != nil {
+				t.Fatal("refresh download source", err)
+			}
+		}
+	}
 	l.collection, l.learner = scopedMigrationRefresh(t, l.f, l.planning, l.collection)
 	fresh := l.collection.private.core.Binding()
 	if fresh.CaptureID == old.CaptureID || fresh.CatalogCaptureID != old.CatalogCaptureID || fresh.Publication != old.Publication || fresh.CollectionRevision != old.CollectionRevision ||
@@ -582,7 +609,7 @@ func (l *scopedRepeatedResourceLab) connect(t *testing.T, host, id, resource str
 
 func (l *scopedRepeatedResourceLab) complete(t *testing.T, host, id string) scopedRepeatedReceipt {
 	t.Helper()
-	l.ensureSource(t)
+	l.ensureSourceForDownload(t)
 	start := time.Now()
 	type result struct {
 		conn     *tls.Conn
@@ -594,6 +621,7 @@ func (l *scopedRepeatedResourceLab) complete(t *testing.T, host, id string) scop
 	}
 	completed := make(chan result, 1)
 	go func() {
+		defer close(completed)
 		conn, response, metadata, done := l.connect(t, host, id, "/resource", 45*time.Second)
 		body, err := io.ReadAll(io.LimitReader(response.Body, int64(len(l.body)+1)))
 		completed <- result{conn, response, metadata, done, body, err}
@@ -602,7 +630,10 @@ func (l *scopedRepeatedResourceLab) complete(t *testing.T, host, id string) scop
 		select {
 		case <-ScopedEnhancementTCPOutcomeWake():
 			l.pump(t, false)
-		case r := <-completed:
+		case r, ok := <-completed:
+			if !ok {
+				t.Fatal("resource connection aborted", id)
+			}
 			receipt := l.finish(t, host, id, start, r.conn, r.response, r.metadata, r.done, r.body, r.err)
 			l.pump(t, false)
 			l.ensureSource(t)

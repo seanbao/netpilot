@@ -53,7 +53,7 @@ func scopedTargetVerificationSourceCurrentLocked(r targetVerificationBegin, p *n
 		return false
 	}
 	address, public := routing.PublicTargetAddress(p.facts.Observation.DestinationIP)
-	if !public || p.observed.native.SettledTCPAttempt() != p.attempt || !p.attempt.NativeCurrent() || !p.attempt.NativeChainCurrent() ||
+	if !public || !p.observed.native.SettledTCPChainCurrent(p.attempt) ||
 		r.Target.Family == routing.TargetFamilyIPv4 && !address.Is4() || r.Target.Family == routing.TargetFamilyIPv6 && !address.Is6() ||
 		resolver.DefaultHostMapper != nil && resolver.DefaultHostMapper.IsFakeIP(address) {
 		return false
@@ -73,11 +73,6 @@ func (a *nativeScopedTargetManualAuthorization) current() bool {
 	if a == nil || a.job == nil || a.prepared == nil {
 		return false
 	}
-	// Independent path workers share the same bounded allocation read. Native
-	// and Core TryLock fences must not interpret our own parallel reads as a
-	// publication change. This lock never surrounds socket/TLS/body operations.
-	a.prepared.grantMu.Lock()
-	defer a.prepared.grantMu.Unlock()
 	if a.original != a.prepared.branches[a.prepared.facts.OriginalCandidateReference] ||
 		a.selected != a.prepared.branches[a.job.request.ScopedSelectedCandidateReference] {
 		return false
@@ -89,10 +84,10 @@ func (a *nativeScopedTargetManualAuthorization) current() bool {
 	deadline := time.Now().Add(tunnel.MaxRouteScopedValidationDuration)
 	for {
 		if a.prepared.NativeCurrent() && a.prepared.grant.Current() {
-			operations.Lock()
+			operations.RLock()
 			current := scopedTargetVerificationSourceCurrentLocked(a.job.request, a.prepared, time.Now().UnixMilli()) &&
 				dnsCapture == a.job.capture && targetComparisonMapperCurrent(a.job)
-			operations.Unlock()
+			operations.RUnlock()
 			if current {
 				return true
 			}
@@ -317,7 +312,7 @@ func (w *nativeTemporaryScopedComparison) sourceCurrentLocked(now int64) bool {
 		p.observed.owner.RuntimeToken != dnsRuntimeToken || p.observed.owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 ||
 		!ruleauthority.IsCurrent(p.permit.facts.Source) || p.observed.native.SettledTCPAttempt() != p.attempt ||
 		a.original != p.branches[w.facts.OriginalCandidateReference] || a.selected != p.branches[w.facts.SelectedCandidateReference] ||
-		!p.attempt.NativeSourceCurrent() || !p.attempt.NativeChainCurrent() {
+		!p.attempt.NativeChainCurrent() {
 		return false
 	}
 	address, public := routing.PublicTargetAddress(w.facts.DestinationIP)
@@ -345,10 +340,10 @@ func (w *nativeTemporaryScopedComparison) currentLocked(now int64) bool {
 // NativeCurrent may run below Core's mutex. It reads only completed native
 // custody: no grant callback, new preparation, DNS request, probe or selection.
 func (w *nativeTemporaryScopedComparison) NativeCurrent() bool {
-	if !operations.TryLock() {
+	if !operations.TryRLock() {
 		return false
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	return w.currentLocked(time.Now().UnixMilli())
 }
 
@@ -372,7 +367,7 @@ func (w *nativeTemporaryScopedComparison) Facts() appservice.RuntimeTemporaryTar
 // PUBLIC ticket.verification_id is the only lookup key. This reads a completed
 // job in the existing ledger; identities and caller DTOs cannot create proof.
 func ReadRuntimeTemporaryTargetScopedComparison(ctx context.Context, reference string) (appservice.RuntimeTemporaryTargetScopedComparisonWitness, error) {
-	if ctx == nil || ctx.Err() != nil || !dnsRecoveryIDPattern.MatchString(reference) || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || !dnsRecoveryIDPattern.MatchString(reference) || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteObservation
 	}
 	job := targetVerifications.jobs[reference]
@@ -380,7 +375,7 @@ func ReadRuntimeTemporaryTargetScopedComparison(ctx context.Context, reference s
 	if job != nil {
 		witness = job.scopedComparison
 	}
-	operations.Unlock()
+	operations.RUnlock()
 	if witness == nil || !witness.NativeCurrent() || ctx.Err() != nil {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}

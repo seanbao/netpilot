@@ -67,26 +67,44 @@ func retainRouteCatalogLocalOriginal(ctx context.Context, metadata *C.Metadata, 
 
 func routeCatalogDialLocalDestination(metadata *C.Metadata) bool {
 	target := metadata.RouteTargetIdentity()
-	host := strings.ToLower(strings.TrimSuffix(target.Host, "."))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
-		return true
+	// A verified sniff can replace the observed name, never the actual
+	// dialing Host. Recheck the resolved address even after a fake IP.
+	return routeCatalogLocalAddress(metadata.DstIP) || routeCatalogLocalHost(target.Host) ||
+		metadata.Host != target.Host && routeCatalogLocalHost(metadata.Host) ||
+		!target.DestinationIsFakeIP && routeCatalogLocalLiteral(target.OriginalIP)
+}
+
+func routeCatalogLocalHost(raw string) bool {
+	if raw == "" {
+		return false
 	}
-	values := []string{target.Host}
-	if metadata.DstIP.IsValid() {
-		values = append(values, metadata.DstIP.String())
+	host := strings.ToLower(strings.TrimSuffix(raw, "."))
+	return host == "localhost" || host == "local" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || routeCatalogLocalLiteral(raw)
+}
+
+func routeCatalogLocalLiteral(value string) bool {
+	// Skip ordinary hostnames without asking ParseAddr to allocate an error.
+	if value == "" || value[0] != '[' && (value[0] < '0' || value[0] > '9') && !strings.Contains(value, ":") {
+		return false
 	}
-	if !target.DestinationIsFakeIP {
-		values = append(values, target.OriginalIP)
+	// A final dot may be part of a scoped IPv6 zone, not a DNS suffix.
+	if strings.HasSuffix(value, ".") && !strings.Contains(value, "%") {
+		value = strings.TrimSuffix(value, ".")
 	}
-	for _, value := range values {
-		if address, err := netip.ParseAddr(value); err == nil {
-			address = address.Unmap()
-			if !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() {
-				return true
-			}
-		}
+	if len(value) >= 2 && value[0] == '[' && value[len(value)-1] == ']' {
+		value = value[1 : len(value)-1]
 	}
-	return false
+	address, err := netip.ParseAddr(value)
+	return err == nil && routeCatalogLocalAddress(address)
+}
+
+func routeCatalogLocalAddress(address netip.Addr) bool {
+	if !address.IsValid() {
+		return false
+	}
+	address = address.Unmap()
+	return !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
 }
 
 // Catalog publication permits the next attempt, not every future attempt in a

@@ -277,15 +277,7 @@ func TestScopedTransferPublicPauseKeepsActualBodyAndNativeSpentQuota(t *testing.
 	var native *tunnel.RouteScopedTCPFlow
 	var flow *appservice.RuntimeEnhancementTargetFlow
 	var admission *scopedEnhancementTransferTrialAdmission
-	// Copy structural references only while holding the registry lock.
-	// Current() checks may consult independent Core/native locks; keeping
-	// flowMu held while measuring them would interfere with real admissions.
-	retainedFlows := make(map[*tunnel.RouteScopedTCPFlow]scopedEnhancementEstablishedFlow)
-	session.flowMu.Lock()
-	for actual, retained := range session.flows {
-		retainedFlows[actual] = retained
-	}
-	session.flowMu.Unlock()
+	retainedFlows := sessionFlowsForTest(session)
 	t.Logf("diagnostic original flow registry entries=%d", len(retainedFlows))
 	for actual, retained := range retainedFlows {
 		if permit, ok := actual.TrialPermit().(*scopedEnhancementTransferTrialAdmission); ok {

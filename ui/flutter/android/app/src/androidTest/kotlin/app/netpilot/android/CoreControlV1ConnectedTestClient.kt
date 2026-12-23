@@ -98,6 +98,9 @@ internal class CoreControlV1ConnectedTestClient(
         ).build()
 
     fun saveProfile(sourceName: String, content: String): SaveProfileResponse {
+        // A fresh instrumentation process need not have launched MainActivity.
+        // Use the same production handoff before the first policy-bearing save.
+        AndroidNetpilotPlatformStateProcessRuntime.acquire(context.applicationContext)
         val lease = stageProfileContent(content)
         return try {
             val execute = ExecuteRequest.newBuilder()

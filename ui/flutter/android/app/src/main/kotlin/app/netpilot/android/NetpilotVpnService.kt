@@ -1423,6 +1423,143 @@ internal fun readAndroidVpnLockdown(sdkInt: Int, readEnabled: () -> Boolean): Bo
     if (sdkInt >= Build.VERSION_CODES.Q) runCatching(readEnabled).getOrNull() else null
 
 class NetpilotVpnService : VpnService() {
+    // Explicit system diagnostic only. Emit a closed list of process-level
+    // counts, never the traffic JSON, profiles, targets or route names.
+    override fun dump(fd: java.io.FileDescriptor, writer: java.io.PrintWriter, args: Array<out String>) {
+        if (args.singleOrNull() != "routing-stats") {
+            super.dump(fd, writer, args)
+            return
+        }
+        val stats = runCatching { JSONObject(Mihomo.trafficJSON()) }.getOrNull() ?: return
+        for (name in listOf(
+            "quietComparisons", "quietReplies", "udpReplies", "udpDirectReplies",
+            "underlayChanges", "underlayHeld", "underlayResumed",
+            "underlayExpired", "underlayFull", "underlayCancelled",
+            "underlayRefresh", "underlayPublished", "underlayFallback",
+            "udpFallbackReplies", "udpFallbackDirectReplies",
+            "learningPrepareRejected", "learningBeforeWrite", "learningAfterWrite", "learningCompactedHealth",
+            "learningWriteError", "learningDeadline", "learningCommitted", "learningBusy", "learningInvalid",
+            "learningCacheBusy", "learningWriterDeferred", "learningWriterQueued",
+            "learningWriterAcquired", "learningWriterExpired", "learningWriterFenced",
+            "scopedSelectionSlotDeclined", "learningFlowSlotMisses",
+            "scopedApplied", "scopedPlanExpired", "scopedApplyExpired", "scopedDeclined", "scopedSetupWindowDeferred",
+            "scopedSetupLease", "scopedSetupDNS", "scopedSetupPlan", "scopedAdmissionRefreshed",
+            "scopedRenewalNotified", "scopedRenewalTimeout", "scopedRenewalCanceled",
+            "learningTerminalClaimed", "learningTerminalSettled", "learningTerminalDeferred",
+            "learningTerminalRecovered", "learningTerminalExpired",
+            "learningTerminalCleared", "learningTerminalEvicted",
+            "learningTerminalRevoked", "learningTerminalWindowElapsed",
+            "learningAcceptedRows", "learningIgnoredRows", "quietIneligible",
+            "quietPeerFinished", "quietCloseRejected",
+            "tcpHelloIncomplete", "tcpHelloNonTLS", "tcpHelloUnsupported",
+            "tcpHelloTrailing", "tcpHelloReady", "udpQUICTrial", "udpQUICOpenReplies", "udpQUICFollowups",
+            "tcpHelloPrimaryIdle", "tcpHelloPrimaryCancelled", "tcpHelloPrimaryValid",
+            "tcpHelloPrimaryFailed", "tcpHelloPrimaryOther",
+            "tcpHelloOpening", "tcpHelloFollowup", "tcpHelloStandbyIdle", "tcpHelloStandbyCancelled",
+            "tcpHelloStandbyValid", "tcpHelloStandbyFailed", "tcpHelloStandbyOther",
+            "tcpHelloOverlapWrites", "tcpHelloOverlapBytes", "tcpInteractionHistory",
+            "tcpSiblingDeferred",
+            "tcpBackgroundObserved",
+            "tcpBackgroundCoverage",
+            "tcpTrialAdmitted",
+            "tcpTrialDeferred",
+            "tcpTrialShadow",
+            "tcpTrialIndependent",
+            "tcpTrialResumed",
+            "udpRescueTimers",
+            "udpRescueWaitMicros",
+            "udpRescueEarly",
+            "udpRescueSetups",
+            "udpRescueSetupMicros",
+            "udpRescueSetupErrors",
+            "udpRescueCancelled",
+            "udpRescueDeadline",
+            "udpRescueGuarded",
+            "udpRescueSetupFailed",
+            "udpRescueReplies",
+            "udpRescueReplyMicros",
+            "tcpEngineConnections",
+            "udpEngineConnections",
+            "learningRecentQueuedBatches",
+            "learningRecentQueuedMaxWaitMicros",
+            "learningRecentQueuedUnconfirmed",
+            "learningBatchOpened",
+            "learningBatchClosed",
+            "learningBatchCombined",
+            "learningBatchQueued",
+            "learningBatchRecovered",
+            "learningBatchSplit",
+            "learningBatchRotated",
+            "learningBatchWaits",
+            "learningBatchWaitMicros",
+            "learningBatchTimeouts",
+            "learningRowsOriginal",
+            "learningRowsSubmitted",
+            "learningRowsResubmitted",
+            "learningRowsPending",
+            "learningRowsConfirmed",
+            "learningRowsReturned",
+            "learningRowsExpired",
+            "learningRowsWithdrawn",
+            "learningRowsRejected",
+            "learningRowsUnconfirmed",
+            "learningLastQueuedId",
+            "learningLastQueuedRows",
+            "learningLastQueuedRetries",
+            "learningLastQueuedWaits",
+            "learningLastQueuedTimeouts",
+            "learningLastQueuedConfirmed",
+            "learningLastQueuedReturned",
+            "learningLastQueuedExpired",
+            "learningLastQueuedWithdrawn",
+            "learningLastQueuedRejected",
+            "learningLastQueuedUnconfirmed",
+            "tcpBackgroundBusy",
+            "tcpBackgroundEligible",
+            "tcpBackgroundPaused",
+            "tcpBackgroundLimited",
+            "tcpBackgroundStarted",
+            "tcpBackgroundDNSChecks", "tcpBackgroundDNSReady",
+            "tcpBackgroundAttempts",
+            "tcpBackgroundVerified",
+            "tcpBackgroundBytes",
+            "tcpBackgroundCanceled",
+            "tcpBackgroundUnconfirmed",
+            "tcpBackgroundPaired",
+            "tcpBackgroundDirect",
+            "tcpBackgroundProxy",
+            "tcpBackgroundDeferred",
+            "tcpBackgroundSupported",
+            "tcpSiblingControlIdle", "tcpSiblingControlPrimary", "tcpSiblingControlStandby",
+            "tcpSiblingControlOther", "tcpSiblingControlDirect", "tcpSiblingControlOverlapWrites",
+            "tcpSiblingControlOverlapBytes", "tcpSiblingControlHandoffMicros", "tcpSiblingPilotIdle",
+            "tcpSiblingPilotPrimary", "tcpSiblingPilotStandby", "tcpSiblingPilotOther",
+            "tcpSiblingPilotDirect", "tcpSiblingPilotOverlapWrites", "tcpSiblingPilotOverlapBytes",
+            "tcpSiblingPilotHandoffMicros",
+            "tcpHelloPrivate", "tcpHelloEarlyData", "tcpHelloOversize",
+            "tcpRelayFatalAlert", "tcpPostHelloPending", "tcpPostHelloWait", "learningPostHelloClaimed", "tcpPostHelloPreferred",
+            "learningQUICRotatingClaimed", "learningQUICRecoveryClaimed", "learningPacedReplyClaimed",
+            "learningCoverageClaimed", "learningReusedSlotClaimed", "learningTimeoutReviewClaimed",
+            "learningRevisitQualified", "learningRevisitRanked",
+            "learningQUICSamples", "learningQUICPeerChanges", "learningQUICPeerResumed", "learningQUICBindingChanges", "learningQUICCompared", "learningQUICPaired",
+            "tcpDirectWonRace", "tcpProxyBeatDirect", "tcpProxyOnlyRace", "tcpKeptWithDirect", "tcpChangedWithDirect",
+            "tcpNoDirectOption", "tcpDirectSelected", "tcpDirectLoopbackBlocked", "tcpDirectOtherAddressBlocked",
+            "udpDirectOption", "udpNoDirectOption",
+            "udpDirectSelected", "closeNoPeerEOF", "closeTransportIO", "closeUnfinishedWrite",
+            "closeNonQUIC", "closeUnconfirmedStream", "closePeerReset", "closePeerNoWait", "closeProxyRefusal",
+            "learningTerminalOutsideWindow",
+            "quietActive", "quietDenied", "quietNoProof",
+            "quietBudgetHeld", "quietTransferHeld", "quietResponseSeen", "quietShortFetch", "quietFetchOffered",
+            "quietDuration", "quietOverlap", "quietFirst",
+            "quietReset", "quietNoCandidate", "quietOffered",
+            "quietClaimed",
+            "ordinaryDeadline", "ordinaryUnconfirmed", "ordinaryWriterQueued", "ordinaryBusy", "ordinaryCommitted",
+        )) {
+            val count = stats.optLong(name, -1L)
+            if (count >= 0L) writer.println("$name=$count")
+        }
+    }
+
     internal fun cancelStartPreparation(cursor: AndroidTunnelSessionCursor) =
         commandServerCoordinator.cancelStartPreparation(cursor)
 
@@ -1535,6 +1672,7 @@ class NetpilotVpnService : VpnService() {
                     captureConnectionClose = {
                         Mihomo.captureUnderlayConnectionCutoff()?.let { it::flushPoolsAndCloseStale }
                     },
+                    pauseNewStarts = { Mihomo.pauseUnderlayStarts()?.let { it::finish } },
                     isSessionLive = ::isUnderlaySessionLive,
                     recordEvent = ::recordEvent,
                     powerWake = AndroidPowerWakeSelfHealCoordinator(
@@ -1789,6 +1927,7 @@ class NetpilotVpnService : VpnService() {
         offerNotificationLiveSpeed(request, AndroidVpnNotificationSpeed.Idle)
     }
     private val ownerProvider by lazy { AndroidSystemConnectionOwnerProvider(applicationContext) }
+    private val probeEnvironmentProvider by lazy { AndroidRuntimeProbeEnvironmentProvider.create(applicationContext) }
 
     private fun resolveConnectionOwner(query: AndroidConnectionOwnerQuery): AndroidConnectionOwnerResolution =
         AndroidConnectionOwnerResolver.resolve(query, Build.VERSION.SDK_INT, provider = ownerProvider)
@@ -1822,6 +1961,7 @@ class NetpilotVpnService : VpnService() {
                         token,
                         { fd -> physicalUnderlayRuntime.protectSocket(fd) },
                         ::resolveConnectionOwner,
+                        probeEnvironmentProvider::backgroundHandshakeAllowed,
                     )
                 },
                 detachPlatform = AndroidMihomoPlatformBridge::detach,
@@ -1895,8 +2035,7 @@ class NetpilotVpnService : VpnService() {
                 appliedSourceReceipt = request.appliedSourceReceipt,
                 observationOwnerEpoch = request.observationOwnerEpoch,
                 onConnectionFailed = callbacks.onConnectionFailed,
-                probeEnvironment = AndroidRuntimeProbeEnvironmentProvider
-                    .create(applicationContext)::snapshot,
+                probeEnvironment = probeEnvironmentProvider::snapshot,
                 routePlanSnapshotCore = AndroidProductionRuntimeCorePorts,
                 dnsEvidenceCore = AndroidProductionRuntimeCorePorts,
                 routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(),

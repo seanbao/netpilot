@@ -414,6 +414,13 @@ func runtimeObservationMessage(observation model.RuntimeObservation, profileID s
 			OriginalAdapter: observation.RouteOriginalAdapter,
 			OriginalLeaf:    observation.RouteOriginalLeaf,
 			GrantSha256:     observation.RouteGrantSHA256,
+			SelectionBasis:  contractv1.RuntimeRouteSelectionBasis(contractv1.RuntimeRouteSelectionBasis_value["RUNTIME_ROUTE_SELECTION_BASIS_"+strings.ToUpper(observation.RouteSelectionBasis)]),
+			CandidateCount:  observation.RouteCandidateCount, DirectCandidate: observation.RouteDirectCandidate,
+			DirectRaced: observation.RouteDirectRaced, ServerHelloUs: observation.RouteServerHelloUS,
+			DirectMissingIpVersion: observation.RouteDirectMissingIPVersion,
+			TlsRaceSkip:            contractv1.RuntimeTLSRaceSkip(contractv1.RuntimeTLSRaceSkip_value["RUNTIME_TLS_RACE_SKIP_"+strings.ToUpper(observation.RouteTLSRaceSkip)]),
+			SelectionDetail:        contractv1.RuntimeSelectionDetail(contractv1.RuntimeSelectionDetail_value["RUNTIME_SELECTION_DETAIL_"+strings.ToUpper(observation.RouteSelectionDetail)]),
+			PriorDeliveryGapMs:     observation.RoutePriorDeliveryGapMS,
 		}
 		switch observation.RouteChangeReason {
 		case model.RuntimeRouteFallback:
@@ -540,6 +547,12 @@ func runtimeEvidenceProvenanceMessage(
 	}, nil
 }
 
+// Legacy starts do not supply a policy fingerprint. Never derive one from the
+// current configuration when acknowledging evidence from an earlier session.
+func validEvidencePolicy(hash string) bool {
+	return hash == "" || contentSHA256Pattern.MatchString(hash)
+}
+
 func runtimeEvidenceOwnerMessage(
 	owner model.RuntimeEvidenceOwner,
 ) (*contractv1.RuntimeEvidenceOwner, error) {
@@ -557,7 +570,7 @@ func runtimeEvidenceOwnerMessage(
 		return nil, fmt.Errorf("runtime evidence tunnel session is invalid")
 	}
 	artifact := owner.TunnelArtifact
-	if !runtimeEvidenceSHA256Pattern.MatchString(artifact.ConfigSHA256) {
+	if !runtimeEvidenceSHA256Pattern.MatchString(artifact.ConfigSHA256) || !validEvidencePolicy(artifact.RoutingPolicySHA256) {
 		return nil, fmt.Errorf("runtime evidence tunnel artifact hash is invalid")
 	}
 	sourceStateVersion, err := stateVersionMessage(
@@ -578,9 +591,10 @@ func runtimeEvidenceOwnerMessage(
 			UpdatedUnixMs: session.UpdatedUnixMS,
 		},
 		TunnelArtifact: &contractv1.TunnelArtifactIdentity{
-			ConfigSha256:       artifact.ConfigSHA256,
-			SourceStateVersion: sourceStateVersion,
-			SmartRouting:       &smartRouting,
+			ConfigSha256:        artifact.ConfigSHA256,
+			SourceStateVersion:  sourceStateVersion,
+			SmartRouting:        &smartRouting,
+			RoutingPolicySha256: artifact.RoutingPolicySHA256,
 		},
 	}, nil
 }

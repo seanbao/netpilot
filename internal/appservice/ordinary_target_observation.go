@@ -20,7 +20,11 @@ var ErrRuntimeOrdinaryTargetObservation = errors.New("ordinary target observatio
 
 // The original batch can be checked again after a nonblocking reader lost a
 // lock. Storage errors, elapsed deadlines and source mismatches stay distinct.
-var ErrRuntimeOrdinaryObservationBusy = fmt.Errorf("ordinary observation lock busy: %w", context.DeadlineExceeded)
+var ErrRuntimeOrdinaryObservationBusy = errors.New("ordinary observation lock busy")
+
+// A previously authenticated private carrier lost its final source check.
+// It remains retryable only in its original pending batch and time window.
+var ErrRuntimeOrdinaryObservationUnconfirmed = fmt.Errorf("ordinary observation not confirmed: %w", ErrRuntimeOrdinaryTargetObservation)
 
 // ValidateRuntimeOrdinaryObservationBinding checks the independently compiled
 // Core subject before the trusted Host apply/network lane seals Native custody.
@@ -37,7 +41,7 @@ func (s *Service) ValidateRuntimeOrdinaryObservationBinding(ctx context.Context,
 	if err := store.ensureWritableLocked(); err != nil {
 		return err
 	}
-	config, err := runtimeTargetConfigLocked(store, profile.ID, time.Now().UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, profile.ID, time.Now().UnixMilli())
 	if err != nil || config.Profile == nil || config.Profile.ContentSHA256 != profile.ContentSHA256 || config.ConfigurationRevision != revision ||
 		!config.StateVersion.Covers(minimum) || !runtimeCatalogArtifactIssuedLocked(store, config, artifact) {
 		return ErrRuntimeOrdinaryTargetObservation
@@ -154,7 +158,11 @@ func readOrdinaryWitness(w RuntimeOrdinaryTargetObservationWitness) (source Runt
 	if err := w.CheckCurrent(); err != nil {
 		return source, facts, err
 	}
-	return w.Source(), cloneOrdinaryFacts(w.Facts()), nil
+	source, facts = w.Source(), w.Facts()
+	if len(facts.Event.AdapterChain) > 8 {
+		return source, RuntimeOrdinaryTargetObservationFacts{}, ErrRuntimeOrdinaryTargetObservation
+	}
+	return source, cloneOrdinaryFacts(facts), nil
 }
 
 func recheckOrdinaryWitness(ctx context.Context, w RuntimeOrdinaryTargetObservationWitness, source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts) error {
@@ -162,11 +170,14 @@ func recheckOrdinaryWitness(ctx context.Context, w RuntimeOrdinaryTargetObservat
 		return err
 	}
 	currentSource, currentFacts, err := readOrdinaryWitness(w)
+	if errors.Is(err, ErrRuntimeOrdinaryTargetObservation) {
+		return ErrRuntimeOrdinaryObservationUnconfirmed
+	}
 	if err != nil {
 		return err
 	}
 	if currentSource != source || !reflect.DeepEqual(currentFacts, facts) {
-		return ErrRuntimeOrdinaryTargetObservation
+		return ErrRuntimeOrdinaryObservationUnconfirmed
 	}
 	return nil
 }
@@ -194,11 +205,12 @@ type ordinarySourceConfigIdentity struct {
 }
 
 // This cache lives only within one report's store lock and clock sample.
-// Network/DNS custody, source identity and admission time are row-specific.
+// Check network/DNS custody and source shape before entering the writer.
+// Each validated row still has its own issuance and expiry under the lock.
 type ordinarySourceConfigCache map[ordinarySourceConfigIdentity]bool
 
 func (cache ordinarySourceConfigCache) accepts(source RuntimeOrdinaryTargetObservationSource, now int64, verifyConfig func(RuntimeOrdinaryTargetObservationSource) bool) bool {
-	if validateOrdinarySource(source) != nil || now < source.IssuedAtUnixMS || now >= source.ValidUntilUnixMS {
+	if now < source.IssuedAtUnixMS || now >= source.ValidUntilUnixMS {
 		return false
 	}
 	key := ordinarySourceConfigIdentity{source.Profile, source.ConfigurationRevision, source.Publication}
@@ -211,14 +223,16 @@ func (cache ordinarySourceConfigCache) accepts(source RuntimeOrdinaryTargetObser
 }
 
 func ordinarySourceConfigMatchesLocked(store *stateStore, source RuntimeOrdinaryTargetObservationSource, now int64) bool {
-	config, err := runtimeTargetConfigLocked(store, source.Profile.ID, now)
+	config, err := runtimeBindingConfigLocked(store, source.Profile.ID, now)
 	return err == nil && config.Profile.ContentSHA256 == source.Profile.ContentSHA256 &&
 		config.ConfigurationRevision == source.ConfigurationRevision &&
 		runtimeCatalogArtifactIssuedLocked(store, config, source.Publication.ArtifactSHA256)
 }
 
 func ordinaryMetadata(stored storedProfile, source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts) *RuntimeOrdinaryTargetObservationMetadata {
-	source.IdentitySHA256 = ordinarySourceIdentity(source)
+	if source.IdentitySHA256 == "" {
+		source.IdentitySHA256 = ordinarySourceIdentity(source)
+	}
 	meta := &RuntimeOrdinaryTargetObservationMetadata{Source: source, UID: facts.UID, InboundID: facts.InboundID,
 		PeerIP: facts.PeerIP, PeerPort: facts.PeerPort, SentBytes: facts.SentBytes, ReceivedBytes: facts.ReceivedBytes,
 		MatchedDatagram: facts.MatchedDatagram, DiagnosticUntilUnixMS: facts.Event.ObservedUnixNS/1_000_000 + routing.DefaultTargetEvidenceLimits().TTLMS}
@@ -344,6 +358,9 @@ func ordinaryCleared(value *runtimeTargetLearningState, event RuntimeTargetEvent
 }
 
 func validateRuntimeOrdinaryTargetHistory(state *stateFile, value *runtimeTargetLearningState) error {
+	return validateOrdinaryHistory(state, value, nil)
+}
+func validateOrdinaryHistory(state *stateFile, value *runtimeTargetLearningState, matched *matchedTargetEvidence) error {
 	if len(value.OrdinaryClearBarriers) > routing.MaxTargetEvidenceEntries {
 		return ErrRuntimeOrdinaryTargetObservation
 	}
@@ -354,8 +371,9 @@ func validateRuntimeOrdinaryTargetHistory(state *stateFile, value *runtimeTarget
 		}
 		seen[barrier] = true
 	}
-	identities := map[string]bool{}
-	for _, event := range value.RecentEvents {
+	identities := make(map[ordinaryEventKey]bool, len(value.RecentEvents))
+	for i := range value.RecentEvents {
+		event := &value.RecentEvents[i]
 		meta := event.OrdinaryObservation
 		if meta == nil {
 			if value.ObservationOnly {
@@ -363,20 +381,27 @@ func validateRuntimeOrdinaryTargetHistory(state *stateFile, value *runtimeTarget
 			}
 			continue
 		}
-		copy := event
-		copy.OrdinaryObservation = nil
-		facts := RuntimeOrdinaryTargetObservationFacts{Event: copy, UID: meta.UID, InboundID: meta.InboundID, PeerIP: meta.PeerIP, PeerPort: meta.PeerPort,
-			SentBytes: meta.SentBytes, ReceivedBytes: meta.ReceivedBytes, MatchedDatagram: meta.MatchedDatagram}
-		key := meta.Source.IdentitySHA256 + "/" + event.AttemptID + "/" + event.Stage
-		if state.Profiles[meta.Source.Profile.ID].Profile == nil || !validOrdinaryConfigurationMetadata(meta) || validateOrdinarySource(meta.Source) != nil ||
-			meta.Source.IdentitySHA256 != ordinarySourceIdentity(meta.Source) || validateOrdinaryFacts(meta.Source, facts, event.ObservedUnixNS/1_000_000) != nil ||
-			meta.DiagnosticUntilUnixMS != event.ObservedUnixNS/1_000_000+routing.DefaultTargetEvidenceLimits().TTLMS || identities[key] {
+		key := ordinaryEventID(event)
+		if state.Profiles[meta.Source.Profile.ID].Profile == nil || key.source == "" || identities[key] {
 			return ErrRuntimeOrdinaryTargetObservation
 		}
 		identities[key] = true
-		descriptor, _ := runtimeTargetDescriptor(event)
-		if ordinaryCleared(value, event, descriptor.Identity, meta.Source.Profile.ID) {
-			return ErrRuntimeOrdinaryTargetObservation
+		// A matching sealed row proves only its own shape, source hash and
+		// bounds. Profile membership, duplicates and clears are always live.
+		if matched == nil || i >= len(matched.image.recent) || matched.image.recent[i] == nil {
+			copy := *event
+			copy.OrdinaryObservation = nil
+			facts := RuntimeOrdinaryTargetObservationFacts{Event: copy, UID: meta.UID, InboundID: meta.InboundID, PeerIP: meta.PeerIP, PeerPort: meta.PeerPort, SentBytes: meta.SentBytes, ReceivedBytes: meta.ReceivedBytes, MatchedDatagram: meta.MatchedDatagram}
+			if !validOrdinaryConfigurationMetadata(meta) || validateOrdinarySource(meta.Source) != nil ||
+				validateOrdinaryFacts(meta.Source, facts, event.ObservedUnixNS/1_000_000) != nil || meta.DiagnosticUntilUnixMS != event.ObservedUnixNS/1_000_000+routing.DefaultTargetEvidenceLimits().TTLMS {
+				return ErrRuntimeOrdinaryTargetObservation
+			}
+		}
+		if len(value.OrdinaryClearBarriers) != 0 {
+			descriptor, _ := runtimeTargetDescriptor(*event)
+			if ordinaryCleared(value, *event, descriptor.Identity, meta.Source.Profile.ID) {
+				return ErrRuntimeOrdinaryTargetObservation
+			}
 		}
 	}
 	return nil
@@ -430,55 +455,151 @@ func ordinaryObservationSubject(value *runtimeTargetLearningState, profile strin
 	return "sha256:" + sha256Hex(b)
 }
 
+// A diagnostic is identified by the exact original source, attempt AND
+// transport stage. Matching this index is not a duplicate proof: the actual
+// event must still be equal, including its chain and datagram facts.
+type ordinaryEventKey struct{ source, attempt, stage string }
+
+func ordinaryEventID(event *RuntimeTargetEvent) ordinaryEventKey {
+	return ordinaryEventKey{event.OrdinaryObservation.Source.IdentitySHA256, event.AttemptID, event.Stage}
+}
+
 // ReportRuntimeOrdinaryTargetObservations never calls a reducer, planner,
 // target registration, transfer admission or permission constructor. It works
 // with SmartRouting/RuntimePolicy/grants disabled over the original Native lane.
 func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, witnesses []RuntimeOrdinaryTargetObservationWitness, now time.Time) (RuntimeTargetReportResult, error) {
-	if ctx == nil || ctx.Err() != nil || now.IsZero() || len(witnesses) > routing.MaxTargetEvidenceBatch {
+	return s.reportOrdinary(ctx, witnesses, now, nil)
+}
+
+// ReportPendingOrdinaryObservations is reserved for the native pump's exact
+// frozen batch. A brief cancellable wait avoids restarting JNI and copying
+// the witnesses on every writer collision. No caller-supplied clock or
+// permission is renewed. Interactive reports remain strictly one-shot.
+func (s *Service) ReportPendingOrdinaryObservations(ctx context.Context, witnesses []RuntimeOrdinaryTargetObservationWitness) (RuntimeTargetReportResult, error) {
+	result, err := s.reportOrdinary(ctx, witnesses, time.Now(), time.Now)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		learningCounts.ordinaryDeadline.Add(1)
+	case errors.Is(err, ErrRuntimeOrdinaryObservationUnconfirmed):
+		learningCounts.ordinaryUnconfirmed.Add(1)
+	case errors.Is(err, ErrRuntimeOrdinaryObservationBusy):
+		learningCounts.ordinaryBusy.Add(1)
+	case err == nil && result.AcceptedCount > 0:
+		learningCounts.ordinaryCommitted.Add(1)
+	}
+	return result, err
+}
+
+func (s *Service) reportOrdinary(ctx context.Context, witnesses []RuntimeOrdinaryTargetObservationWitness, now time.Time, clock func() time.Time) (RuntimeTargetReportResult, error) {
+	if ctx == nil || now.IsZero() || len(witnesses) > routing.MaxTargetEvidenceBatch {
 		return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryTargetObservation
 	}
-	store := s.stateStore()
-	if !store.mu.TryLock() {
-		return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationBusy
-	}
-	defer store.mu.Unlock()
-	if err := store.ensureWritableLocked(); err != nil {
+	if err := ctx.Err(); err != nil {
+		if clock == nil {
+			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryTargetObservation
+		}
 		return RuntimeTargetReportResult{}, err
 	}
-	if err := runtimeTargetClockLocked(store, now.UnixMilli()); err != nil {
-		return RuntimeTargetReportResult{}, err
-	}
-	value := cloneRuntimeTargetLearning(store.state.RuntimeTargetLearning)
-	if value == nil {
-		value = &runtimeTargetLearningState{SchemaVersion: runtimeTargetStateSchema, ScopeEpoch: 1, ObservationOnly: true}
-	}
-	if value.Snapshot == nil && !value.ObservationOnly {
-		value.ObservationOnly = true
-	}
-	result := RuntimeTargetReportResult{SourceStateVersion: store.versionLocked(), Receipts: []RuntimeTargetEventReceipt{}}
 	type captured struct {
-		w      RuntimeOrdinaryTargetObservationWitness
-		source RuntimeOrdinaryTargetObservationSource
-		facts  RuntimeOrdinaryTargetObservationFacts
+		w        RuntimeOrdinaryTargetObservationWitness
+		source   RuntimeOrdinaryTargetObservationSource
+		facts    RuntimeOrdinaryTargetObservationFacts
+		identity string
 	}
-	var accepted []captured
-	var counted []struct {
-		index int
-		event RuntimeTargetEvent
-	}
+	// Capture the original opaque rows before entering the shared storage
+	// writer. A changed witness is checked again before and after commit.
+	batch := make([]captured, len(witnesses))
 	nowMS := now.UnixMilli()
-	configs := make(ordinarySourceConfigCache)
-	verifyConfig := func(source RuntimeOrdinaryTargetObservationSource) bool {
-		return ordinarySourceConfigMatchesLocked(store, source, nowMS)
-	}
-	for _, w := range witnesses {
+	for i, w := range witnesses {
+		if err := ctx.Err(); err != nil {
+			return RuntimeTargetReportResult{}, err
+		}
 		source, facts, err := readOrdinaryWitness(w)
 		if errors.Is(err, ErrRuntimeOrdinaryObservationBusy) {
 			return RuntimeTargetReportResult{}, err
 		}
+		if clock != nil && err != nil {
+			if errors.Is(err, ErrRuntimeOrdinaryTargetObservation) {
+				return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationUnconfirmed
+			}
+			// A failed read of a frozen witness is not a rejected row.
+			// Nothing in this batch can be acknowledged until rechecked.
+			return RuntimeTargetReportResult{}, err
+		}
+		batch[i] = captured{w: w, source: source, facts: facts}
+		if err == nil && validateOrdinarySource(source) == nil && validateOrdinaryFacts(source, facts, nowMS) == nil {
+			batch[i].identity = source.IdentitySHA256
+			if batch[i].identity == "" {
+				batch[i].identity = ordinarySourceIdentity(source)
+			}
+		}
+	}
+	store := s.stateStore()
+	if !store.mu.TryLock() {
+		_, bounded := ctx.Deadline()
+		if clock == nil || !bounded {
+			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationBusy
+		}
+		learningCounts.ordinaryQueued.Add(1)
+		wait, cancel := context.WithTimeout(ctx, runtimeEnhancementExecutionCheckBudget)
+		err := store.mu.lockContext(wait)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return RuntimeTargetReportResult{}, ctx.Err()
+			}
+			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationBusy
+		}
+	}
+	defer store.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return RuntimeTargetReportResult{}, err
+	}
+	if clock != nil {
+		at := clock().UnixMilli()
+		if at < nowMS {
+			return RuntimeTargetReportResult{}, routing.ErrTargetEvidenceClock
+		}
+		nowMS = at
+	}
+	if err := store.ensureWritableLocked(); err != nil {
+		return RuntimeTargetReportResult{}, err
+	}
+	if err := runtimeTargetClockLocked(store, nowMS); err != nil {
+		return RuntimeTargetReportResult{}, err
+	}
+	current := store.state.RuntimeTargetLearning
+	value := &runtimeTargetLearningState{SchemaVersion: runtimeTargetStateSchema, ScopeEpoch: 1, ObservationOnly: true}
+	if current != nil {
+		*value = *current
+		if value.Snapshot == nil {
+			value.ObservationOnly = true
+		}
+		value.OrdinaryClearBarriers = slices.Clone(current.OrdinaryClearBarriers)
+		value.RecentEvents = make([]RuntimeTargetEvent, len(current.RecentEvents), len(current.RecentEvents)+len(batch))
+		copy(value.RecentEvents, current.RecentEvents)
+	}
+	positions := make(map[ordinaryEventKey]int, len(value.RecentEvents)+len(batch))
+	for i := range value.RecentEvents {
+		if row := &value.RecentEvents[i]; row.OrdinaryObservation != nil {
+			positions[ordinaryEventID(row)] = i
+		}
+	}
+	result := RuntimeTargetReportResult{SourceStateVersion: store.versionLocked(), Receipts: make([]RuntimeTargetEventReceipt, 0, len(batch))}
+	type ordinaryReceipt struct{ index, position int }
+	counted := make([]ordinaryReceipt, 0, len(batch))
+
+	configs := make(ordinarySourceConfigCache)
+	verifyConfig := func(source RuntimeOrdinaryTargetObservationSource) bool {
+		return ordinarySourceConfigMatchesLocked(store, source, nowMS)
+	}
+	for i := range batch {
+		row := &batch[i]
+		w, source, facts := row.w, row.source, row.facts
 		event := facts.Event
 		receipt := RuntimeTargetEventReceipt{AttemptID: event.AttemptID, Stage: event.Stage, ProducerTargetEpoch: event.TargetEpoch, Disposition: "rejected", ReasonCode: "ordinary_source_unavailable"}
-		if err != nil || !configs.accepts(source, nowMS, verifyConfig) || validateOrdinaryFacts(source, facts, nowMS) != nil {
+		if row.identity == "" || !configs.accepts(source, nowMS, verifyConfig) ||
+			event.ObservedUnixNS/1_000_000+routing.DefaultTargetEvidenceLimits().TTLMS <= nowMS {
 			result.RejectedCount++
 			result.Receipts = append(result.Receipts, receipt)
 			continue
@@ -496,19 +617,20 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		}
 		// The configuration cache checked profile/content/revision and
 		// issued artifact under this lock. Callers supply no origin fields.
-		event.OrdinaryObservation = ordinaryMetadata(store.state.Profiles[source.Profile.ID], source, facts)
-		duplicate, conflict := false, false
-		for _, old := range value.RecentEvents {
-			if old.OrdinaryObservation != nil && old.OrdinaryObservation.Source.IdentitySHA256 == event.OrdinaryObservation.Source.IdentitySHA256 && old.AttemptID == event.AttemptID && old.Stage == event.Stage {
-				duplicate, conflict = true, !reflect.DeepEqual(old, event)
-				break
-			}
-		}
-		if duplicate {
-			if err := recheckOrdinaryWitness(ctx, w, source, facts); err != nil {
-				return RuntimeTargetReportResult{}, err
-			}
+		canonical := source
+		canonical.IdentitySHA256 = row.identity
+		event.OrdinaryObservation = ordinaryMetadata(store.state.Profiles[source.Profile.ID], canonical, facts)
+		key := ordinaryEventID(&event)
+		position, duplicate := positions[key]
+		// The history is trimmed once below. Preserve streaming eviction
+		// semantics: a row already outside the window is no longer a duplicate.
+		if duplicate && position >= len(value.RecentEvents)-runtimeTargetRecentLimit {
+			conflict := !reflect.DeepEqual(&value.RecentEvents[position], &event)
+
 			if conflict {
+				if err := recheckOrdinaryWitness(ctx, w, source, facts); err != nil {
+					return RuntimeTargetReportResult{}, err
+				}
 				receipt.ReasonCode = "conflicting_duplicate"
 				result.RejectedCount++
 			} else {
@@ -516,41 +638,30 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 				result.DuplicateCount++
 			}
 			if !conflict {
-				counted = append(counted, struct {
-					index int
-					event RuntimeTargetEvent
-				}{len(result.Receipts), event})
+				counted = append(counted, ordinaryReceipt{len(result.Receipts), position})
 			}
 			result.Receipts = append(result.Receipts, receipt)
 			continue
 		}
+		positions[key] = len(value.RecentEvents)
+		counted = append(counted, ordinaryReceipt{len(result.Receipts), len(value.RecentEvents)})
 		value.RecentEvents = append(value.RecentEvents, event)
-		if len(value.RecentEvents) > runtimeTargetRecentLimit {
-			value.RecentEvents = value.RecentEvents[len(value.RecentEvents)-runtimeTargetRecentLimit:]
-		}
-		accepted = append(accepted, captured{w, source, facts})
-		counted = append(counted, struct {
-			index int
-			event RuntimeTargetEvent
-		}{len(result.Receipts), event})
 		receipt.Disposition, receipt.ReasonCode = "accepted", "ordinary_native_history_only"
 		result.AcceptedCount++
 		result.Receipts = append(result.Receipts, receipt)
 	}
-	if len(accepted) == 0 {
+	if len(counted) == 0 {
 		return result, nil
 	}
 	// A legal large batch may evict an earlier duplicate or staged row from
 	// the same 256-history budget. Such a row is not a durable receipt/ACK.
+	first := max(0, len(value.RecentEvents)-runtimeTargetRecentLimit)
 	for _, row := range counted {
-		retained := false
-		for _, current := range value.RecentEvents {
-			if reflect.DeepEqual(current, row.event) {
-				retained = true
-				break
-			}
+		if row.position >= first {
+			continue
 		}
-		if retained {
+		event := &value.RecentEvents[row.position]
+		if replacement := positions[ordinaryEventID(event)]; replacement >= first && reflect.DeepEqual(&value.RecentEvents[replacement], event) {
 			continue
 		}
 		i := row.index
@@ -565,22 +676,61 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		result.IgnoredCount++
 		result.Receipts[i].Disposition, result.Receipts[i].ReasonCode = "ignored", "ordinary_history_retention_lost"
 	}
-	for _, c := range accepted {
-		if err := recheckOrdinaryWitness(ctx, c.w, c.source, c.facts); err != nil {
+	if first > 0 {
+		clear(value.RecentEvents[:first])
+		value.RecentEvents = value.RecentEvents[first:]
+	}
+	// A duplicate is also a delivery receipt. Recheck every retained
+	// carrier across a mixed commit, even rows that needed no new write.
+	recheck := func() error {
+		for _, row := range counted {
+			if result.Receipts[row.index].Disposition == "ignored" {
+				continue
+			}
+			c := &batch[row.index]
+			if err := recheckOrdinaryWitness(ctx, c.w, c.source, c.facts); err != nil {
+				return err
+			}
+		}
+		if clock != nil {
+			at := clock().UnixMilli()
+			if at < nowMS {
+				return routing.ErrTargetEvidenceClock
+			}
+			for _, row := range counted {
+				if result.Receipts[row.index].Disposition != "ignored" && at >= batch[row.index].source.ValidUntilUnixMS {
+					return ErrRuntimeOrdinaryObservationUnconfirmed
+				}
+			}
+		}
+		return ctx.Err()
+	}
+	if err := recheck(); err != nil {
+		return RuntimeTargetReportResult{}, err
+	}
+	if result.AcceptedCount == 0 {
+		return result, nil
+	}
+	// The SQLite transaction already validates the complete candidate.
+	if store.coreState == nil {
+		validation := stateFile{Profiles: store.state.Profiles, RuntimeTargetLearning: value}
+		if err := validateRuntimeTargetLearningState(&validation); err != nil {
 			return RuntimeTargetReportResult{}, err
 		}
 	}
-	validation := stateFile{Profiles: store.state.Profiles, RuntimeTargetLearning: value}
-	if err := validateRuntimeTargetLearningState(&validation); err != nil {
+	// This writer owns only the detached target-history projection. Nothing
+	// else in the business graph may be edited, even on rollback.
+	evidence := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
+	before := store.state
+	store.state.RuntimeTargetLearning = value
+	invalidateRuntimeTargetConfiguration(&store.state, store.version.Lineage)
+	err := store.commitRuntimeEvidenceLocked(before)
+	endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidence)
+	if err != nil {
 		return RuntimeTargetReportResult{}, err
 	}
-	if err := store.mutateAndSaveLocked(func() { store.state.RuntimeTargetLearning = value }); err != nil {
+	if err := recheck(); err != nil {
 		return RuntimeTargetReportResult{}, err
-	}
-	for _, c := range accepted {
-		if err := recheckOrdinaryWitness(ctx, c.w, c.source, c.facts); err != nil {
-			return RuntimeTargetReportResult{}, err
-		}
 	}
 	result.SourceStateVersion = store.versionLocked()
 	return result, nil
@@ -623,7 +773,7 @@ func clearOrdinaryRuntimeTargetLocked(ctx context.Context, store *stateStore, re
 	if err := runtimeTargetClockLocked(store, req.NowUnixMS); err != nil {
 		return RuntimeTargetReadResult{}, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 	value := cloneRuntimeTargetLearning(runtimeTargetCommittedLearning(store))
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision || value == nil ||
 		ordinaryObservationSubject(value, req.ProfileID, &req.Target) != req.ExpectedObservationSourceSHA256 {

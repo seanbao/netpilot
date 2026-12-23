@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
@@ -65,7 +66,10 @@ const (
 	// Schema 31 stores confirmed speed comparisons in their own Core table.
 	previousUDPTransferSQLiteStorageSchema = 31
 	// Schema 32 adds a protocol-isolated datagram ledger to scoped cache entries.
-	coreStateSQLiteStorageSchema     = 32
+	previousInlineCacheSQLiteStorageSchema = 32
+	// Schema 33 separates hot immutable evidence rows from the compact
+	// business and recovery projections, within the same database.
+	coreStateSQLiteStorageSchema     = 33
 	maxCoreBusinessStatePayloadBytes = maxStateSnapshotBytes - defaultMutationJournalBytes
 	maxSQLiteIntegerGeneration       = uint64(1<<63 - 1)
 )
@@ -97,9 +101,11 @@ func coreStateTransactionMayHaveCommitted(err error) bool {
 }
 
 type sqliteCoreStateStore struct {
-	priors  speedPriorStore
-	history *sqliteRuntimeHistoryStore
-	gcClock func() time.Time // Private test clock; production witnesses use the transaction wall clock.
+	evidence     atomic.Pointer[targetEvidenceImage]
+	priors       speedPriorStore
+	interactions atomic.Pointer[interactionView]
+	history      *sqliteRuntimeHistoryStore
+	gcClock      func() time.Time // Private test clock; production witnesses use the transaction wall clock.
 }
 
 type coreStateDatabaseMetadata struct {
@@ -184,7 +190,8 @@ func (store *sqliteCoreStateStore) Initialize(
 	if err := validateCoreStateCandidate(state, version, coreProfileContentHydrated, true); err != nil {
 		return err
 	}
-	payload, err := encodeCoreBusinessState(*state)
+	rows := make(targetEvidenceRows)
+	payload, err := rows.encode(coreBusinessStateV13FromState(*state))
 	if err != nil {
 		return err
 	}
@@ -199,6 +206,9 @@ func (store *sqliteCoreStateStore) Initialize(
 		return err
 	}
 	if err := requireEmptyCoreStateRows(tx); err != nil {
+		return err
+	}
+	if err := syncTargetEvidence(tx, nil, rows, nil, nil); err != nil {
 		return err
 	}
 	if err := clearRuntimeHistoryPending(tx); err != nil {
@@ -248,6 +258,7 @@ func (store *sqliteCoreStateStore) Initialize(
 		return &coreStateTransactionError{operation: "initialize validation", err: err}
 	}
 	store.priors.publish(&speedPriorView{})
+	store.interactions.Store(&interactionView{})
 	return nil
 }
 
@@ -278,10 +289,8 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&physical); err != nil {
 			return coreStateLoadResult{}, err
 		}
-		if physical == coreGCWitnessDatabaseSchemaVersion {
-			if err := upgradeSpeedPriorSchema(tx); err != nil {
-				return coreStateLoadResult{}, err
-			}
+		if err := upgradeCoreTables(tx, physical); err != nil {
+			return coreStateLoadResult{}, err
 		}
 		payload, err = migrateCoreStateEnhancementTransaction(tx, metadata, payload)
 		if err != nil {
@@ -289,7 +298,7 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 		}
 		metadata.stateSchema = coreStateSQLiteStorageSchema
 	}
-	business, err := decodeCoreBusinessState(payload)
+	business, err := decodeSQLiteBusiness(tx, payload)
 	if err != nil {
 		return coreStateLoadResult{}, err
 	}
@@ -345,10 +354,15 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 	if err != nil {
 		return coreStateLoadResult{}, err
 	}
+	interactions, err := loadInteractionView(tx)
+	if err != nil {
+		return coreStateLoadResult{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return coreStateLoadResult{}, fmt.Errorf("core state: finish read transaction: %w", err)
 	}
 	store.priors.publish(priors)
+	store.publishInteractions(interactionChanges{before: store.interactions.Load(), next: interactions})
 	result := coreStateLoadResult{state: state, version: metadata.version}
 	if normalized {
 		if baseline == nil {
@@ -397,7 +411,7 @@ func (store *sqliteCoreStateStore) LoadRecovery() (coreStateRecoveryLoadResult, 
 	if err := validateCoreStateRecoveryMetadata(checkpoint, current); err != nil {
 		return coreStateRecoveryLoadResult{}, err
 	}
-	business, err := decodeCoreBusinessState(checkpoint.businessPayload)
+	business, err := decodeSQLiteBusiness(tx, checkpoint.businessPayload)
 	if err != nil {
 		return coreStateRecoveryLoadResult{}, fmt.Errorf("core state: recovery business projection: %w", err)
 	}
@@ -452,7 +466,8 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 	if err := validateCoreStateCandidate(&state, targetVersion, coreProfileContentHydrated, true); err != nil {
 		return err
 	}
-	payload, err := encodeCoreBusinessState(state)
+	rows := make(targetEvidenceRows)
+	payload, err := rows.encode(coreBusinessStateV13FromState(state))
 	if err != nil {
 		return err
 	}
@@ -478,6 +493,12 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 	if !coreStateRecoveryMetadataEqual(persistedCheckpoint, checkpoint) {
 		return errors.New("core state: recovery checkpoint changed before reset")
 	}
+	// The checkpoint now owns linked rows as well as its header. Validate
+	// those exact bytes again under the reset transaction before deleting
+	// either generation. A stale in-memory recovery cannot repair a lost row.
+	if _, err := decodeSQLiteBusiness(tx, persistedCheckpoint.businessPayload); err != nil {
+		return fmt.Errorf("core state: recovery evidence changed before reset: %w", err)
+	}
 	for _, table := range []string{
 		"runtime_history_pending_profiles",
 		"runtime_history_pending_meta",
@@ -489,10 +510,15 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 		"core_mutation_journal",
 		"core_state_recovery",
 		"core_speed_prior",
+		"core_interaction_prior",
+		"core_target_evidence",
 	} {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
 			return fmt.Errorf("core state: clear %s during recovery: %w", table, err)
 		}
+	}
+	if err := syncTargetEvidence(tx, nil, rows, nil, nil); err != nil {
+		return err
 	}
 	result, err := tx.Exec(
 		"UPDATE core_business_state SET payload = ? WHERE singleton = 1",
@@ -539,6 +565,7 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 		}
 	}
 	store.priors.publish(nil)
+	store.interactions.Store(nil)
 	if err := store.history.validateDatabaseSize(); err != nil {
 		return &coreStateTransactionError{operation: "recovery reset validation", err: err}
 	}
@@ -551,6 +578,7 @@ func (store *sqliteCoreStateStore) Commit(
 	after stateFile,
 	expectedVersion model.StateVersion,
 	targetVersion model.StateVersion,
+	updates ...interactionRow,
 ) error {
 	if after.RuntimeHistoryRef != reference {
 		return errCoreStateIdentity
@@ -558,7 +586,9 @@ func (store *sqliteCoreStateStore) Commit(
 	if err := materializeCommitRoutingPolicy(before, &after); err != nil {
 		return err
 	}
-	if err := validateMaterializedCoreStateCandidate(&after, targetVersion, coreProfileContentReferencesOnly, false); err != nil {
+	sealed := store.evidence.Load()
+	staged := matchTargetEvidence(sealed, &after)
+	if err := validateMaterializedCoreStateCandidate(&after, targetVersion, coreProfileContentReferencesOnly, false, staged); err != nil {
 		return err
 	}
 	if err := validateSQLiteVersion("expected", expectedVersion); err != nil {
@@ -586,10 +616,18 @@ func (store *sqliteCoreStateStore) Commit(
 		return errors.New("core state: mutation journal generation is not the exact successor")
 	}
 	historyDelta := buildRuntimeHistoryDelta(before, after, true)
-	var businessPayload []byte
+	var businessPayload, expectedPayload []byte
 	var err error
+	var previousRows, nextRows targetEvidenceRows
+
 	if businessChanged {
-		businessPayload, err = encodeCoreBusinessStateV13(coreBusinessStateV13FromState(after))
+		previousRows, nextRows = make(targetEvidenceRows), make(targetEvidenceRows)
+
+		expectedPayload, err = previousRows.encodeUsing(coreBusinessStateV13View(before), staged.predecessor(sealed, &before, &after))
+		if err != nil {
+			return err
+		}
+		businessPayload, err = nextRows.encodeUsing(coreBusinessStateV13View(after), staged)
 		if err != nil {
 			return err
 		}
@@ -604,6 +642,9 @@ func (store *sqliteCoreStateStore) Commit(
 	if err != nil {
 		return err
 	}
+	if err := validateCoreStateMetadata(metadata); err != nil {
+		return err
+	}
 	if metadata.reference != reference {
 		return errCoreStateIdentity
 	}
@@ -615,12 +656,16 @@ func (store *sqliteCoreStateStore) Commit(
 	if err := requireNoRuntimeHistoryPending(tx); err != nil {
 		return err
 	}
+	known := sealed.verifiedKeys(tx)
 	var gcDeletions []coreMutationGCDeletion
 	if businessChanged {
 		if err := captureCoreMutationGCHistory(tx, &gcDeletions); err != nil {
 			return err
 		}
-		if err := replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions)); err != nil {
+		if err := replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions), expectedPayload); err != nil {
+			return err
+		}
+		if err := syncTargetEvidence(tx, previousRows, nextRows, known, &staged.image.inventory); err != nil {
 			return err
 		}
 		result, err := tx.Exec(
@@ -658,14 +703,32 @@ func (store *sqliteCoreStateStore) Commit(
 		return err
 	}
 	var priorView *speedPriorView
+	var interactions interactionChanges
 	if businessChanged {
-		priorView, err = store.reconcileSpeedPriors(tx, before, after, targetVersion.Lineage)
+		interactions.before = store.interactions.Load()
+		priorView, err = store.reconcileSpeedPriors(tx, before, after, targetVersion.Lineage, &interactions)
+		if err != nil {
+			return err
+		}
+		err = interactions.apply(tx, updates)
 		if err != nil {
 			return err
 		}
 	}
 	if err := writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store)); err != nil {
 		return err
+	}
+	if !businessChanged && known != nil {
+		// Metadata-only transactions still advance total_changes().
+		staged.image = *sealed
+	}
+	if businessChanged || known != nil {
+		staged.image.inventory.seal(tx, known == nil)
+	}
+	if businessChanged && staged.image.inventory.stamp.connection == "" {
+		if err := verifyTargetEvidenceWrite(tx, previousRows, nextRows, expectedPayload, businessPayload); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		commitErr := err
@@ -677,10 +740,22 @@ func (store *sqliteCoreStateStore) Commit(
 			return fmt.Errorf("core state: commit rolled back: %w", commitErr)
 		}
 		store.priors.publish(nil)
+		store.interactions.Store(nil)
 		return &coreStateTransactionError{
 			operation: "commit",
 			err:       errors.Join(commitErr, readErr),
 		}
+	}
+	if businessChanged {
+		if current := after.RuntimeScopedTargetCache; current != nil {
+			staged.image.projection = current.Entries
+		}
+	}
+	if businessChanged || known != nil {
+		store.evidence.Store(&staged.image)
+	}
+	if interactions.next != nil {
+		store.publishInteractions(interactions)
 	}
 	if priorView != nil {
 		store.priors.publish(priorView)
@@ -722,7 +797,7 @@ func validateCoreStateCandidate(
 	if err := materializeRoutingPolicyState(state); err != nil {
 		return err
 	}
-	return validateMaterializedCoreStateCandidate(state, version, profileContentValidation, normalizeJournal)
+	return validateMaterializedCoreStateCandidate(state, version, profileContentValidation, normalizeJournal, nil)
 }
 
 func validateMaterializedCoreStateCandidate(
@@ -730,6 +805,7 @@ func validateMaterializedCoreStateCandidate(
 	version model.StateVersion,
 	profileContentValidation coreProfileContentValidation,
 	normalizeJournal bool,
+	matched *matchedTargetEvidence,
 ) error {
 	if err := validateEnhancementGrantBindings(state, version.Lineage); err != nil {
 		return err
@@ -746,10 +822,10 @@ func validateMaterializedCoreStateCandidate(
 	if err := validateRuntimeDNSEvidenceState(state); err != nil {
 		return err
 	}
-	if err := validateRuntimeTargetLearningState(state); err != nil {
+	if err := validateTargetLearningWithMatches(state, matched); err != nil {
 		return err
 	}
-	if err := validateRuntimeEnhancementTargetCacheState(state); err != nil {
+	if err := validateScopedCache(state, matched); err != nil {
 		return err
 	}
 	if err := validateTargetTransferControls(state); err != nil {
@@ -889,6 +965,7 @@ func validateCoreStateMetadataForLoad(metadata coreStateDatabaseMetadata) error 
 		metadata.stateSchema != previousSelectorOverridesSQLiteStorageSchema &&
 		metadata.stateSchema != previousSpeedPriorSQLiteStorageSchema &&
 		metadata.stateSchema != previousUDPTransferSQLiteStorageSchema &&
+		metadata.stateSchema != previousInlineCacheSQLiteStorageSchema &&
 		metadata.stateSchema != coreStateSQLiteStorageSchema {
 		if metadata.stateSchema > coreStateSQLiteStorageSchema {
 			return fmt.Errorf("core state: unsupported future storage schema %d", metadata.stateSchema)
@@ -936,7 +1013,6 @@ WHERE singleton = 1`).Scan(
 	}
 	metadata.version.Generation = uint64(generation)
 	metadata.mutationJournalGeneration = uint64(journalGeneration)
-	metadata.businessPayload = append([]byte(nil), metadata.businessPayload...)
 	return metadata, nil
 }
 
@@ -956,8 +1032,11 @@ func validateCoreStateRecoveryMetadata(
 		recovery.version.Generation >= current.version.Generation {
 		return errors.New("core state: recovery version is not an earlier generation of the current lineage")
 	}
-	if len(recovery.businessPayload) == 0 ||
-		len(recovery.businessPayload) > maxCoreBusinessStatePayloadBytes {
+	limit := maxCoreBusinessStatePayloadBytes
+	if current.stateSchema == coreStateSQLiteStorageSchema {
+		limit = maxSQLiteBusinessProjectionBytes
+	}
+	if len(recovery.businessPayload) == 0 || len(recovery.businessPayload) > limit {
 		return errors.New("core state: recovery business projection size is invalid")
 	}
 	return nil
@@ -1356,12 +1435,9 @@ func replaceCoreRecoveryCheckpoint(
 	state stateFile,
 	version model.StateVersion,
 	expectedHistoryRows int,
+	expectedPayload []byte,
 ) error {
 	if err := validateSQLiteVersion("recovery", version); err != nil {
-		return err
-	}
-	expectedPayload, err := encodeCoreBusinessState(state)
-	if err != nil {
 		return err
 	}
 	var payload []byte
@@ -1633,6 +1709,8 @@ func requireEmptyCoreStateRows(queryer sqliteQueryer) error {
 		"core_mutation_journal_history",
 		"core_mutation_gc_witnesses",
 		"core_speed_prior",
+		"core_interaction_prior",
+		"core_target_evidence",
 	} {
 		var count int
 		if err := queryer.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&count); err != nil {

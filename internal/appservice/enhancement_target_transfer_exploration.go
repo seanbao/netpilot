@@ -33,7 +33,7 @@ func (p *runtimeEnhancementTargetLearner) advanceScopedTransferExploration(e run
 		!expired && comparison == nil && !contradicted || !p.scopedExplorationBudgetDrained(e, now, comparison != nil, contradicted) {
 		return e
 	}
-	ranker, err := routing.PrepareScopedNativeRank(p.profile, p.generation, p.collection.Planning().Behavior, e.candidates)
+	ranker, err := p.candidateRanker(e.candidates, false)
 	if err != nil {
 		return e
 	}
@@ -132,7 +132,17 @@ func scopedCandidateContradicted(v *runtimeScopedTransferState) bool {
 }
 
 func scopedTransferCandidateAlreadyTried(v *runtimeScopedTransferState, path routing.BoundPathRef) bool {
-	return path == v.Decision.Binding.OriginalPath || slices.ContainsFunc(v.CompletedRounds, func(round runtimeScopedTransferCompletedRound) bool {
+	first := &v.Decision
+	if len(v.CompletedRounds) > 0 {
+		first = &v.CompletedRounds[0].Decision
+	}
+	// Older stored rounds may have collected on the configured original.
+	// Honor their sealed baseline, without treating an untested original as tried.
+	initial := scopedInitialBaseline(first)
+	if first.Baseline != nil {
+		initial = *first.Baseline
+	}
+	return path == initial || slices.ContainsFunc(v.CompletedRounds, func(round runtimeScopedTransferCompletedRound) bool {
 		return round.Decision.Trial != nil && round.Decision.Trial.Candidate == path
 	})
 }
@@ -173,7 +183,7 @@ func scopedTransferRoundComparison(v *runtimeScopedTransferState, item runtimeTr
 	}
 	// Derive these only from the original, authenticated multi-route TCP
 	// samples. Neither a restored prior nor a later review supplies medians.
-	if item.Binding.TargetIdentity.Protocol == routing.TargetTCP && len(pair.baseline) == 3 && len(pair.candidate) == 3 {
+	if !pair.concurrent && item.Binding.TargetIdentity.Protocol == routing.TargetTCP && len(pair.baseline) == 3 && len(pair.candidate) == 3 {
 		c.BaselineMedianBPS = transferMedianRate(pair.baseline)
 		c.CandidateMedianBPS = transferMedianRate(pair.candidate)
 		c.TypicalRatesUntilUnixMS = min(c.ValidUntilUnixMS, v.ExplorationUntilUnixMS, c.ObservedAtUnixMS+defaultTransferTrialTTLMS)
@@ -187,7 +197,7 @@ func scopedTransferRoundComparison(v *runtimeScopedTransferState, item runtimeTr
 			continue
 		}
 		var previous runtimeTransferComparedSamples
-		old := runtimeTransferOriginalComparison(archived.Decision, now, &previous)
+		old := runtimeTransferDecisionComparison(archived.Decision, now, &previous)
 		if old == nil {
 			continue
 		}
@@ -207,7 +217,7 @@ func scopedTransferRoundComparison(v *runtimeScopedTransferState, item runtimeTr
 			c.ArchivedBounds[n] = routing.TransferArchivedBound{Path: sample.Path, UpperBPS: upper, ValidUntilUnixMS: min(old.ValidUntilUnixMS, c.ValidUntilUnixMS, v.ExplorationUntilUnixMS), RequestedDestinationRelation: relation}
 			// Carry the original one-minute decision only for this exact
 			// incumbent. Never substitute a median for a third route's ceiling.
-			if sample.Path == old.Baseline && old.Candidate == c.Baseline &&
+			if !previous.concurrent && sample.Path == old.Baseline && old.Candidate == c.Baseline &&
 				item.BaselineTrialIdentitySHA256 == archived.Decision.Trial.IdentitySHA256 &&
 				c.BaselineMedianBPS != 0 && len(previous.baseline) == 3 && reflect.DeepEqual(previous.candidate, pair.baseline) {
 				bound := &c.ArchivedBounds[n]
@@ -249,10 +259,10 @@ func validateScopedTransferExploration(entry runtimeEnhancementTargetCacheStored
 		return nil
 	}
 	first := v.CompletedRounds[0].Decision
-	if first.Trial == nil || first.Baseline == nil || *first.Baseline != first.Binding.OriginalPath || first.BaselineTrialIdentitySHA256 != "" {
+	if first.Trial == nil || first.Baseline == nil || (*first.Baseline != first.Binding.OriginalPath && *first.Baseline != scopedInitialBaseline(&first)) || first.BaselineTrialIdentitySHA256 != "" {
 		return ErrRuntimeEnhancementTargetLearning
 	}
-	seen := map[routing.BoundPathRef]bool{first.Binding.OriginalPath: true}
+	seen := map[routing.BoundPathRef]bool{*first.Baseline: true}
 	var previous *runtimeTransferDecision
 	for index := 0; index <= len(v.CompletedRounds); index++ {
 		decision, opaque := v.Decision, v.OpaqueIdentitySHA256

@@ -32,6 +32,8 @@ type scopedEnhancementExecutionCollection struct {
 	binding   appservice.RuntimeEnhancementExecutionCollectionBinding
 	set       *installedScopedEnhancementSet
 	deadline  int64
+	handoffs  scopedTCPHandoffs
+	renewing  atomic.Pointer[scopedTCPRenewal]
 	installed atomic.Bool
 	retired   atomic.Bool
 	expired   atomic.Bool // Observed shared deadline never revives on clock rollback.
@@ -66,6 +68,22 @@ func (c *ScopedEnhancementExecutionCollection) Installed() bool {
 		installedScopedEnhancements.Load() == c.private.set
 }
 
+// PreparedWith checks the exact three handles, not names or descriptive
+// bindings. Current on the native collection also validates its Core and
+// therefore the same learner's owner. This predicate alone grants nothing.
+func (c *ScopedEnhancementExecutionCollection) PreparedWith(core *appservice.RuntimeEnhancementExecutionCollection, learner *appservice.RuntimeEnhancementTargetLearner) bool {
+	if c == nil || c.private == nil || c.private.core != core || !learner.BelongsTo(core) ||
+		c.private.set == nil || len(c.private.set.sessions) == 0 {
+		return false
+	}
+	for _, s := range c.private.set.sessions {
+		if s == nil || s.collection != core || s.selectionLearner() != learner {
+			return false
+		}
+	}
+	return true
+}
+
 // RegistryEmpty is read-only recovery metadata after Stop/source lifecycle
 // clearing. Initial installation still rechecks under the install mutex, so
 // observing empty cannot clobber a raced unrelated explicit installation.
@@ -84,29 +102,67 @@ func (c *ScopedEnhancementExecutionCollection) Current() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), scopedEnhancementCollectionBudget)
 	defer cancel()
-	return currentScopedEnhancementCollection(ctx, c.private)
+	return validateScopedEnhancementCollection(ctx, c.private) == nil
 }
 
-func currentScopedEnhancementCollection(ctx context.Context, p *scopedEnhancementExecutionCollection) (current bool) {
+// Only an observed failure to acquire a shared control resource is
+// retryable. An expired grant, a different publication and bad evidence
+// never become contention simply because the machine is busy.
+var errScopedControlBusy = errors.Join(ErrScopedEnhancementUnavailable, appservice.ErrRuntimeEnhancementControlBusy)
+
+func checkScopedControlCore(ctx context.Context, core *appservice.RuntimeEnhancementExecutionCollection) error {
+	current, reason := core.CurrentWithReason()
+	if ctx.Err() != nil {
+		return ErrScopedEnhancementUnavailable
+	}
+	if !current {
+		if reason == "scoped_cohort_current_validator_busy" {
+			return errScopedControlBusy
+		}
+		return ErrScopedEnhancementUnavailable
+	}
+	return nil
+}
+
+func validateScopedEnhancementCollection(ctx context.Context, p *scopedEnhancementExecutionCollection) (err error) {
 	defer func() {
 		if recover() != nil {
-			current = false
+			err = ErrScopedEnhancementUnavailable
 		}
 	}()
 	if ctx == nil || ctx.Err() != nil || p == nil || p.core == nil || p.set == nil || p.retired.Load() ||
 		p.expired.Load() ||
 		len(p.set.sessions) == 0 || len(p.set.sessions) > MaxScopedEnhancementCollectionSessions ||
-		p.installed.Load() && installedScopedEnhancements.Load() != p.set || !p.core.Current() || ctx.Err() != nil {
-		return false
+		p.installed.Load() && installedScopedEnhancements.Load() != p.set {
+		return ErrScopedEnhancementUnavailable
 	}
-	// No Core Current call occurs while operations is held. Each session
-	// releases operations before invoking its own private Core lease fence.
+	// The immutable cohort validates all exact leases and one shared source
+	// after the mobile checks. No successful check survives this call.
 	for _, session := range p.set.sessions {
-		if ctx.Err() != nil || session == nil || session.collection != p.core || !session.current(p.core) {
-			return false
+		if ctx.Err() != nil || session == nil || session.collection != p.core ||
+			!p.core.ContainsLease(session.lease) {
+			return ErrScopedEnhancementUnavailable
+		}
+		var reason string
+		if !session.nativeCurrent(&reason) {
+			if reason == "scoped_current_operations_busy" || reason == "scoped_current_state_busy" {
+				return errScopedControlBusy
+			}
+			return ErrScopedEnhancementUnavailable
 		}
 	}
-	return ctx.Err() == nil && !p.retired.Load()
+	if err := checkScopedControlCore(ctx, p.core); err != nil {
+		return err
+	}
+	for _, session := range p.set.sessions {
+		if !session.finalCurrent(nil) {
+			return ErrScopedEnhancementUnavailable
+		}
+	}
+	if ctx.Err() != nil || p.retired.Load() {
+		return ErrScopedEnhancementUnavailable
+	}
+	return nil
 }
 
 // Final constant-size fence shared by every actor. Expiry does not surrender
@@ -133,7 +189,11 @@ func PrepareScopedEnhancementExecutionCollection(parent context.Context, core *a
 	if health == nil {
 		return prepareScopedEnhancementExecutionCollection(parent, core, nil)
 	}
-	return prepareScopedEnhancementExecutionCollection(parent, core, health)
+	if !health.learner.BelongsTo(core) {
+		return nil, ErrScopedEnhancementUnavailable
+	}
+	// Do not keep a caller-owned wrapper which could be reassigned.
+	return prepareScopedEnhancementExecutionCollection(parent, core, ScopedEnhancementLearnerHealth(health.learner))
 }
 
 // Only package-local host fixtures can supply a structural test reader. The
@@ -149,8 +209,8 @@ func prepareScopedEnhancementExecutionCollection(parent context.Context, core *a
 	}
 	ctx, cancel := context.WithTimeout(parent, scopedEnhancementCollectionBudget)
 	defer cancel()
-	if !core.Current() || ctx.Err() != nil {
-		return nil, ErrScopedEnhancementUnavailable
+	if err := checkScopedControlCore(ctx, core); err != nil {
+		return nil, err
 	}
 	leases, binding, input := core.Leases(), core.Binding(), core.Planning()
 	if len(leases) == 0 || len(leases) > MaxScopedEnhancementCollectionSessions {
@@ -158,11 +218,11 @@ func prepareScopedEnhancementExecutionCollection(parent context.Context, core *a
 	}
 	planning := ScopedEnhancementPlanningContext{Profile: input.Profile, Generation: input.Generation,
 		Behavior: input.Behavior, Network: input.Network, health: health}
-	if !operations.TryLock() {
-		return nil, ErrScopedEnhancementUnavailable
+	if !operations.TryRLock() {
+		return nil, errScopedControlBusy
 	}
 	native := currentRouteNativeInspection
-	operations.Unlock()
+	operations.RUnlock()
 	projection, err := projectScopedEnhancementNative(ctx, native)
 	if err != nil {
 		return nil, err
@@ -171,6 +231,7 @@ func prepareScopedEnhancementExecutionCollection(parent context.Context, core *a
 	// DNS provenance has its independently defined generation/epoch vocabulary.
 	// Derive the expected DNS IDs only from this opaque Core cohort's observed
 	// scalar context, never from caller names or replacement permission facts.
+	projection.core = core
 	projection.dnsNetworkContextID = fmt.Sprintf("dns-network-v1:%d:%d", input.Network.AndroidNetworkGeneration, input.Network.Generation)
 	projection.dnsContextID = fmt.Sprintf("%s:dns:%d", projection.dnsNetworkContextID, input.Network.DNSEpoch)
 	p := &scopedEnhancementExecutionCollection{core: core, binding: binding, deadline: binding.ValidUntilUnixMS}
@@ -209,8 +270,8 @@ func prepareScopedEnhancementExecutionCollection(parent context.Context, core *a
 		}
 		p.set.sessions = append(p.set.sessions, session)
 	}
-	if !currentScopedEnhancementCollection(ctx, p) {
-		return nil, ErrScopedEnhancementUnavailable
+	if err := validateScopedEnhancementCollection(ctx, p); err != nil {
+		return nil, err
 	}
 	return &ScopedEnhancementExecutionCollection{private: p}, nil
 }
@@ -238,7 +299,7 @@ func InstallScopedEnhancementExecutionCollection(parent context.Context, next, e
 	ctx, cancel := context.WithTimeout(parent, scopedEnhancementCollectionBudget)
 	defer cancel()
 	if !scopedEnhancementInstallMu.TryLock() {
-		return ErrScopedEnhancementUnavailable
+		return errScopedControlBusy
 	}
 	defer scopedEnhancementInstallMu.Unlock()
 	// Recheck one-shot state after acquiring custody: another concurrent
@@ -250,27 +311,27 @@ func InstallScopedEnhancementExecutionCollection(parent context.Context, next, e
 	if !scopedEnhancementCollectionExpected(prior, expected) {
 		return ErrScopedEnhancementCollectionConflict
 	}
-	if !currentScopedEnhancementCollection(ctx, next.private) {
-		return ErrScopedEnhancementUnavailable
+	if err := validateScopedEnhancementCollection(ctx, next.private); err != nil {
+		return err
 	}
 	if prior != nil {
 		for _, session := range next.private.set.sessions {
 			for _, old := range prior.sessions {
 				if !inheritScopedChainGuards(session, old) {
-					return ErrScopedEnhancementUnavailable
+					return errScopedControlBusy
 				}
 			}
 		}
 	}
 	next.private.installed.Store(true)
 	installedScopedEnhancements.Store(next.private.set)
+	releaseUnderlayStarts(scopedListener(next.private.set))
 	retireScopedEnhancementCollectionHandle(prior)
 	if prior != nil {
 		for _, session := range prior.sessions {
 			session.retired.Store(true)
 		}
 	}
-	signalScopedLeaseMaintenance()
 	return nil
 }
 
@@ -290,14 +351,17 @@ func ClearScopedEnhancementExecutionCollection(parent context.Context, empty *ap
 	ctx, cancel := context.WithTimeout(parent, scopedEnhancementCollectionBudget)
 	defer cancel()
 	if !scopedEnhancementInstallMu.TryLock() {
-		return ErrScopedEnhancementUnavailable
+		return errScopedControlBusy
 	}
 	defer scopedEnhancementInstallMu.Unlock()
 	prior := installedScopedEnhancements.Load()
 	if !scopedEnhancementCollectionExpected(prior, expected) {
 		return ErrScopedEnhancementCollectionConflict
 	}
-	if !empty.Current() || len(empty.Leases()) != 0 || ctx.Err() != nil || empty.Binding().ProfileID != expected.private.binding.ProfileID {
+	if err := checkScopedControlCore(ctx, empty); err != nil {
+		return err
+	}
+	if len(empty.Leases()) != 0 || ctx.Err() != nil || empty.Binding().ProfileID != expected.private.binding.ProfileID {
 		return ErrScopedEnhancementUnavailable
 	}
 	installedScopedEnhancements.Store(nil)
@@ -305,7 +369,6 @@ func ClearScopedEnhancementExecutionCollection(parent context.Context, empty *ap
 	for _, session := range prior.sessions {
 		session.retired.Store(true)
 	}
-	signalScopedLeaseMaintenance()
 	return nil
 }
 

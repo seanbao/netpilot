@@ -161,7 +161,7 @@ func reportRuntimeTemporaryTargetEventsLocked(ctx context.Context, store *stateS
 	if err := runtimeTemporaryTargetClockLocked(store, req.NowUnixMS); err != nil {
 		return RuntimeTargetReportResult{}, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 	if err != nil {
 		return RuntimeTargetReportResult{}, err
 	}

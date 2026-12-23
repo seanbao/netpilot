@@ -124,6 +124,30 @@ class AndroidPlatformPreferencesAuthorityTransitionPolicyTest {
     }
 
     @Test
+    fun `startup preference survives unrelated writes and explicit false clears the opt-out`() {
+        val initial = preferences().copy(quickSettingsHintAcknowledged = true,
+            profileIntroductionSha256 = "ab".repeat(32))
+        var current = absentAuthority(initial)
+        for ((index, disabled) in listOf(true, null, false).withIndex()) {
+            val previous = requireNotNull(current.preferences)
+            val command = command(AndroidHostCommandOperation.UpdateUiPreferences, null, (index + 1).toString())
+            current = policy.updateUiPreferences(
+                current = current,
+                command = command,
+                expectedHostStateVersion = current.host.version,
+                expectedPreferencesGeneration = previous.generation,
+                newLanguageTag = "en-US",
+                smartRouting = previous.smartRouting,
+                startupSelfTestDisabled = disabled,
+                publishEffectID = effectID(command),
+                nowUnixMs = NOW + previous.generation,
+            ).commit().transaction.authority
+            assertEquals(initial.copy(languageTag = "en-US", generation = previous.generation + 1,
+                startupSelfTestDisabled = index != 2), current.preferences)
+        }
+    }
+
+    @Test
     fun `profile guide patch is preserved by omitted preference updates and cleared explicitly`() {
         val current = absentAuthority(preferences().copy(quickSettingsHintAcknowledged = true))
         val checkpoint = "a9b8c7d6".repeat(8)

@@ -2924,9 +2924,9 @@ void main() {
 
     await revealHome(
       tester,
-      find.text('VPN 已连接，但部分运行资源尚未就绪'),
+      find.text('VPN 状态待确认，请查看系统诊断'),
     );
-    expect(find.text('VPN 已连接，但部分运行资源尚未就绪'), findsOneWidget);
+    expect(find.text('VPN 状态待确认，请查看系统诊断'), findsOneWidget);
     expect(find.text('VPN 需要处理'), findsNothing);
     await tester.tap(find.widgetWithText(TextButton, '系统诊断'));
     await tester.pumpAndSettle();

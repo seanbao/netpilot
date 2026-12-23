@@ -53,6 +53,19 @@ func ObserveFakeIPMapping(ip netip.Addr) (FakeIPMappingObservation, error) {
 	return nil, ErrFakeIPMappingCustody
 }
 
+// LookupFakeIPForUDP uses the native mapper's atomic lookup when
+// available. Providers with the observation-only interface keep the
+// post-selection AcquirePin call. An error never grants a mapping.
+func LookupFakeIPForUDP(ip netip.Addr) (FakeIPMappingObservation, FakeIPMappingPin) {
+	if m, ok := DefaultHostMapper.(interface {
+		LookupFakeIPForUDP(netip.Addr) (FakeIPMappingObservation, FakeIPMappingPin)
+	}); ok {
+		return m.LookupFakeIPForUDP(ip)
+	}
+	mapping, _ := ObserveFakeIPMapping(ip)
+	return mapping, nil
+}
+
 type Enhancer interface {
 	FakeIPEnabled() bool
 	MappingEnabled() bool

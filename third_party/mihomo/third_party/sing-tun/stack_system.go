@@ -150,7 +150,6 @@ func (s *System) start() error {
 		}
 		s.tcpListener = tcpListener
 		s.tcpPort = M.SocksaddrFromNet(tcpListener.Addr()).Port
-		go s.acceptLoop(tcpListener)
 	}
 	if s.inet6NextAddress.IsValid() {
 		address := net.JoinHostPort(s.inet6Address.String(), "0")
@@ -169,10 +168,17 @@ func (s *System) start() error {
 		}
 		s.tcpListener6 = tcpListener
 		s.tcpPort6 = M.SocksaddrFromNet(tcpListener.Addr()).Port
-		go s.acceptLoop(tcpListener)
 	}
 	s.tcpNat = NewNat(s.ctx, s.udpTimeout)
 	s.directNat = NewDirectRouteMapping(s.icmpTimeout)
+	// A listener can receive a socket as soon as Listen returns. Publish
+	// both listeners and the NAT registry before starting either consumer.
+	if s.tcpListener != nil {
+		go s.acceptLoop(s.tcpListener)
+	}
+	if s.tcpListener6 != nil {
+		go s.acceptLoop(s.tcpListener6)
+	}
 	return nil
 }
 
@@ -239,7 +245,7 @@ func (s *System) wintunLoop(winTun WinTun) {
 
 func (s *System) batchLoopLinux(linuxTUN LinuxTUN, batchSize int) {
 	packetBuffers := make([][]byte, batchSize)
-	writeBuffers := make([][]byte, batchSize)
+	writeBuffers := make([][]byte, 0, batchSize)
 	packetSizes := make([]int, batchSize)
 	for i := range packetBuffers {
 		packetBuffers[i] = make([]byte, s.mtu+s.frontHeadroom)
@@ -338,14 +344,18 @@ func (s *System) acceptLoop(listener net.Listener) {
 		if err != nil {
 			return
 		}
-		connPort := M.SocksaddrFromNet(conn.RemoteAddr()).Port
-		session := s.tcpNat.LookupBack(connPort)
+		remote := M.SocksaddrFromNet(conn.RemoteAddr()).Unwrap()
+		var session *TCPSession
+		if remote.Addr.IsValid() && (remote.Addr == s.inet4NextAddress || remote.Addr == s.inet6NextAddress) {
+			session = s.tcpNat.accept(remote.Port, remote.Addr.Is6())
+		}
 		if session == nil {
-			s.logger.Trace(E.New("unknown session with port ", connPort))
+			s.logger.Trace(E.New("unknown session with port ", remote.Port))
 			_ = conn.Close()
 			continue
 		}
 		go func() {
+			defer session.release()
 			_ = s.handler.NewConnection(s.ctx, conn, M.Metadata{
 				Source:      M.SocksaddrFromNetIP(session.Source),
 				Destination: M.SocksaddrFromNetIP(session.Destination),
@@ -405,8 +415,8 @@ func (s *System) processIPv4TCP(ipHdr header.IPv4, tcpHdr header.TCP) (bool, err
 	if !destination.Addr().IsGlobalUnicast() {
 		return false, nil
 	} else if source.Addr() == s.inet4Address && source.Port() == s.tcpPort {
-		session := s.tcpNat.LookupBack(destination.Port())
-		if session == nil {
+		session := s.tcpNat.session(destination.Port())
+		if destination.Addr() != s.inet4NextAddress || !session.matchesFamily(false) || !session.touch() {
 			return false, E.New("ipv4: tcp: session not found: ", destination.Port())
 		}
 		ipHdr.SetSourceAddr(session.Destination.Addr())
@@ -425,6 +435,9 @@ func (s *System) processIPv4TCP(ipHdr header.IPv4, tcpHdr header.TCP) (bool, err
 		}
 		if !loopback {
 			natPort := s.tcpNat.Lookup(source, destination)
+			if natPort == 0 {
+				return false, E.New("ipv4: tcp: session capacity reached")
+			}
 			ipHdr.SetSourceAddr(s.inet4NextAddress)
 			tcpHdr.SetSourcePort(natPort)
 			ipHdr.SetDestinationAddr(s.inet4Address)
@@ -493,8 +506,8 @@ func (s *System) processIPv6TCP(ipHdr header.IPv6, tcpHdr header.TCP) (bool, err
 	if !destination.Addr().IsGlobalUnicast() {
 		return false, nil
 	} else if source.Addr() == s.inet6Address && source.Port() == s.tcpPort6 {
-		session := s.tcpNat.LookupBack(destination.Port())
-		if session == nil {
+		session := s.tcpNat.session(destination.Port())
+		if destination.Addr() != s.inet6NextAddress || !session.matchesFamily(true) || !session.touch() {
 			return false, E.New("ipv6: tcp: session not found: ", destination.Port())
 		}
 		ipHdr.SetSourceAddr(session.Destination.Addr())
@@ -513,6 +526,9 @@ func (s *System) processIPv6TCP(ipHdr header.IPv6, tcpHdr header.TCP) (bool, err
 		}
 		if !loopback {
 			natPort := s.tcpNat.Lookup(source, destination)
+			if natPort == 0 {
+				return false, E.New("ipv6: tcp: session capacity reached")
+			}
 			ipHdr.SetSourceAddr(s.inet6NextAddress)
 			tcpHdr.SetSourcePort(natPort)
 			ipHdr.SetDestinationAddr(s.inet6Address)

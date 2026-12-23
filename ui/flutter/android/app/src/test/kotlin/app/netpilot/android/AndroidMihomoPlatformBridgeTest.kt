@@ -11,6 +11,29 @@ import org.junit.Test
 
 class AndroidMihomoPlatformBridgeTest {
     @Test
+    fun `background handshakes require the same non bootstrap VPN owner throughout the call`() {
+        val token = Any()
+        val bridge = AndroidMihomoPlatformBridge
+        try {
+            assertFalse(bridge.backgroundHandshakeAllowed(3, 4))
+            bridge.attach(token) { true }
+            assertFalse(bridge.backgroundHandshakeAllowed(3, 4))
+            bridge.attach(token, { true }, null) { generation, revision -> generation == 3L && revision == 4L }
+            assertTrue(bridge.backgroundHandshakeAllowed(3, 4))
+            assertFalse(bridge.backgroundHandshakeAllowed(3, 5))
+            bridge.attach(token, { true }, null) { _, _ -> error("power unavailable") }
+            assertFalse(bridge.backgroundHandshakeAllowed(3, 4))
+            bridge.attach(token, { true }, null) { _, _ ->
+                bridge.detach(token)
+                true
+            }
+            assertFalse(bridge.backgroundHandshakeAllowed(3, 4))
+        } finally {
+            bridge.detach(token)
+        }
+    }
+
+    @Test
     fun `telemetry distinguishes protected rejected exceptional and ownerless sockets`() {
         assertFalse(AndroidMihomoPlatformBridge.hasOwnerForTests())
         val before = AndroidMihomoPlatformBridge.telemetrySnapshot()

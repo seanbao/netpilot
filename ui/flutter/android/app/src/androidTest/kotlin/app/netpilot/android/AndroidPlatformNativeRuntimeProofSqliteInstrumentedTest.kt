@@ -66,6 +66,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -115,6 +116,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -287,6 +289,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
 
             assertEquals(
@@ -369,6 +372,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     assertEquals(11, db.version)
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -402,6 +406,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
             assertEquals(256L, count(db, "host_commands"))
@@ -467,6 +472,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV5MigrationCheckpoint.entries, checkpoints)
@@ -550,6 +556,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     assertEquals(11, db.version)
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(
@@ -601,6 +608,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV6MigrationCheckpoint.entries, checkpoints)
@@ -747,6 +755,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
 
             assertEquals(AndroidPlatformStateV7MigrationCheckpoint.entries, checkpoints)
@@ -841,6 +850,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     assertEquals(11, db.version)
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -904,6 +914,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 assertEquals(11, db.version)
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -973,6 +984,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     assertEquals(11, db.version)
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -1036,6 +1048,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
             transaction(db) {
                 AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                 AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
             }
             assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             AndroidPlatformStateSqliteSchema.validate(db, canonical)
@@ -1121,6 +1134,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                     assertEquals(11, db.version)
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(before, rawTableSnapshots(db, retainedTables))
@@ -1285,6 +1299,7 @@ class AndroidPlatformNativeRuntimeProofSqliteInstrumentedTest {
                 transaction(db) {
                     AndroidPlatformStateSqliteSchema.migrateV11ToV12(db, canonical)
                     AndroidPlatformStateSqliteSchema.migrateV12ToV13(db, canonical)
+                    AndroidPlatformStateSqliteSchema.migrateV13ToV14(db, canonical)
                 }
                 AndroidPlatformStateSqliteSchema.validate(db, canonical)
                 assertEquals(

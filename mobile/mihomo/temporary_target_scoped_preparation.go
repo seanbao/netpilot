@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"reflect"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,32 +27,62 @@ type nativeTemporaryScopedPreparation struct {
 	permit   *nativeTemporaryScopedPermit
 	branches map[string]*tunnel.RouteScopedExecution
 	facts    appservice.RuntimeTemporaryTargetScopedPreparedFacts
-	grantMu  sync.Mutex
 	// Only completed private diagnostic custody can prepare an independent
 	// execution lease after the original observation's allocation deadline.
 	comparison *nativeTemporaryScopedComparison
 	committed  *nativeTemporaryScopedCommittedSource
 }
 
-// Concurrent independently authorized diagnostic actors share only this
-// bounded Core read. The mutex never surrounds a dial, resolver or business I/O.
 func (p *nativeTemporaryScopedPreparation) grantCurrent() bool {
-	if p == nil || p.grant == nil {
-		return false
-	}
-	p.grantMu.Lock()
-	defer p.grantMu.Unlock()
-	return p.grant.Current()
+	return p != nil && p.grant != nil && p.grant.Current()
 }
 
 // Separate from the prepared witness: the two Facts interfaces have different
 // types. Binding execution later consumes the original opaque Core lease once.
 type nativeTemporaryScopedPermit struct {
-	prepared  *nativeTemporaryScopedPreparation
-	binding   appservice.RuntimeEnhancementBinding
-	facts     tunnel.RouteScopedPermitFacts
-	execution atomic.Pointer[appservice.RuntimeTemporaryTargetScopedExecutionLease]
-	holder    atomic.Pointer[nativeTemporaryScopedHolder]
+	prepared *nativeTemporaryScopedPreparation
+	binding  appservice.RuntimeEnhancementBinding
+	facts    tunnel.RouteScopedPermitFacts
+	choice   atomic.Pointer[nativeTemporaryScopedChoice]
+	holder   atomic.Pointer[nativeTemporaryScopedHolder]
+}
+
+// One immutable association, built from Core's detached record on the
+// control lane. Do not clone the full review history for every adapter,
+// fixed-address check, receipt and logical occurrence.
+type nativeTemporaryScopedChoice struct {
+	lease            *appservice.RuntimeTemporaryTargetScopedExecutionLease
+	candidate        appservice.RuntimeTemporaryTargetScopedCandidate
+	verified         string
+	address          netip.Addr
+	recordID, digest string
+	revision         uint64
+}
+
+func (p *nativeTemporaryScopedPermit) bind(lease *appservice.RuntimeTemporaryTargetScopedExecutionLease, r *appservice.RuntimeTemporaryTargetScopedRecord) bool {
+	if p == nil || lease == nil || r == nil || r.Source.SelectedCandidate == nil || len(r.Source.VerifiedAddresses) > 1 {
+		return false
+	}
+	if old := p.choice.Load(); old != nil {
+		return old.lease == lease
+	}
+	c := &nativeTemporaryScopedChoice{lease: lease, candidate: *r.Source.SelectedCandidate, recordID: r.RecordID, digest: r.IdentitySHA256, revision: r.Revision}
+	if len(r.Source.VerifiedAddresses) == 1 {
+		c.verified = r.Source.VerifiedAddresses[0].Address
+		ip, err := netip.ParseAddr(c.verified)
+		if err != nil {
+			return false
+		}
+		c.address = ip
+	}
+	return p.choice.CompareAndSwap(nil, c)
+}
+
+func (p *nativeTemporaryScopedPermit) executionLease() *appservice.RuntimeTemporaryTargetScopedExecutionLease {
+	if c := p.choice.Load(); c != nil {
+		return c.lease
+	}
+	return nil
 }
 
 // A bounded control-lane reference table for explicit manual diagnostics. It
@@ -103,15 +133,15 @@ func (p *nativeTemporaryScopedPreparation) NativeCurrent() bool {
 		current := false
 		if p.committed == nil {
 			current = p.comparison.NativeCurrent()
-		} else if operations.TryLock() {
+		} else if operations.TryRLock() {
 			current = p.committed.proof == p.comparison && nativeTemporaryScopedCommittedSources[p.committed.id] == p.committed &&
 				time.Now().UnixMilli() < p.committed.expires && p.comparison.sourceCurrentLocked(time.Now().UnixMilli())
-			operations.Unlock()
+			operations.RUnlock()
 		}
 		if !current || p.comparison.manual.prepared.observed != p.observed || p.comparison.manual.prepared.attempt != p.attempt {
 			return false
 		}
-	} else if !p.observed.native.NativeCurrent() || p.observed.native.SettledTCPAttempt() != p.attempt || !p.attempt.NativeCurrent() || !p.attempt.NativeChainCurrent() {
+	} else if !p.observed.native.SettledTCPChainCurrent(p.attempt) {
 		return false
 	}
 	for _, branch := range p.branches {
@@ -124,11 +154,11 @@ func (p *nativeTemporaryScopedPreparation) NativeCurrent() bool {
 
 func (p *nativeTemporaryScopedPreparation) nativeSourceCurrent() bool {
 	if p != nil && p.permit != nil {
-		if lease := p.permit.execution.Load(); lease != nil {
+		if lease := p.permit.executionLease(); lease != nil {
 			if h := installedTemporaryScopedHolder.Load(); h != nil && h.installed.Load() && !h.retired.Load() && h.owns(p.permit, lease) {
 				// Metadata replacement is not source replacement. This actor
 				// still expires at its own original <=30s deadline above.
-				return p.native != nil && !p.native.revoked && !time.Now().Before(p.native.created) && time.Now().Before(p.native.deadline) && p.nativePhysicalSourceCurrent(false)
+				return p.native != nil && !p.native.revoked.Load() && !time.Now().Before(p.native.created) && time.Now().Before(p.native.deadline) && p.nativePhysicalSourceCurrent(false)
 			}
 		}
 	}
@@ -143,15 +173,15 @@ func (p *nativeTemporaryScopedPreparation) nativeAllocatedSourceCurrent() bool {
 
 func (p *nativeTemporaryScopedPreparation) nativePhysicalSourceCurrent(preparation bool) bool {
 	if p == nil || p.permit == nil || p.native == nil || p.observed == nil || p.observed.owner == nil || p.observed.dns == nil || p.observed.dns.revoked.Load() ||
-		!ruleauthority.IsCurrent(p.permit.facts.Source) || !operations.TryLock() {
+		!ruleauthority.IsCurrent(p.permit.facts.Source) || !operations.TryRLock() {
 		return false
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	owner, dns := p.observed.owner, p.observed.dns
 	if owner != currentRouteAuthorityOwner.Load() || dns != dnsCapture || dns.revoked.Load() ||
 		owner.RuntimeToken != dnsRuntimeToken || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 ||
 		owner.OwnerEpoch != p.permit.facts.OwnerEpoch || owner.ArtifactSHA256 != p.permit.facts.ArtifactSHA256 ||
-		preparation && (p.native != currentRouteNativeInspection || p.native.revoked || p.native.catalog != currentRouteAuthorityRead) ||
+		preparation && (p.native != currentRouteNativeInspection || p.native.revoked.Load() || p.native.catalog != currentRouteAuthorityRead) ||
 		p.native.owner != owner || p.native.header.Source != p.permit.facts.Source {
 		return false
 	}
@@ -170,46 +200,44 @@ func (p *nativeTemporaryScopedPermit) Facts() tunnel.RouteScopedPermitFacts {
 	return p.facts
 }
 func (p *nativeTemporaryScopedPermit) Current() bool {
-	if p == nil || p.prepared == nil {
-		return false
-	}
-	p.prepared.grantMu.Lock()
-	defer p.prepared.grantMu.Unlock()
-	execution := p.execution.Load()
-	deadline := time.Now().Add(tunnel.MaxRouteScopedValidationDuration)
-	if execution != nil {
-		// Only a known Core store-lock collision may be read again. Keep this
-		// original opaque execution and its deadline; unavailable Native/source
-		// custody never acquires a waiting window or a replacement lease.
-		originalUntil := execution.ValidUntilUnixMS()
-		for sampledNow := time.Now(); sampledNow.Before(deadline) && sampledNow.UnixMilli() < originalUntil; sampledNow = time.Now() {
-			holder := installedTemporaryScopedHolder.Load()
-			if holder == nil {
-				return false
-			}
-			switch holder.allocationReadStatusFor(p, execution) {
-			case appservice.RuntimeScopedCurrentReady:
-				return true
-			case appservice.RuntimeScopedCurrentStoreBusy:
-				time.Sleep(time.Millisecond)
-			default:
-				return false
-			}
-		}
-		return false
-	}
-	// Preserve the existing private diagnostic-preparation check. No installed
-	// actor can enter it: execution was captured once above, never replaced.
-	for {
-		if p.prepared.NativeCurrent() && p.prepared.grant.Current() {
-			return true
-		}
-		if !time.Now().Before(deadline) {
-			return false
-		}
-		time.Sleep(time.Millisecond)
-	}
+	return p.current(context.Background())
 }
+
+func (p *nativeTemporaryScopedPermit) CurrentWithContextFor(ctx context.Context, original tunnel.RouteScopedExecutionPermit) (bool, string) {
+	if ctx == nil || ctx.Err() != nil || original == nil {
+		return false, "unspecified"
+	}
+	if original != p {
+		return original.Current() && ctx.Err() == nil, "unspecified"
+	}
+	return p.current(ctx), "unspecified"
+}
+
+func (p *nativeTemporaryScopedPermit) current(ctx context.Context) bool {
+	if p == nil || p.prepared == nil || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	execution := p.executionLease()
+	if execution == nil {
+		// Only an uninstalled diagnostic preparation consults the grant.
+		return currentScopedRepair(ctx, p.facts.ValidUntilUnixMS, func(ctx context.Context) bool {
+			return p.prepared.NativeCurrent() && p.prepared.grant != nil &&
+				p.prepared.grant.CurrentWithContext(ctx) && p.choice.Load() == nil
+		})
+	}
+	// A temporary repair uses its own exact target slot. Unrelated changes
+	// in the cohort do not revoke this target, and a new holder cannot be
+	// substituted after waiting for a concurrent state commit.
+	h := installedTemporaryScopedHolder.Load()
+	if h == nil || !h.owns(p, execution) || execution.NativePreparation() != p.prepared {
+		return false
+	}
+	return currentScopedRepair(ctx, execution.ValidUntilUnixMS(), func(ctx context.Context) bool {
+		return h.nativeCurrent() && execution.CurrentForAllocation(ctx) && h.nativeCurrent() &&
+			p.executionLease() == execution
+	})
+}
+
 func (p *nativeTemporaryScopedPermit) AllowsRouteScopedCandidateRoot(root tunnel.RouteScopedNativeRootIdentity) bool {
 	if p == nil || root.Name == p.facts.OriginalRootName {
 		return false
@@ -230,7 +258,10 @@ func (p *nativeTemporaryScopedPermit) AllowsRouteScopedCandidateRoot(root tunnel
 	return false
 }
 func (p *nativeTemporaryScopedPermit) MatchesRouteScopedTarget(r tunnel.RouteResolution) bool {
-	if p == nil || !p.Current() {
+	// The actor always verifies the original permit around native admission.
+	// Matching only joins the target and current address. Starting an independent
+	// authorization check here would discard that same caller's deadline.
+	if p == nil || p.prepared == nil {
 		return false
 	}
 	t, err := routeResolutionTarget(r, time.Now().UnixMilli())
@@ -292,18 +323,18 @@ func PrepareRuntimeTemporaryTargetScoped(ctx context.Context, request appservice
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	b := request.Grant.Binding()
-	if b.Permissions.WithinOriginalGroup == nil || b.Permissions.DirectToProxy == nil || b.Permissions.ProxyToDirect == nil || !operations.TryLock() {
+	if b.Permissions.WithinOriginalGroup == nil || b.Permissions.DirectToProxy == nil || b.Permissions.ProxyToDirect == nil || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
-	observed := nativeObservedTargetMatches[request.ObservationReference]
+	observed, _ := nativeTargetMatchRetention.lookup(request.ObservationReference, "")
 	parent, current := targetCaptureParentCurrent(ctx, b.CatalogCaptureID, b.CaptureID, b.Publication)
 	attempt, settled := nativeObservedTargetSettlementLocked(observed)
 	if !current || !settled || observed.target.Identity != request.Target {
-		operations.Unlock()
+		operations.RUnlock()
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	capture, err := nativeTargetCaptureLocked(ctx, appservice.RuntimeEnhancementTargetCaptureRequest{CatalogCaptureID: b.CatalogCaptureID, EnhancementCaptureID: b.CaptureID, Publication: b.Publication, ObservationReference: request.ObservationReference, Target: request.Target})
-	operations.Unlock()
+	operations.RUnlock()
 	if err != nil {
 		return nil, err
 	}

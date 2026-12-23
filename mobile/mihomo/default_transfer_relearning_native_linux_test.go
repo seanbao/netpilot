@@ -4,7 +4,6 @@ package mihomo
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/seanbao/netpilot/internal/appservice"
-	"github.com/seanbao/netpilot/internal/routing"
+	"google.golang.org/protobuf/proto"
 )
 
 // Natural wall-clock expiry, real TLS resources and native winner reports.
@@ -25,7 +23,7 @@ func TestDefaultTransferNativeRelearning(t *testing.T) {
 		}
 	}
 	if direction := os.Getenv("NETPILOT_RELEARN_LAB_CHILD"); direction != "" {
-		runMeasuredTransferLab(t, direction+"_autogroup")
+		runScopedMeasuredTransferLab(t, direction+"_relearn")
 		return
 	}
 	for _, direction := range []string{"proxy_to_direct", "direct_to_proxy"} {
@@ -62,145 +60,59 @@ exec "$@"`, "netpilot-relearning-lab", executable, "-test.run=^TestDefaultTransf
 	}
 }
 
-func (lab *measuredTransferLab) checkFreshTransferCohort(t *testing.T, direction string, old routing.RouteTransferPathGuard, original, fast string) {
+// Wait on the actual cohort deadline. A renewal may refresh permissions,
+// never the sample window. Only sockets started after expiry can relearn.
+func (lab *measuredTransferLab) checkScopedRelearning(t *testing.T, direction string, r measuredResource, finish func(), baseline []measuredTransferReceipt) {
 	t.Helper()
-	proof := map[string]any{"direction": direction, "old_guard": old, "evidence": "isolated Linux, actual native TLS downloads and natural expiry; not Android or public performance"}
-	save := func(phase string) {
-		proof["phase"] = phase
-		proof["observed_at"] = time.Now().UTC().Format(time.RFC3339Nano)
-		if dir := os.Getenv("NETPILOT_TRANSFER_LAB_DIR"); dir != "" {
-			data, err := json.MarshalIndent(proof, "", "  ")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, direction+"_relearning.json"), data, 0644); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	waitUntil := func(at int64) {
-		for time.Now().UnixMilli() < at {
-			time.Sleep(min(time.Second, time.Until(time.UnixMilli(at))))
-		}
-	}
-	save("waiting_for_original_cohort_expiry")
-	// Three permitted-path downloads finish shortly before the old boundary.
-	// Health-based selection may already prefer DIRECT after group retirement;
-	// the assertion concerns transfer authority, not an unconditional original route.
-	// Their native admissions remain live beyond that boundary and used to
-	// mint a second cohort even though no post-expiry connection existed.
-	waitUntil(old.ValidUntilUnixMS - 30_000)
-	var late []measuredTransferReceipt
-	var latePlans []routing.RouteCatalogTargetPlan
+	s := lab.scoped
+	old := s.initial
+	deadline := time.UnixMilli(old.ValidUntilUnixMs)
+	t.Logf("natural cohort deadline in %v", time.Until(deadline))
+	time.Sleep(time.Until(deadline.Add(-23 * time.Second)))
 	for i := 0; i < 3; i++ {
-		before := lab.targetPlan(t, lab.build(t))
-		latePlans = append(latePlans, before)
-		if before.TransferTrial != nil || before.Plan.ReasonCode == routing.RoutePlanReasonTargetTransfer {
-			t.Fatal("old retired transfer authority returned before expiry", before)
-		}
-		r := lab.download(t, "download.example", fmt.Sprintf("late-old-%d", i), true)
-		e := lab.accepted[len(lab.accepted)-1]
-		if r.Path != routePlanPathTag(before.Plan.Primary) || e.EndedUnixNS/1_000_000 >= old.ValidUntilUnixMS || time.Now().UnixMilli() >= old.ValidUntilUnixMS {
-			t.Fatal("late baseline missed original cohort", r)
-		}
-		late = append(late, r)
+		id := fmt.Sprintf("late-old-%d", i)
+		r(id, s.fast, "ordinary")
+		s.checkOriginal(t, s.export(t, id), id)
 	}
-	proof["late_old_downloads"] = late
-	proof["late_old_plans"] = latePlans
-	proof["configured_original"] = original
-	save("old_downloads_completed_before_expiry")
-	waitUntil(old.ValidUntilUnixMS + 50)
-	after := lab.targetPlan(t, lab.build(t))
-	if after.TransferTrial != nil || after.Plan.ReasonCode == routing.RoutePlanReasonTargetTransfer {
-		t.Fatal("old connections renewed transfer authority after expiry", after)
+	time.Sleep(time.Until(deadline.Add(50 * time.Millisecond)))
+	s.ensureSource(t)
+	if h := s.health(t); h.Trial != nil || h.TransferComparison != nil {
+		t.Fatal("old associations renewed expired authority")
 	}
-	proof["old_streams_did_not_renew_trial"] = true
-	save("expired_without_fresh_trial")
-	baseline := routePlanPathTag(after.Plan.Primary)
-	proof["fresh_baseline"] = baseline
 	for i := 0; i < 3; i++ {
-		r := lab.download(t, "download.example", fmt.Sprintf("fresh-baseline-%d", i), true)
-		e := lab.accepted[len(lab.accepted)-1]
-		if r.Path != baseline || e.EndedUnixNS/1_000_000 <= old.ValidUntilUnixMS {
-			t.Fatal("fresh baseline admission wrong", r)
-		}
-		after = lab.targetPlan(t, lab.build(t))
-		if i < 2 && after.TransferTrial != nil {
-			t.Fatal("new trial issued without three fresh samples")
+		// Ordinary ranking may retain a fast path after the permission
+		// to use a stored comparison expires. Isolate the new sample count.
+		r(fmt.Sprintf("fresh-baseline-%d", i), s.fast, "ordinary")
+		if h := s.health(t); h.TransferComparison != nil || i < 2 && h.Trial != nil {
+			t.Fatal("insufficient fresh samples issued authority")
 		}
 	}
-	trial := after.TransferTrial
-	if trial == nil || trial.IdentitySHA256 == old.CohortIdentitySHA256 || trial.MaxNewConnections != 3 || trial.MaxConcurrentConnections != 1 {
-		t.Fatal("fresh finite trial missing", trial)
+	s.trial = s.health(t).Trial
+	if s.trial == nil {
+		t.Fatal("no trial after three fresh samples")
 	}
-	proof["new_trial"] = trial
-	save("fresh_trial_issued")
+	m := s.trial.Metadata()
+	if m.IdentitySHA256 == s.originalTrial.IdentitySHA256 || m.MaxNewConnections != 3 || m.MaxConcurrentConnections != 1 {
+		t.Fatal("fresh finite trial mismatch", m)
+	}
+	s.originalTrial = m
 	for i := 0; i < 3; i++ {
-		r := lab.download(t, "download.example", fmt.Sprintf("fresh-trial-%d", i), true)
-		e := lab.accepted[len(lab.accepted)-1]
-		if r.Path != routePlanPathTag(trial.Candidate) || e.TransferTrialIdentitySHA256 != trial.IdentitySHA256 {
-			t.Fatal("fresh candidate admission wrong", r)
-		}
-		after = lab.targetPlan(t, lab.build(t))
-		if i < 2 && after.Plan.ReasonCode == routing.RoutePlanReasonTargetTransfer {
-			t.Fatal("partial new comparison promoted")
+		r(fmt.Sprintf("fresh-trial-%d", i), s.original, "trial_candidate")
+		if i < 2 && s.health(t).TransferComparison != nil {
+			t.Fatal("incomplete trial promoted")
 		}
 	}
-	if routePlanPathTag(after.Plan.Primary) != fast {
-		t.Fatal("fresh real comparison failed to retain or adopt the better path", after)
+	v := s.export(t, "second-comparison")
+	if v.State != "comparison_ready" || v.CreatedAtUnixMs <= old.ValidUntilUnixMs || v.ComparisonIdentitySha256 == old.ComparisonIdentitySha256 ||
+		v.GetTrial().GetIdentitySha256() != m.IdentitySHA256 || proto.Equal(v.Trial, old.Trial) || s.health(t).TransferComparison == nil {
+		t.Fatal("independent comparison not established", v)
 	}
-	// A winning baseline may retain the original descriptor until its expiry.
-	// Its three native reservations are already spent: retaining this exact
-	// descriptor must not issue another allowance or send a fourth trial flow.
-	if v := after.TransferTrial; v != nil && (baseline != fast || v.IdentitySHA256 != trial.IdentitySHA256 || v.MaxNewConnections != 3) {
-		t.Fatal("completed comparison replaced its finite trial allowance", after)
-	}
-	if baseline != fast && (after.Plan.ReasonCode != routing.RoutePlanReasonTargetTransfer || after.TransferPathGuard == nil || after.TransferPathGuard.CohortIdentitySHA256 != trial.IdentitySHA256) {
-		t.Fatal("fresh improvement is not bound to the new cohort", after)
-	}
-	page, err := lab.svc.ListRuntimeTargetEvidencePage(context.Background(), appservice.RuntimeTargetPageRequest{First: &appservice.RuntimeTargetPageFirst{ProfileID: lab.profile, Target: &after.Binding.TargetIdentity, PageSize: 1, NetworkContext: lab.network}}, time.Now())
-	if err != nil || len(page.Items) != 1 || page.Items[0].Transfer == nil || page.Items[0].Transfer.State != "comparison_ready" || page.Items[0].Transfer.Trial == nil || page.Items[0].Transfer.Trial.IdentitySHA256 != trial.IdentitySHA256 {
-		t.Fatal("actual new comparison read missing", page, err)
-	}
-	proof["fresh_transfer_read"] = page.Items[0].Transfer
-
+	var warm []measuredTransferReceipt
 	for i := 0; i < 3; i++ {
-		lab.build(t)
-		r := lab.download(t, "download.example", fmt.Sprintf("fresh-adopted-%d", i), true)
-		if r.Path != fast || lab.accepted[len(lab.accepted)-1].TransferTrialIdentitySHA256 != "" {
-			t.Fatal("fresh preferred path not adopted", r)
-		}
-		// A completed download can cross another target's snapshot expiry.
-		// Refresh before the independent request in this controlled lab;
-		// do not grant learning authority to an unowned passthrough event.
-		lab.build(t)
-		other := lab.download(t, "proxy-only.example", fmt.Sprintf("other-fresh-%d", i), false)
-		if other.Path != "AUTO" {
-			t.Fatal("unrelated proxy target changed", other)
-		}
-		lab.build(t)
+		warm = append(warm, r(fmt.Sprintf("fresh-adopted-%d", i), s.fast, "ordinary"))
+		r(fmt.Sprintf("other-fresh-%d", i), "AUTO", "ungranted")
 	}
-	lab.mu.Lock()
-	receipts := append([]measuredTransferReceipt(nil), lab.receipts...)
-	lab.mu.Unlock()
-	if len(receipts) != 24 || len(lab.clients) != len(receipts) {
-		t.Fatalf("unexpected resource count %d/%d", len(receipts), len(lab.clients))
-	}
-	byID := map[string]measuredTransferReceipt{}
-	for _, r := range receipts {
-		if _, ok := byID[r.ID]; ok {
-			t.Fatal("duplicate business request", r.ID)
-		}
-		byID[r.ID] = r
-	}
-	for _, r := range lab.clients {
-		server, ok := byID[r.ID]
-		if !ok || server.SHA256 != r.SHA256 || server.Bytes != r.Bytes || server.Path != r.Path {
-			t.Fatal("resource mismatch", r, server)
-		}
-	}
-	proof["client_receipts"] = lab.clients
-	proof["server_receipts"] = receipts
-	proof["new_preference"] = after.Plan.Primary
-	save("passed")
+	finish()
+	s.checkPermission(t)
+	lab.verifyMeasuredResources(t, direction, baseline, warm, 22, nil, nil)
 }

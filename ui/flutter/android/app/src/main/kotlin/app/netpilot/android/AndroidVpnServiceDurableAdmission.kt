@@ -141,14 +141,17 @@ internal class AndroidVpnServiceDurableAdmissionLease internal constructor(
  * needs provisional cleanup but does not own durable runtime unless its Authority result is staged.
  */
 internal class AndroidVpnServiceDurableAdmissionGate {
+    // Selection is sticky for teardown, even if the owner was released.
     @Volatile
     private var selected = false
 
-    @Volatile
-    private var closed = false
+    private enum class Owner { Idle, Active, Closed }
 
     @Volatile
-    private var retainedDurableOwner = false
+    private var owner = Owner.Idle
+
+    private val closed: Boolean
+        get() = owner == Owner.Closed
 
     private val notificationLeases =
         linkedMapOf<Int, AndroidVpnServiceDurableAdmissionLease>()
@@ -156,8 +159,14 @@ internal class AndroidVpnServiceDurableAdmissionGate {
     val admitted: Boolean
         get() = selected
 
+    /**
+     * Read-only, single-load snapshot for notification presentation. A framework
+     * start holds admission before the foreground effect and publication locks.
+     * A publisher already inside those locks must never reacquire admission.
+     * All mutations and guarded actions below still serialize on this gate.
+     */
     val ownerActive: Boolean
-        @Synchronized get() = retainedDurableOwner && !closed
+        get() = owner == Owner.Active
 
     @Synchronized
     fun admitServiceStart(
@@ -170,7 +179,7 @@ internal class AndroidVpnServiceDurableAdmissionGate {
         val lease = AndroidVpnServiceDurableAdmissionLease(
             startID = startID,
             source = source,
-            preExistingDurableOwner = retainedDurableOwner,
+            preExistingDurableOwner = ownerActive,
         )
         selected = true
         if (source == AndroidVpnServiceDurableStartSource.NotificationStop) {
@@ -178,7 +187,7 @@ internal class AndroidVpnServiceDurableAdmissionGate {
                 "notification Service start was admitted twice"
             }
         } else {
-            retainedDurableOwner = true
+            owner = Owner.Active
         }
         return lease
     }
@@ -189,7 +198,7 @@ internal class AndroidVpnServiceDurableAdmissionGate {
         lease: AndroidVpnServiceDurableAdmissionLease,
     ): Boolean {
         if (closed || !removeExactNotificationLease(lease)) return false
-        retainedDurableOwner = true
+        owner = Owner.Active
         return true
     }
 
@@ -210,7 +219,7 @@ internal class AndroidVpnServiceDurableAdmissionGate {
     ): Result? {
         val current = notificationLeases[lease.startID] ?: return null
         if (current !== lease || closed) return null
-        return action(retainedDurableOwner)
+        return action(ownerActive)
     }
 
     /**
@@ -226,27 +235,27 @@ internal class AndroidVpnServiceDurableAdmissionGate {
         ) -> Result,
     ): Result = action(
         notificationLeases.remove(startID),
-        retainedDurableOwner && !closed,
+        ownerActive,
     )
 
     /** Serializes a provisional start decision with every retained-owner transition. */
     @Synchronized
     fun <Result : Any> withOwnerState(
         action: (ownerActive: Boolean) -> Result,
-    ): Result = action(retainedDurableOwner && !closed)
+    ): Result = action(ownerActive)
 
     /** Publishes owner-free before start-ID finalization so a pending notification can take over. */
     @Synchronized
     fun releaseDurableOwner(): Boolean {
-        val released = retainedDurableOwner
-        retainedDurableOwner = false
-        return released
+        if (!ownerActive) return false
+        owner = Owner.Idle
+        return true
     }
 
     /** Runs a non-blocking ownership action while close is excluded by the same admission lock. */
     @Synchronized
     fun <Result : Any> withOwnerActive(action: () -> Result): Result? {
-        if (!retainedDurableOwner || closed) return null
+        if (!ownerActive) return null
         return action()
     }
 
@@ -262,8 +271,7 @@ internal class AndroidVpnServiceDurableAdmissionGate {
      */
     @Synchronized
     fun close(): Boolean {
-        closed = true
-        retainedDurableOwner = false
+        owner = Owner.Closed
         notificationLeases.clear()
         return selected
     }

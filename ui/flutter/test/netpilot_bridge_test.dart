@@ -3230,6 +3230,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
@@ -3243,6 +3244,8 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
       language: languageTag,
       smartRouting: _preferences.smartRouting,
       generation: _preferences.generation + 1,
+      startupSelfTestDisabled:
+          startupSelfTestDisabled ?? _preferences.startupSelfTestDisabled,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           _preferences.quickSettingsHintAcknowledged,
       profileIntroductionSha256:
@@ -3273,6 +3276,7 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
       language: _preferences.language,
       smartRouting: smartRouting,
       generation: _preferences.generation + 1,
+      startupSelfTestDisabled: _preferences.startupSelfTestDisabled,
       profileIntroductionSha256: _preferences.profileIntroductionSha256,
     );
     return ApplyTunnelPreferencesCommit(

@@ -99,6 +99,7 @@ internal object AndroidControlV1ReadMapper {
                     .setLanguageTag(languageTag)
                     .setSmartRouting(source.boolean("smart_routing"))
                     .setGeneration(source.optionalUnsignedLong("generation") ?: 0L)
+                    .setStartupSelfTestDisabled(source.optionalBoolean("startup_self_test_disabled") ?: false)
                     .setQuickSettingsHintAcknowledged(
                         source.optionalBoolean("quick_settings_hint_acknowledged") ?: false,
                     )

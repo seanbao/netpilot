@@ -1,11 +1,13 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 	N "github.com/metacubex/mihomo/common/net"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/transport/socks5"
+	"github.com/metacubex/quic-go"
 	"github.com/metacubex/sing/common"
 	"github.com/metacubex/sing/common/buf"
 	"github.com/metacubex/sing/common/network"
@@ -37,6 +40,9 @@ type RouteScopedTCPOutcomeFacts struct {
 	DownloadBytes                 uint64
 	CloseFailed                   bool
 	ClosedBulkProgress            bool
+	ClosedDownloadActivity        bool `json:"-"`
+	ClosedPromptDelivery          bool `json:"-"`
+	TLSReplyExcluded              bool `json:"-"`
 	StartedUnixNS, ObservedUnixNS int64
 	AdapterChain                  []string
 	OriginAddress                 string `json:"-"`
@@ -96,7 +102,15 @@ type RouteScopedTCPTransferWindow struct {
 // lets a trusted queue accept an event once; it is not routing permission.
 type RouteScopedTCPOutcome struct {
 	shortExchangeElapsed time.Duration
+	postHelloWait        time.Duration
+	postHelloReply       bool
+	initialDataWait      time.Duration
+	payloadWait          time.Duration
 	responseTimeout      time.Duration
+	quietWait            time.Duration
+	unansweredHello      bool
+	unansweredFetch      bool
+	peerFinishedResponse bool
 	actor                *routeScopedProxy
 	metadata             *C.Metadata
 	facts                RouteScopedTCPOutcomeFacts
@@ -187,7 +201,7 @@ func (o *RouteScopedTCPOutcome) ProxySetupElapsed() (protocol, requested string,
 // TLS, HTTP, useful content, response causality or application success. Only
 // an original private flow's progress/close can carry this one-shot measurement.
 func (o *RouteScopedTCPOutcome) ResponseStartWaiting() (elapsed time.Duration, startedUnixMS, finishedUnixMS int64, valid bool) {
-	if o == nil || o.flow == nil || o.actor == nil || o.facts.Kind != "transport_progress" && o.facts.Kind != "transport_closed" || !o.Current() {
+	if o == nil || o.facts.TLSReplyExcluded || o.flow == nil || o.actor == nil || o.facts.Kind != "transport_progress" && o.facts.Kind != "transport_closed" || !o.Current() {
 		return
 	}
 	f := o.flow
@@ -202,6 +216,35 @@ func (o *RouteScopedTCPOutcome) ResponseStartWaiting() (elapsed time.Duration, s
 	return r.finished.Sub(r.started), r.started.UnixMilli(), r.finished.UnixMilli(), true
 }
 
+// InitialDataWaiting is the elapsed time from the original dial until a
+// real read crossed 64 KiB downstream. The receipt freezes it at emission,
+// so an older window can never acquire information from a later read.
+func (o *RouteScopedTCPOutcome) InitialDataWaiting() time.Duration {
+	if o == nil || o.initialDataWait <= 0 || o.facts.DownloadBytes < initialResponseBytes {
+		return 0
+	}
+	return o.initialDataWait
+}
+
+// PayloadWaiting uses the same dial clock as InitialDataWaiting. A later
+// read must reach the second boundary. Idle time before Close, one large
+// read, and another stream's counters cannot supply this measurement.
+func (o *RouteScopedTCPOutcome) PayloadWaiting() time.Duration {
+	if o == nil || o.payloadWait <= o.initialDataWait || o.initialDataWait <= 0 ||
+		o.facts.DownloadBytes < payloadResponseBytes || o.facts.CloseFailed {
+		return 0
+	}
+	return o.payloadWait
+}
+
+// TargetTCPPeerFinishedResponse preserves an observed first response
+// when the peer had ended both halves before local Close. Only the exact
+// terminal may use this fact to consider another natural connection.
+func (o *RouteScopedTCPOutcome) TargetTCPPeerFinishedResponse() bool {
+	return o != nil && o.peerFinishedResponse && o.facts.Kind == "transport_closed" && o.facts.CloseFailed &&
+		o.flow != nil && o.flow.TerminalOutcome() == o && o.facts.UploadBytes > 0 && o.facts.DownloadBytes > 0 && o.Current()
+}
+
 // TargetTCPResponseTimeout can be read only from the original terminal
 // receipt. The observation adds no deadlines, probes or payload retention.
 func (o *RouteScopedTCPOutcome) TargetTCPResponseTimeout() (time.Duration, bool) {
@@ -213,6 +256,49 @@ func (o *RouteScopedTCPOutcome) TargetTCPResponseTimeout() (time.Duration, bool)
 	return o.responseTimeout, true
 }
 
+// TargetTCPQuietWait is a weak observation, never a timeout. No payload,
+// timer or additional I/O is needed to measure the first blocked read.
+func (o *RouteScopedTCPOutcome) TargetTCPQuietWait() (time.Duration, bool) {
+	return o.terminalQuietWait(false)
+}
+
+// This is only a hint that the application was awaiting a reply. Expose
+// neither the method nor any request bytes. A partial write, an additional
+// flight, an ambiguous close or any returned byte removes this hint.
+func (o *RouteScopedTCPOutcome) TargetTCPUnansweredFetch() bool {
+	if o == nil || !o.unansweredFetch {
+		return false
+	}
+	_, ok := o.terminalQuietWait(false)
+	return ok
+}
+
+// TargetTCPHelloPeerStop is an observation about this exact terminal only.
+// It cannot authorize replay and is not a dial failure or a timeout.
+func (o *RouteScopedTCPOutcome) TargetTCPHelloPeerStop() bool {
+	if o == nil || !o.unansweredHello {
+		return false
+	}
+	_, ok := o.terminalQuietWait(false)
+	return ok
+}
+
+// TargetTCPPeerQuietWait is separate from an ordinary successful close.
+// The original failed Close remains visible and cannot qualify a timeout,
+// throughput measurement or successful exchange.
+func (o *RouteScopedTCPOutcome) TargetTCPPeerQuietWait() (time.Duration, bool) {
+	return o.terminalQuietWait(true)
+}
+
+func (o *RouteScopedTCPOutcome) terminalQuietWait(peerStopped bool) (time.Duration, bool) {
+	if o == nil || o.quietWait <= 0 || o.responseTimeout != 0 || o.flow == nil ||
+		o.flow.TerminalOutcome() != o || o.facts.Kind != "transport_closed" ||
+		o.facts.CloseFailed != peerStopped || o.facts.DownloadBytes != 0 || o.facts.UploadBytes == 0 || !o.Current() {
+		return 0, false
+	}
+	return o.quietWait, true
+}
+
 func (f *RouteScopedTCPFlow) TrialPermit() RouteScopedTCPTrialPermit {
 	if f == nil || f.actor == nil {
 		return nil
@@ -220,19 +306,42 @@ func (f *RouteScopedTCPFlow) TrialPermit() RouteScopedTCPTrialPermit {
 	return f.actor.trial
 }
 
-func (o *RouteScopedTCPOutcome) Current() (ok bool) {
+func (o *RouteScopedTCPOutcome) Current() bool {
+	return o.CurrentForLearning(context.Background())
+}
+
+// CurrentForLearning lets the asynchronous consumer pass its existing,
+// bounded source-check budget. No actor is created, touched or reissued.
+// Producers and ordinary Current calls retain the one-shot permit checks.
+func (o *RouteScopedTCPOutcome) CurrentForLearning(ctx context.Context) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
 	if o != nil && o.flow != nil {
-		return o.flow.NativeCurrent() && o.actor == o.flow.actor && o.facts.AttemptID == o.flow.facts.AttemptID
+		return o.flow.NativeCurrent() && o.actor == o.flow.actor && o.facts.AttemptID == o.flow.facts.AttemptID && ctx.Err() == nil
 	}
 	return o != nil && o.actor != nil && o.metadata != nil && o.actor.leafInvoked.Load() && o.actor.attemptID.Load() != 0 &&
 		o.facts.AttemptID == fmt.Sprintf("native-scoped-tcp-v1:%d", o.actor.attemptID.Load()) &&
 		o.facts.Permit == o.actor.execution.facts && o.facts.CandidateIdentity == o.actor.execution.candidateIdentity &&
-		o.actor.current(context.Background(), o.metadata)
+		o.actor.currentWithSourceBudget(ctx, o.metadata, nil, nil, scopedBoundedSourceCheck(ctx))
+}
+
+// FirstComparisonProgress identifies the one window that can be the
+// only response on an open comparison socket. It grants no credit: the
+// original claim, flow, owner and Core admission are checked independently.
+func (o *RouteScopedTCPOutcome) FirstComparisonProgress() bool {
+	if o == nil || o.facts.TLSReplyExcluded || o.flow == nil || !(o.flow.quietComparison || o.flow.reportColdWinner) ||
+		o.facts.Kind != "transport_progress" || len(o.facts.Windows) != 1 ||
+		o.facts.UploadBytes == 0 || o.facts.DownloadBytes == 0 || o.facts.CloseFailed {
+		return false
+	}
+	w := o.facts.Windows[0]
+	return w.Sequence == 1 && !w.Terminal && o.flow.responseWaiting.Load() != nil
 }
 
 func (o *RouteScopedTCPOutcome) Claim() bool {
@@ -319,16 +428,27 @@ type RouteScopedTCPFlow struct {
 	started  time.Time
 	// started remains the original adapter-return/window clock. Never rebase
 	// transfer windows or admission retry to the separate original dial clock.
-	dialStarted                 time.Time
-	responseConn                atomic.Pointer[routeScopedTCPConn]
-	responseWaiting             atomic.Pointer[routeScopedResponseWaiting]
-	retired                     atomic.Bool
-	closedAtUnixMS              atomic.Int64
-	closedAtMonotonic           atomic.Pointer[time.Time]
-	terminal                    atomic.Pointer[RouteScopedTCPOutcome]
-	admitted                    atomic.Bool
+	dialStarted       time.Time
+	responseConn      atomic.Pointer[routeScopedTCPConn]
+	responseWaiting   atomic.Pointer[routeScopedResponseWaiting]
+	retired           atomic.Bool
+	closedAtUnixMS    atomic.Int64
+	closedAtMonotonic atomic.Pointer[time.Time]
+	terminal          atomic.Pointer[RouteScopedTCPOutcome]
+	admitted          atomic.Bool
+	// Immutable observation hints. Neither permits an extra dial or a replay.
+	quietComparison             bool
+	backgroundEligible          bool
+	backgroundNameConfirmed     atomic.Bool
+	openingThrough              time.Duration
+	measureAfter                time.Duration
+	preferBlock                 bool
+	reportColdWinner            bool
 	observationDiagnosticStages atomic.Uint64
 	admissionMu                 sync.Mutex
+	slotFull                    atomic.Bool
+	slotRetryAfter              time.Duration // guarded by admissionMu
+	slotRetryMilestone          uint8         // guarded by admissionMu
 }
 
 // The mobile admission path may run again only under its original 500ms
@@ -392,10 +512,21 @@ func (f *RouteScopedTCPFlow) ClosedObservationWithin(retention time.Duration) bo
 	if closed == nil || closedUnixMS <= 0 || closed.UnixMilli() != closedUnixMS {
 		return false
 	}
-	now := time.Now()
-	elapsed := now.Sub(*closed)
+	return closedObservationWithin(*closed, time.Now(), retention)
+}
+
+func closedObservationWithin(closed, now time.Time, retention time.Duration) bool {
+	if elapsed := now.Sub(closed); elapsed < 0 || elapsed >= retention {
+		return false
+	}
 	wallElapsed := now.UnixNano() - closed.UnixNano()
-	return elapsed >= 0 && elapsed < retention && wallElapsed >= 0 && time.Duration(wallElapsed) < retention
+	if wallElapsed < 0 || time.Duration(wallElapsed) >= retention {
+		return false
+	}
+	// The worker publishes Close.UnixMilli() + retention.Milliseconds().
+	// Honor that exclusive boundary too, even when Close was near the end
+	// of its millisecond. Finer durations keep their original precision.
+	return retention%time.Millisecond != 0 || now.UnixMilli()-closed.UnixMilli() < retention.Milliseconds()
 }
 
 func (*RouteScopedTCPFlow) MarshalJSON() ([]byte, error) { return nil, errRouteNativeBindingJSON }
@@ -429,20 +560,11 @@ func (f *RouteScopedTCPFlow) NativeCurrent() (ok bool) {
 	e := f.actor.execution
 	// Observation preserves the original allocation facts after metadata
 	// expiry, but changed actual group selection cannot feed old learning.
-	if !e.chain.NativeCurrent() || !e.baselineChain.NativeCurrent() {
-		return false
-	}
-	if !scopedSmallBinding(e.baseline) || !scopedSmallBinding(e.candidate) {
-		f.retired.Store(true)
-		return false
-	}
-	for _, binding := range []*RouteNativeExecutionBinding{e.baseline, e.candidate} {
-		if _, err := binding.resolveEstablished(ctx); err != nil {
-			if errors.Is(err, ErrRouteAuthorityChanged) || errors.Is(err, ErrRouteNativeBranchUnsupported) {
-				f.retired.Store(true)
-			}
-			return false
+	if err := e.validateObservationChains(ctx); err != nil {
+		if errors.Is(err, ErrRouteAuthorityChanged) || errors.Is(err, ErrRouteNativeBranchUnsupported) {
+			f.retired.Store(true)
 		}
+		return false
 	}
 	return ctx.Err() == nil && !f.retired.Load()
 }
@@ -474,6 +596,40 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 		flow.facts.OriginAddress = requestedAddress
 	}
 	flow.facts.Selection = p.selectionObservation()
+	// Only the original Core ticket may request an earlier observation.
+	// An ordinary fallback must not inherit its predecessor's instruction.
+	sel := flow.facts.Selection
+	primary := sel.ActualAttemptLane == "rank_selected" && sel.RankSelectedCandidateIdentity == flow.facts.CandidateIdentity
+	if (primary || sel.ActualAttemptLane == "tls_hello_race") && isRouteScopedCoreTicket(p.selectionTicket) {
+		fixed := requestedAddress != "" && requestedAddress == p.resolution.literalOrigin
+		mapped := p.resolution.DestinationIsFakeIP && p.resolution.HostSource == "fake_ip" && p.resolution.HostConfidence == "current_mapping"
+		if primary && p.helloReceipt == nil && (fixed || mapped) && p.resolution.Host != "" {
+			if ticket, ok := p.selectionTicket.(interface{ BackgroundHandshakeEnabled() bool }); ok {
+				flow.backgroundEligible = ticket.BackgroundHandshakeEnabled()
+			}
+		}
+		if ticket, ok := p.selectionTicket.(interface{ DirectOpeningWindow(string) time.Duration }); ok && primary && p.helloReceipt == nil {
+			if limit := ticket.DirectOpeningWindow(flow.facts.CandidateIdentity); limit > 0 && !dialStarted.IsZero() && !now.Before(dialStarted) {
+				flow.openingThrough = limit - now.Sub(dialStarted)
+			}
+		}
+		if primary && sel.RankBasis == "short_connection_exploration" {
+			if ticket, ok := p.selectionTicket.(interface{ QuietComparison() bool }); ok {
+				flow.quietComparison = ticket.QuietComparison()
+			}
+		}
+		if ticket, ok := p.selectionTicket.(interface{ ResponseObservation() (time.Duration, bool) }); ok {
+			flow.measureAfter, flow.preferBlock = ticket.ResponseObservation()
+			// A small first response on an open stream may be the last I/O
+			// for minutes. After an actual overlapping challenger win, the
+			// first post-handoff two-way exchange can establish availability
+			// before EOF. Never infer it from the handshake itself.
+			flow.reportColdWinner = flow.measureAfter > 0 && sel.ActualAttemptLane == "tls_hello_race" &&
+				sel.RankBasis == "original_rule_preferred" && sel.RankSelectedCandidateIdentity != "" &&
+				sel.RankSelectedCandidateIdentity != sel.SelectedCandidateIdentity
+			flow.preferBlock = flow.preferBlock || !primary
+		}
+	}
 	flow.facts.Candidates = append([]RouteScopedCandidateFact(nil), p.candidateFacts...)
 	if p.current(context.Background(), m) && flow.NativeCurrent() && observer.AdmitRouteScopedTCPFlow(flow) {
 		flow.admitted.Store(true)
@@ -481,6 +637,11 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 		return flow
 	}
 	if retry, ok := observer.(routeScopedTCPFlowRetryObserver); ok && retry.RetryRouteScopedTCPFlowObservation() {
+		// Only the sole returned socket reaches this point. The original
+		// 500 ms observation opportunity must not crowd out new dials.
+		if t, ok := p.selectionTicket.(interface{ RetainForObservationOnly() }); ok && isRouteScopedCoreTicket(p.selectionTicket) {
+			t.RetainForObservationOnly()
+		}
 		flow.publishAdmissionDiagnostic(ObservationNativeFlowRetryRetained, false)
 		return flow
 	}
@@ -488,14 +649,56 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 	return nil
 }
 
-func (f *RouteScopedTCPFlow) tryObservationAdmission() bool {
+// NoteObservationSlotFull is a backpressure hint from the original
+// observer, independent of diagnostics. It never authorizes admission.
+func (f *RouteScopedTCPFlow) NoteObservationSlotFull() { f.slotFull.Store(true) }
+
+// Called under admissionMu on a still-unobserved connection. After an
+// actual full registry, avoid rescanning on every small read/write in the
+// same learning turn. No timer, socket operation or retry after 500 ms.
+// The first write, first reply, each measured block and Close get a chance
+// even if the observer has only just missed a slot.
+func (c *routeScopedTCPConn) slotRetryDue(age time.Duration) bool {
+	f := c.flow
+	if !f.slotFull.Load() || c.terminalPending.Load() != nil {
+		return true
+	}
+	const (
+		sent uint8 = 1 << iota
+		firstReply
+		initialBlock
+		payloadBlock
+	)
+	var milestone uint8
+	if c.upload.Load() != 0 {
+		milestone = sent
+	}
+	switch down := c.download.Load(); {
+	case down >= payloadResponseBytes:
+		milestone |= payloadBlock
+	case down >= initialResponseBytes:
+		milestone |= initialBlock
+	case down != 0:
+		milestone |= firstReply
+	}
+	if age < f.slotRetryAfter && milestone == f.slotRetryMilestone {
+		return false
+	}
+	f.slotRetryAfter = age + 4*time.Millisecond
+	f.slotRetryMilestone = milestone
+	return true
+}
+
+func (c *routeScopedTCPConn) tryObservationAdmission() bool {
+	f := c.flow
 	if f == nil {
 		return false
 	}
 	if f.admitted.Load() {
 		return true
 	}
-	if time.Since(f.started) >= 500*time.Millisecond {
+	age := time.Since(f.started)
+	if age >= 500*time.Millisecond {
 		f.publishAdmissionDiagnostic(ObservationNativeFlowAdmissionExpired, false)
 		return false
 	}
@@ -506,6 +709,9 @@ func (f *RouteScopedTCPFlow) tryObservationAdmission() bool {
 	defer f.admissionMu.Unlock()
 	if f.admitted.Load() {
 		return true
+	}
+	if !c.slotRetryDue(age) {
+		return false
 	}
 	observer, ok := f.actor.execution.permit.(routeScopedTCPFlowObserver)
 	if !ok {
@@ -532,6 +738,14 @@ func (f *RouteScopedTCPFlow) tryObservationAdmission() bool {
 func (p *routeScopedProxy) observeTCPOutcome(m *C.Metadata, started time.Time, kind string, err error, up, down uint64, closeFailed bool) {
 	defer func() { _ = recover() }()
 	observer, ok := p.execution.permit.(routeScopedTCPOutcomeObserver)
+	// A direct attempt can have a real target DNS result even when no
+	// socket reached the peer. Retain that branch as neutral evidence. DNS
+	// for a proxy's own endpoint and local protection failures have no
+	// target attribution; neither can terminate a transfer trial as failed.
+	if preDialFailure(err) && (kind != "adapter_error" || p.execution.direction != "direct" ||
+		p.trial != nil || localSocketRejection(err)) {
+		return
+	}
 	if !ok || !p.leafInvoked.Load() || !p.current(context.Background(), m) || started.IsZero() {
 		return
 	}
@@ -586,7 +800,9 @@ func routeScopedTCPErrorKind(err error) string {
 	switch cause {
 	case "cancelled", "connection_refused", "proxy_connect_rejected":
 		return cause
-	case "deadline", "timeout", "dns_timeout":
+	case "dns_failure", "dns_timeout":
+		return cause
+	case "deadline", "timeout":
 		return "dial_timeout"
 	}
 	if errors.Is(err, errRouteScopedTCPAttemptBudget) {
@@ -637,6 +853,7 @@ type routeScopedTCPConn struct {
 	connectOnce                  sync.Once
 	flow                         *RouteScopedTCPFlow
 	windowMu                     sync.Mutex
+	windowThrough                atomic.Int64 // monotonic offset from flow.started, updated only by the window owner
 	windowAt                     time.Time
 	windowUpload, windowDownload uint64
 	windowSequence               int64
@@ -645,20 +862,59 @@ type routeScopedTCPConn struct {
 	terminalPending              atomic.Pointer[routeScopedTerminalObservation]
 	bulkFirst                    atomic.Pointer[routeScopedBulkCrossing]
 	bulkSpanned                  atomic.Bool
+	bulkActive                   atomic.Bool
 	peerEOF                      atomic.Bool
-	transferIOFailed             atomic.Bool
+	ioFailure                    atomic.Uint32
+	proxyRefusalStream           atomic.Uint64 // the first response's stream ID + 1
 	localReadClosed              atomic.Bool
 	ongoingWrites                atomic.Int32
 	releaseTrial                 func()
 	deferredControls             []*routeScopedProxy
-	firstBusinessMu              sync.Mutex
-	firstBusinessDone            bool
+	firstBusinessOnce            sync.Once
 	firstBusinessAdmitted        bool
 	responseWriteOnce            atomic.Bool
 	responseReadOnce             atomic.Bool
+	openingAlert                 atomic.Uint32
 	responseWrite                atomic.Pointer[routeScopedResponseWrite]
+	quietRejected                atomic.Bool
+	helloStop                    atomic.Uint32
 	responseTimeout              atomic.Int64
+	firstReadAt                  atomic.Int64
+	firstReadEnd                 atomic.Int64
 	shortExchange                atomic.Pointer[scopedShortExchange]
+	postHelloEnd                 atomic.Pointer[scopedPostHelloEnd]
+	openingEnded                 atomic.Int64  // write half-close offset, only when both counters still match
+	openingTotals                atomic.Uint64 // bounded upload/download pair, frozen together on a real read
+	initialDataElapsed           atomic.Int64
+	payloadElapsed               atomic.Int64
+	initialDataReported          atomic.Bool
+}
+
+const (
+	scopedIOLocalReadStop uint32 = iota + 1
+	scopedIOFailed
+)
+
+// Closing our side can wake a blocked reader after the complete opening
+// was already observed. Keep that interruption for all transfer metrics.
+// Only the exact byte checkpoint may survive it. A genuine fault wins in
+// either order, including when a concurrent write fails during shutdown.
+func (c *routeScopedTCPConn) recordReadFailure(n int, err error) {
+	if n == 0 && c.localReadClosed.Load() {
+		if op, ok := err.(*net.OpError); ok && op.Op == "read" {
+			err = op.Err
+		}
+		// A joined or unrelated error must not hide a reset or timeout.
+		if err == net.ErrClosed {
+			c.ioFailure.CompareAndSwap(0, scopedIOLocalReadStop)
+			return
+		}
+	}
+	c.ioFailure.Store(scopedIOFailed)
+}
+
+func (c *routeScopedTCPConn) transferIOFailed() bool {
+	return c.ioFailure.Load() != 0
 }
 
 // The consumer can only schedule I/O once the adapter has returned. The
@@ -669,18 +925,277 @@ type routeScopedResponseWrite struct {
 	conn       *routeScopedTCPConn
 	finished   time.Time
 	helloBytes uint64
+	bytes      uint64
+	fetch      bool
+	// Optional contiguous writes in the same prompt opening burst. They
+	// cannot extend a TLS proof or alter first response measurements.
+	continuationBytes atomic.Uint64
+	continuationEnd   atomic.Int64
 }
+
+// Read and Write on a relay are independent. The peer can see a complete
+// ClientHello and reply before Write returns. The low bits retain only a
+// matching prefix length. The writer advances the phase once, the reader
+// advances the prefix, and whichever finishes last counts the alert.
+const (
+	alertWriting = uint32(scopedFatalAlertSize + 1)
+	alertWritten = 2 * alertWriting
+)
+
+func (c *routeScopedTCPConn) finishOpeningAlertWrite(ok bool) {
+	if !ok {
+		c.openingAlert.Store(0)
+		return
+	}
+	if c.openingAlert.Add(alertWritten-alertWriting) == alertWritten+scopedFatalAlertSize {
+		reviews.tcpRelayFatalAlert.Add(1)
+	}
+}
+
+func (c *routeScopedTCPConn) observeOpeningAlert(offset uint32, data []byte) {
+	for {
+		state := c.openingAlert.Load()
+		if state != alertWriting+offset && state != alertWritten+offset {
+			return
+		}
+		next := state - offset + scopedFatalAlertPrefix(offset, data)
+		if c.openingAlert.CompareAndSwap(state, next) {
+			if next == alertWritten+scopedFatalAlertSize {
+				reviews.tcpRelayFatalAlert.Add(1)
+			}
+			return
+		}
+	}
+}
+
+// While a possible alert is split across reads, no progress window
+// may publish success. A mismatched prefix or failed write clears the
+// provisional exclusion. This never supplies a first-response timing.
+func (c *routeScopedTCPConn) excludeTLSReply() bool {
+	return c.openingAlert.Load()%alertWriting != 0
+}
+
+// Only recognize a single small, complete HTTP/1 GET or HEAD header block
+// in the first write. No read-ahead, reassembly, URI or header value parsing.
+// The bit never grants replay, a route, or a negative health observation.
+func singleFetchWrite(b []byte) bool {
+	if len(b) > 4096 || !bytes.HasPrefix(b, []byte("GET /")) && !bytes.HasPrefix(b, []byte("HEAD /")) ||
+		!bytes.HasSuffix(b, []byte("\r\n\r\n")) {
+		return false
+	}
+	line, headers, ok := bytes.Cut(b[:len(b)-2], []byte("\r\n"))
+	if !ok || !bytes.HasSuffix(line, []byte(" HTTP/1.1")) && !bytes.HasSuffix(line, []byte(" HTTP/1.0")) {
+		return false
+	}
+	_, target, _ := bytes.Cut(line[:len(line)-len(" HTTP/1.1")], []byte(" "))
+	if len(target) == 0 || bytes.IndexAny(target, " \t\r\n") >= 0 {
+		return false
+	}
+	// A complete header can still announce a later body or a protocol
+	// upgrade. Skip these even for GET. Do not interpret header values.
+	for len(headers) != 0 {
+		var header []byte
+		header, headers, ok = bytes.Cut(headers, []byte("\r\n"))
+		name, _, colon := bytes.Cut(header, []byte(":"))
+		if !ok || !colon || len(name) == 0 || bytes.IndexAny(name, " \t") >= 0 ||
+			bytes.IndexAny(header, "\r\n") >= 0 || bytes.EqualFold(name, []byte("Content-Length")) ||
+			bytes.EqualFold(name, []byte("Transfer-Encoding")) || bytes.EqualFold(name, []byte("Upgrade")) ||
+			bytes.EqualFold(name, []byte("Expect")) {
+			return false
+		}
+	}
+	return true
+}
+
 type routeScopedResponseWaiting struct {
 	flow              *RouteScopedTCPFlow
 	actor             *routeScopedProxy
 	conn              *routeScopedTCPConn
 	attempt           uint64
 	started, finished time.Time
+	// A later positive read must follow another completed write to
+	// qualify a small exchange. No payload or extra timer is retained.
+	firstReadUpload, firstReadBytes uint64
 }
 
 func (c *routeScopedTCPConn) ownsResponseObservation() bool {
-	return c != nil && c.flow != nil && c.actor != nil && c.flow.actor == c.actor && c.actor.helloReceipt == nil &&
+	return c.ownsCommittedStream() && c.actor.helloReceipt == nil
+}
+
+// A TLS winner already handed the first server flight to the client.
+// Its promoted socket may measure later reads but cannot claim that
+// the relay observed another first byte.
+func (c *routeScopedTCPConn) ownsCommittedStream() bool {
+	return c != nil && c.flow != nil && c.actor != nil && c.flow.actor == c.actor &&
 		c.flow.responseConn.Load() == c && !c.flow.dialStarted.IsZero()
+}
+
+// Offsets use the flow's monotonic clock. Zero means no observation. Stop
+// at the first read completion or local shutdown, before Close can block.
+func (c *routeScopedTCPConn) endFirstRead() {
+	if c.firstReadAt.Load() != 0 && c.firstReadEnd.Load() == 0 {
+		c.firstReadEnd.CompareAndSwap(0, int64(time.Since(c.flow.started))+1)
+	}
+}
+
+// TCP boundaries need not coincide with application writes. A split start
+// is eligible for weak exploration only if every write was complete,
+// serialized and prompt. Store counts and times, never application bytes.
+func (c *routeScopedTCPConn) extendQuietWrite(n int, total uint64, finished time.Time) {
+	w := c.responseWrite.Load()
+	if w == nil || w.conn != c || n <= 0 || total > 4096 || c.download.Load() != 0 ||
+		c.firstReadEnd.Load() != 0 || c.quietRejected.Load() {
+		return
+	}
+	previous := w.continuationBytes.Load()
+	if previous == 0 {
+		previous = w.bytes
+	}
+	offset := finished.Sub(c.flow.started)
+	if total != previous+uint64(n) || offset > responseStartPromptLimit || finished.Before(w.finished) {
+		return
+	}
+	w.continuationEnd.Store(int64(offset) + 1)
+	w.continuationBytes.Store(total)
+}
+
+// A QUIC peer may finish its response with FIN and stop reading our
+// request with STOP_SENDING(0). Close then returns an error on the send
+// half. Trust only the typed cause on this exact stream after a clean
+// peer EOF or a complete Hysteria2 refusal on the same stream. Both
+// observations are weak and preserve the failed Close. A reset, local
+// cancellation or an arbitrary I/O error cannot substitute for either.
+func (c *routeScopedTCPConn) peerFinishedQUICStream() bool {
+	refused := c.proxyRefusalStream.Load()
+	switch {
+	case c.transferIOFailed() != (refused != 0) || refused != 0 && (c.quietRejected.Load() || c.peerEOF.Load()):
+		reviews.closeTransportIO.Add(1)
+		return false
+	case refused == 0 && !c.peerEOF.Load():
+		reviews.closeNoPeerEOF.Add(1)
+		return false
+	case c.ongoingWrites.Load() != 0:
+		reviews.closeUnfinishedWrite.Add(1)
+		return false
+	}
+	stream, ok := common.Cast[interface {
+		StreamID() quic.StreamID
+		Context() context.Context
+	}](c.Conn)
+	if !ok {
+		reviews.closeNonQUIC.Add(1)
+		return false
+	}
+	ctx := stream.Context()
+	if ctx == nil {
+		reviews.closeUnconfirmedStream.Add(1)
+		return false
+	}
+	cause, ok := context.Cause(ctx).(*quic.StreamError)
+	if !ok || cause == nil || !cause.Remote || cause.StreamID != stream.StreamID() || refused != 0 && uint64(stream.StreamID())+1 != refused {
+		reviews.closeUnconfirmedStream.Add(1)
+		return false
+	}
+	if cause.ErrorCode != 0 {
+		reviews.closePeerReset.Add(1)
+		return false
+	}
+	if refused != 0 {
+		reviews.closeProxyRefusal.Add(1)
+	}
+	return true
+}
+
+func (c *routeScopedTCPConn) quietReadWait(up uint64) time.Duration {
+	return c.firstResponseWait(up, c.firstReadEnd.Load())
+}
+
+// PendingOpeningWait reads a live overlap, not a completed latency sample.
+// A tunnel acknowledgement is not an origin response. Only an actual blocked
+// read after a complete small write can inform another natural connection.
+// The original connection and its terminal accounting remain untouched.
+func (f *RouteScopedTCPFlow) PendingOpeningWait(fetchOnly bool) time.Duration {
+	if f == nil || !f.admitted.Load() || f.retired.Load() || f.closedAtMonotonic.Load() != nil || f.terminal.Load() != nil {
+		return 0
+	}
+	c := f.responseConn.Load()
+	if c == nil || c.flow != f || !c.ownsResponseObservation() || c.firstReadEnd.Load() != 0 {
+		return 0
+	}
+	w := c.responseWrite.Load()
+	if w == nil || w.helloBytes != 0 || w.finished.Before(f.started) {
+		return 0
+	}
+	up := c.upload.Load()
+	if fetchOnly && (!w.fetch || w.bytes != up) {
+		return 0
+	}
+	blocked := c.firstResponseWait(up, int64(time.Since(f.started))+1)
+	if c.ongoingWrites.Load() != 0 || c.upload.Load() != up || c.download.Load() != 0 ||
+		c.localReadClosed.Load() || c.peerEOF.Load() || c.transferIOFailed() || c.firstReadEnd.Load() != 0 ||
+		c.quietRejected.Load() || f.responseWaiting.Load() != nil || f.closedAtMonotonic.Load() != nil || f.retired.Load() {
+		return 0
+	}
+	return blocked
+}
+
+func (c *routeScopedTCPConn) firstResponseWait(up uint64, end int64) time.Duration {
+	start := c.firstReadAt.Load()
+	w := c.responseWrite.Load()
+	if start <= 0 || end <= start || w == nil || w.conn != c || c.quietRejected.Load() ||
+		up == 0 || up > 4096 || c.ongoingWrites.Load() != 0 || !c.ownsResponseObservation() {
+		return 0
+	}
+	written := int64(w.finished.Sub(c.flow.started)) + 1
+	if w.bytes != up {
+		if w.continuationBytes.Load() != up {
+			return 0
+		}
+		last := w.continuationEnd.Load()
+		if last < written {
+			return 0
+		}
+		written = last
+	}
+	if written > start {
+		start = written
+	}
+	if end <= start {
+		return 0
+	}
+	return time.Duration(end - start)
+}
+
+const (
+	helloLocalWriteEnd = 1
+	helloPeerReadEnd   = 2
+)
+
+// Only an exact EOF or a TCP read reset on the original socket can end
+// the first flight. A joined error, caller deadline, local half-close or
+// additional write is inconclusive. The existing ClientHello parser has
+// already excluded early data, private extensions and trailing records.
+func (c *routeScopedTCPConn) observeHelloPeerStop(err error) {
+	write := c.responseWrite.Load()
+	if write == nil || write.conn != c || write.helloBytes == 0 || write.helloBytes != c.upload.Load() ||
+		c.ongoingWrites.Load() != 0 || c.download.Load() != 0 || c.localReadClosed.Load() || c.quietRejected.Load() {
+		return
+	}
+	if err != io.EOF {
+		if op, ok := err.(*net.OpError); ok {
+			if op.Op != "read" || (op.Net != "tcp" && op.Net != "tcp4" && op.Net != "tcp6") {
+				return
+			}
+			err = op.Err
+		}
+		if call, ok := err.(*os.SyscallError); ok && call.Syscall == "read" {
+			err = call.Err
+		}
+		if err != syscall.ECONNRESET {
+			return
+		}
+	}
+	c.helloStop.CompareAndSwap(0, helloPeerReadEnd)
 }
 
 // One-way streams, local cancellation, caller deadlines and peer EOF are
@@ -718,14 +1233,22 @@ func (c *routeScopedTCPConn) captureResponseWaiting(readStarted, finished time.T
 	if write == nil || write.conn != c || write.finished.After(finished) {
 		return
 	}
-	c.recordResponseWaiting(finished)
+	c.recordReplyStart(finished, uint64(n))
 }
 
 func (c *routeScopedTCPConn) recordResponseWaiting(finished time.Time) {
+	c.recordReplyStart(finished, 0)
+}
+
+func (c *routeScopedTCPConn) recordReplyStart(finished time.Time, firstReadBytes uint64) {
 	// Claim the immutable receipt only for this wrapper's original flow, actor,
 	// attempt and requested target. Public outcome fields cannot construct it.
 	r := &routeScopedResponseWaiting{flow: c.flow, actor: c.actor, conn: c, attempt: c.actor.attemptID.Load(),
 		started: c.flow.dialStarted, finished: finished}
+	if firstReadBytes > 0 && c.flow.openingThrough > 0 && c.ongoingWrites.Load() == 0 && c.download.Load() == 0 {
+		r.firstReadUpload = c.upload.Load()
+		r.firstReadBytes = firstReadBytes
+	}
 	c.flow.responseWaiting.CompareAndSwap(nil, r)
 }
 
@@ -736,7 +1259,32 @@ type routeScopedBulkCrossing struct {
 	bytes uint64
 }
 
+const (
+	initialResponseBytes = 64 << 10
+	payloadResponseBytes = 512 << 10
+)
+
 func (c *routeScopedTCPConn) observeBulkRead(n int, total uint64) {
+	// Observe a fixed amount, not a rate inferred from a burst or idle close.
+	// Only the read crossing the boundary consults the clock.
+	// Ordinary short comparisons still carry the time on their normal
+	// terminal. Eligibility for early reporting is checked separately.
+	before := total - uint64(n)
+	initial := before < initialResponseBytes && total >= initialResponseBytes
+	payload := before >= initialResponseBytes && before < payloadResponseBytes && total >= payloadResponseBytes
+	if c.flow != nil && (initial || payload) && c.upload.Load() <= 256<<10 {
+		if r := c.flow.responseWaiting.Load(); r != nil && r.conn == c && r.flow == c.flow && r.actor == c.actor && c.ownsCommittedStream() && !c.transferIOFailed() {
+			d := time.Since(r.started)
+			if d > 0 && d <= 30*time.Second && d <= r.finished.Sub(r.started)+3*time.Second {
+				if initial {
+					c.initialDataElapsed.Store(int64(d))
+				} else if first := time.Duration(c.initialDataElapsed.Load()); first > 0 && d > first {
+					c.payloadElapsed.Store(int64(d))
+				}
+			}
+		}
+	}
+
 	const step = 1 << 20
 	if c.flow == nil || total/step == (total-uint64(n))/step || c.bulkSpanned.Load() {
 		return
@@ -747,8 +1295,17 @@ func (c *routeScopedTCPConn) observeBulkRead(n int, total uint64) {
 		c.bulkFirst.CompareAndSwap(nil, &routeScopedBulkCrossing{at: now, bytes: total})
 		return
 	}
-	if total >= first.bytes && total-first.bytes >= 4*step && now.Sub(first.at) >= time.Second {
-		c.bulkSpanned.Store(true)
+	if total >= first.bytes && total-first.bytes >= 4*step {
+		// A download can finish before the first full second of body
+		// reads. Keep the short-lived activity signal separate from
+		// the one-second requirement for a real transfer sample.
+		d := now.Sub(first.at)
+		if d >= 250*time.Millisecond {
+			c.bulkActive.Store(true)
+		}
+		if d >= time.Second {
+			c.bulkSpanned.Store(true)
+		}
 	}
 }
 
@@ -776,10 +1333,89 @@ func (c *routeScopedTCPConn) observeAdapterReturn() {
 	})
 }
 
-// At most one window is emitted per actual I/O/close event and only after a
-// real >=1s elapsed interval; a close can additionally report its exact remainder.
-// There is no ticker, no polling, and no synthetic fill for missing intervals.
-func (c *routeScopedTCPConn) observeProgress(terminal bool, closeFailed bool) {
+// Eligible sockets can sit idle after a reply. Observe on that read,
+// without a timer. Once the target has a recent 64 KiB sample, wait for
+// that boundary instead of splitting at both the handshake and body.
+func (c *routeScopedTCPConn) firstComparisonReply() bool {
+	if c.flow.reportColdWinner {
+		// The promoted wrapper starts with zero bytes. Its timing receipt
+		// belongs to the original winner, never a second first-byte sample.
+		return c.upload.Load() > 0 && c.download.Load() > 0 && c.ownsCommittedStream() &&
+			c.flow.responseWaiting.Load() != nil && !c.transferIOFailed() && !c.localReadClosed.Load()
+	}
+	if !c.flow.quietComparison && (c.flow.measureAfter <= 0 || c.flow.preferBlock) {
+		return false
+	}
+	r := c.flow.responseWaiting.Load()
+	return r != nil && !c.excludeTLSReply() && (c.flow.quietComparison || r.finished.Sub(r.started) > c.flow.measureAfter) &&
+		c.ownsResponseObservation() && !c.transferIOFailed() && !c.localReadClosed.Load() &&
+		c.upload.Load() > 0 && c.download.Load() > 0
+}
+
+func (c *routeScopedTCPConn) initialBlockReady() bool {
+	return c.flow.measureAfter > 0 && !c.initialDataReported.Load() && time.Duration(c.initialDataElapsed.Load()) > c.flow.measureAfter &&
+		c.ownsCommittedStream() && !c.transferIOFailed() && !c.localReadClosed.Load()
+}
+
+const (
+	openingMinRead  = 8 << 10
+	openingMaxBytes = 256 << 10
+)
+
+// With small reads a single reply might be just a handshake, split
+// across any number of reads. Require another write after the first read
+// and a subsequent reply before the same opening cutoff. This only vetoes
+// a speculative comparison. It cannot assert application success.
+func (c *routeScopedTCPConn) openingVolume(up, down uint64) bool {
+	if down >= openingMinRead {
+		return true
+	}
+	r := c.flow.responseWaiting.Load()
+	return down > 0 && r != nil && r.flow == c.flow && r.conn == c && r.actor == c.actor &&
+		r.firstReadBytes > 0 && down > r.firstReadBytes && r.firstReadUpload > 0 && up > r.firstReadUpload && !c.quietRejected.Load()
+}
+
+// The opening cutoff includes the dial. Only a positive read may
+// checkpoint both byte counts. Later sends, reads and concurrent changes
+// invalidate that checkpoint by construction. This is never a rate sample.
+func (c *routeScopedTCPConn) openingComplete(up, down uint64) bool {
+	return c.flow.openingThrough > 0 && up > 0 && up <= openingMaxBytes && down > 0 && down <= openingMaxBytes &&
+		c.openingTotals.Load() == (up<<32|down) && c.ioFailure.Load() != scopedIOFailed && c.ongoingWrites.Load() == 0 && c.openingVolume(up, down)
+}
+
+// A peer may send a small closing record in response to CloseWrite.
+// Never guess its contents. Require an exact checkpoint at the half-close
+// and bound the remaining read to 1% of the qualified exchange.
+func (c *routeScopedTCPConn) noteOpeningEnd() {
+	if c.flow == nil || c.flow.openingThrough <= 0 {
+		return
+	}
+	down := c.download.Load()
+	if c.openingComplete(c.upload.Load(), down) {
+		c.openingEnded.CompareAndSwap(0, int64(time.Since(c.flow.started)))
+	}
+}
+
+func (c *routeScopedTCPConn) promptDelivery(closed time.Time, up, down uint64) bool {
+	if c.flow.openingThrough <= 0 || down == 0 || down > openingMaxBytes {
+		return false
+	}
+	if c.openingComplete(up, down) {
+		return true
+	}
+	end := time.Duration(c.openingEnded.Load())
+	if end <= 0 {
+		return false
+	}
+	at := c.flow.started.Add(end)
+	initial := uint64(uint32(c.openingTotals.Load()))
+	return initial > 0 && down > initial && down-initial <= initial/100 &&
+		!closed.Before(at) && closed.Sub(at) <= responseStartPromptLimit && c.openingComplete(up, initial)
+}
+
+// All other nonterminal windows still need a full second of actual I/O.
+// No extra timer, snapshot polling, synthetic duration or socket lock.
+func (c *routeScopedTCPConn) observeProgress(terminal bool, closeFailed bool, readThrough uint64) {
 	stage := ObservationNativeCloseReturn
 	state := RouteScopedObservationState{ConnectionClosedKnown: terminal, ConnectionClosed: terminal}
 	if terminal && installedSelectionDiagnosticObserver.Load() != nil {
@@ -803,11 +1439,32 @@ func (c *routeScopedTCPConn) observeProgress(terminal bool, closeFailed bool) {
 		stage = ObservationNativeCloseNoFlow
 		return
 	}
-	admitted := c.flow.tryObservationAdmission()
+	admitted := c.tryObservationAdmission()
 	state.ObservationAdmittedKnown, state.ObservationAdmitted = true, admitted
 	if !admitted {
 		stage = ObservationNativeCloseAdmissionDeclined
 		return
+	}
+	// Uploads and downloads share the emitted window, not a lock per
+	// chunk. The owner rechecks its clock after admission. A pending Close
+	// always bypasses this hint, including when another I/O goroutine helps.
+	if !terminal && c.terminalPending.Load() == nil {
+		through := c.windowThrough.Load()
+		// Snapshot bytes before the time check. Late reads and writes
+		// cannot extend this window, even if Close arrives much later.
+		var up uint64
+		if readThrough > 0 && readThrough <= openingMaxBytes && c.flow.openingThrough > 0 {
+			up = c.upload.Load()
+		}
+		elapsed := time.Since(c.flow.started)
+		if up > 0 && up <= openingMaxBytes && elapsed >= 0 && elapsed <= c.flow.openingThrough &&
+			c.openingVolume(up, readThrough) && c.ongoingWrites.Load() == 0 {
+			c.openingTotals.Store(up<<32 | readThrough)
+		}
+		if elapsed-time.Duration(through) < time.Second && (through != 0 || !c.firstComparisonReply()) && !c.initialBlockReady() &&
+			(readThrough != 0 || !c.postHelloEnd.Load().pendingWindow()) {
+			return
+		}
 	}
 	if !c.windowMu.TryLock() {
 		stage = ObservationNativeCloseWindowBusy
@@ -828,10 +1485,10 @@ func (c *routeScopedTCPConn) observeProgress(terminal bool, closeFailed bool) {
 		}
 		c.windowMu.Unlock()
 		locked = false
-		// Close publishes before trying the lock. Either it acquires the idle
-		// lock itself or the existing I/O owner cooperatively finishes its raw
-		// terminal fact. The post-unlock check closes the handoff race.
-		if c.terminalPending.Load() == nil || c.flow.terminal.Load() != nil || !c.windowMu.TryLock() {
+		// Both Close and a verified upload FIN publish before trying the
+		// lock. If either lost to this owner, finish its handoff. A
+		// terminal always wins and no further progress can follow it.
+		if c.flow.terminal.Load() != nil || c.terminalPending.Load() == nil && !c.postHelloEnd.Load().pendingWindow() || !c.windowMu.TryLock() {
 			return
 		}
 		locked = true
@@ -866,7 +1523,7 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 	if terminal && installedSelectionDiagnosticObserver.Load() != nil {
 		defer func() { c.flow.PublishObservationDiagnostic(stage, state) }()
 	}
-	if terminal && c.flow.terminal.Load() != nil {
+	if c.flow.terminal.Load() != nil {
 		stage = ObservationNativeTerminalAlreadyCaptured
 		state.TerminalCapturedKnown, state.TerminalCaptured = true, true
 		return
@@ -876,11 +1533,13 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 		c.windowAt = c.flow.started
 	}
 	elapsed := now.Sub(c.windowAt)
-	if elapsed <= 0 || !terminal && elapsed < time.Second {
+	up, down := c.upload.Load(), c.download.Load()
+	end := c.postHelloEnd.Load()
+	waiting := !terminal && end.takeWindow(now, up, down) && !c.transferIOFailed() && !c.localReadClosed.Load() && !c.peerEOF.Load()
+	if elapsed <= 0 || (!terminal && !waiting && elapsed < time.Second && (c.windowSequence != 0 || !c.firstComparisonReply()) && !c.initialBlockReady()) {
 		stage = ObservationNativeTerminalClockDeclined
 		return
 	}
-	up, down := c.upload.Load(), c.download.Load()
 	if up > math.MaxInt64 || down > math.MaxInt64 || up < c.windowUpload || down < c.windowDownload || c.windowSequence == math.MaxInt64 {
 		stage = ObservationNativeTerminalCountersDeclined
 		return
@@ -890,6 +1549,11 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 		ObservedUnixNS: now.UnixNano(), ElapsedNS: elapsed.Nanoseconds(), UploadStartBytes: int64(c.windowUpload), UploadEndBytes: int64(up),
 		DownloadStartBytes: int64(c.windowDownload), DownloadEndBytes: int64(down), Terminal: terminal}
 	c.windowAt, c.windowUpload, c.windowDownload = now, up, down
+	if c.flow.measureAfter > 0 && (down >= initialResponseBytes || elapsed >= time.Second) {
+		// A full window has already started. Do not interrupt a sustained transfer.
+		c.initialDataReported.Store(true)
+	}
+	c.windowThrough.Store(int64(now.Sub(c.flow.started)))
 	if !terminal && !c.flow.NativeCurrent() {
 		return
 	}
@@ -906,16 +1570,52 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 	facts.ObservedAtUnixMS, facts.ObservedUnixNS = now.UnixMilli(), now.UnixNano()
 	facts.ElapsedMS = now.Sub(c.flow.started).Milliseconds()
 	facts.UploadBytes, facts.DownloadBytes, facts.CloseFailed = up, down, closeFailed
-	facts.ClosedBulkProgress = terminal && !closeFailed && c.peerEOF.Load() && c.ongoingWrites.Load() == 0 && !c.transferIOFailed.Load() && c.bulkSpanned.Load()
+	cleanEOF := terminal && !closeFailed && c.peerEOF.Load() && c.ongoingWrites.Load() == 0 && !c.transferIOFailed()
+	facts.ClosedBulkProgress = cleanEOF && c.bulkSpanned.Load()
+	facts.ClosedDownloadActivity = cleanEOF && c.bulkActive.Load()
+	facts.TLSReplyExcluded = down > 0 && c.excludeTLSReply()
+	facts.ClosedPromptDelivery = terminal && !closeFailed && !facts.TLSReplyExcluded && c.promptDelivery(now, up, down)
 	facts.Windows = []RouteScopedTCPTransferWindow{window}
 	o := &RouteScopedTCPOutcome{actor: c.actor, metadata: c.flow.metadata, flow: c.flow, facts: facts}
+	if down >= initialResponseBytes && !c.transferIOFailed() {
+		if d := time.Duration(c.initialDataElapsed.Load()); d > 0 && d <= now.Sub(c.flow.dialStarted) {
+			o.initialDataWait = d
+			// Piggyback only on an existing clean terminal. This phase cannot
+			// trigger another early window or compete with a sustained transfer.
+			if terminal && !closeFailed && down >= payloadResponseBytes {
+				if later := time.Duration(c.payloadElapsed.Load()); later > d && later <= now.Sub(c.flow.dialStarted) {
+					o.payloadWait = later
+				}
+			}
+		}
+	}
 	if terminal {
+		// A bidirectional reply and a quiet wait serve different purposes.
+		// Never turn either into clean-close or completed-download evidence.
+		if closeFailed && up > 0 && down > 0 && up <= 256<<10 && down <= 256<<10 && c.peerEOF.Load() &&
+			!c.transferIOFailed() && !c.quietRejected.Load() && c.ownsResponseObservation() && c.flow.responseWaiting.Load() != nil {
+			o.peerFinishedResponse = c.peerFinishedQUICStream()
+		}
+		if down == 0 && up > 0 && up <= 4096 && (!closeFailed || c.peerFinishedQUICStream()) {
+			o.quietWait = c.quietReadWait(up)
+			if o.quietWait > 0 && !closeFailed {
+				w := c.responseWrite.Load()
+				o.unansweredHello = w != nil && w.helloBytes == up && c.helloStop.Load() == helloPeerReadEnd
+				o.unansweredFetch = w != nil && w.fetch && w.bytes == up
+			}
+			if closeFailed && o.quietWait <= 0 {
+				reviews.closePeerNoWait.Add(1)
+			}
+		}
 		if write := c.responseWrite.Load(); write != nil && write.helloBytes == up && down == 0 &&
 			!closeFailed && !c.peerEOF.Load() && c.ongoingWrites.Load() == 0 {
 			o.responseTimeout = time.Duration(c.responseTimeout.Load())
 		}
 		if !closeFailed && c.shortExchange.Load() != nil {
-			o.shortExchangeElapsed = c.captureShortExchangeWaiting(now)
+			o.shortExchangeElapsed, o.postHelloReply = c.captureShortExchange(now, facts.Selection.RankBasis == "short_connection_exploration")
+			if end != nil && end.matches(now, up, down) && !c.transferIOFailed() {
+				o.postHelloWait = end.blocked
+			}
 		}
 		c.retainObservedWindow(window)
 		// Normal progress still carries one new window. Close retains at most
@@ -929,11 +1629,18 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 		state.TerminalCapturedKnown, state.TerminalCaptured = captured, captured
 		state.StageAcceptedKnown, state.StageAccepted = true, captured
 		if captured {
+			if o.postHelloWait > 0 {
+				reviews.tcpPostHelloWait.Add(1)
+			}
 			observer.ObserveRouteScopedTCPFlowOutcome(o)
 		} else {
 			stage = ObservationNativeTerminalCASDeclined
 		}
 	} else if o.Current() {
+		if waiting {
+			o.postHelloWait = end.blocked
+			reviews.tcpPostHelloPending.Add(1)
+		}
 		c.retainObservedWindow(window)
 		observer.ObserveRouteScopedTCPFlowOutcome(o)
 	}
@@ -947,18 +1654,28 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 	// Selection custody admitted this exact socket before application relay.
 	// Maintenance/expiry fences future allocations and telemetry, not already
 	// established application I/O. Do not truncate downloads during renewal.
-	firstRead := c.ownsResponseObservation() && c.responseReadOnce.CompareAndSwap(false, true)
+	firstRead := !c.responseReadOnce.Load() && c.ownsResponseObservation() && c.responseReadOnce.CompareAndSwap(false, true)
 	var readStarted time.Time
 	if firstRead {
 		readStarted = time.Now()
+		c.firstReadAt.Store(int64(readStarted.Sub(c.flow.started)) + 1)
 	}
 	x := c.shortExchange.Load()
 	var exchangeRead time.Time
 	if x != nil {
 		exchangeRead = x.begin(&x.reading)
+		if !exchangeRead.IsZero() && c.flow != nil {
+			x.readSince.Store(int64(exchangeRead.Sub(c.flow.started)) + 1)
+		}
 	}
 	n, err := c.Conn.Read(b)
+	if firstRead {
+		c.endFirstRead()
+	}
 	if n > 0 {
+		if offset := c.download.Load(); offset < scopedFatalAlertSize && (offset != 0 || firstRead && b[0] == 21) {
+			c.observeOpeningAlert(uint32(offset), b[:n])
+		}
 		// A relay reader may already be blocked when the writer registers CH1.
 		if observer := c.shortExchange.Load(); observer != nil {
 			observer.observeServerHello(b[:n], exchangeRead, time.Now())
@@ -970,26 +1687,39 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 			c.shortExchange.CompareAndSwap(x, nil)
 		}
 	}
+	if x != nil && (n > 0 || err != nil && !errors.Is(err, io.EOF)) {
+		c.postHelloEnd.Load().cancel()
+	}
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			if !c.localReadClosed.Load() {
 				c.peerEOF.Store(true)
 			}
 		} else {
-			c.transferIOFailed.Store(true)
+			c.recordReadFailure(n, err)
+			if firstRead && n == 0 && !c.localReadClosed.Load() {
+				if refusal, ok := err.(interface{ Hysteria2RefusalStream() quic.StreamID }); ok &&
+					routeNativeConcrete(err, "github.com/metacubex/mihomo/adapter/outbound", "hysteria2Refusal") {
+					c.proxyRefusalStream.Store(uint64(refusal.Hysteria2RefusalStream()) + 1)
+				}
+			} else if !c.localReadClosed.Load() {
+				c.quietRejected.Store(true)
+			}
 		}
 	}
 	if firstRead {
 		if n == 0 && err != nil {
+			c.observeHelloPeerStop(err)
 			c.captureResponseTimeout(readStarted, time.Now(), err)
 		} else {
 			c.captureResponseWaiting(readStarted, time.Now(), n)
 		}
 	}
 	if n > 0 {
-		c.observeBulkRead(n, c.download.Add(uint64(n)))
+		total := c.download.Add(uint64(n))
+		c.observeBulkRead(n, total)
 		c.observeAdapterReturn()
-		c.observeProgress(false, false)
+		c.observeProgress(false, false, total)
 	}
 	return n, err
 }
@@ -1000,21 +1730,21 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 		fence, _ = c.actor.execution.permit.(routeScopedTCPFirstWriteFence)
 	}
 	if fence != nil && fence.RequiresRouteScopedFirstWriteFence() && len(b) != 0 {
-		c.firstBusinessMu.Lock()
-		if !c.firstBusinessDone {
-			c.firstBusinessDone = true
-			c.firstBusinessAdmitted = c.admitted()
-		}
-		admitted := c.firstBusinessAdmitted
-		c.firstBusinessMu.Unlock()
-		if !admitted {
+		c.firstBusinessOnce.Do(func() { c.firstBusinessAdmitted = c.admitted() })
+		if !c.firstBusinessAdmitted {
 			return 0, C.ErrScopedExecutionRevoked
 		}
 	}
-	firstWrite := len(b) != 0 && c.ownsResponseObservation() && c.responseWriteOnce.CompareAndSwap(false, true)
+	firstWrite := len(b) != 0 && !c.responseWriteOnce.Load() && c.ownsResponseObservation() && c.responseWriteOnce.CompareAndSwap(false, true)
 	var helloBytes uint64
+	confirmedName := false
 	if firstWrite {
-		if offer := singleRecordClientHello(b); offer != nil {
+		var host string
+		if c.flow.backgroundEligible {
+			host = c.flow.facts.Resolution.Host
+		}
+		if offer := singleRecordClientHelloForName(b, host); offer != nil {
+			confirmedName = offer.matchesObservedName && offer.psks == 0
 			helloBytes = uint64(len(b))
 			if singleStreamTLSOffer(*offer) {
 				c.shortExchange.Store(&scopedShortExchange{offer: offer})
@@ -1026,28 +1756,48 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 	if x != nil {
 		exchangeWrite = x.begin(&x.writing)
 	}
-	c.ongoingWrites.Add(1)
-	n, err := c.Conn.Write(b)
-	if err != nil || n != len(b) {
-		c.transferIOFailed.Store(true)
+	if c.ongoingWrites.Add(1) != 1 {
+		c.quietRejected.Store(true)
 	}
-	c.ongoingWrites.Add(-1)
+	if helloBytes != 0 {
+		c.openingAlert.Store(alertWriting)
+	}
+	n, err := c.Conn.Write(b)
+	if helloBytes != 0 {
+		c.finishOpeningAlertWrite(err == nil && n == len(b))
+	}
+	if err != nil || n != len(b) {
+		c.ioFailure.Store(scopedIOFailed)
+		c.quietRejected.Store(true)
+	}
 	if !exchangeWrite.IsZero() {
 		x.finishWrite(exchangeWrite, time.Now(), b[:n], err, c.flow.responseWaiting.Load())
 		if x.rejected.Load() || c.upload.Load()+uint64(n) > 256<<10 {
 			c.shortExchange.CompareAndSwap(x, nil)
 		}
 	}
+	if x != nil && (n > 0 || err != nil) {
+		c.postHelloEnd.Load().cancel()
+	}
 	if firstWrite && err == nil && n == len(b) && n > 0 {
 		finished := time.Now()
 		if !finished.Before(c.flow.started) && finished.Sub(c.flow.started) <= responseStartPromptLimit && c.download.Load() == 0 {
-			c.responseWrite.Store(&routeScopedResponseWrite{conn: c, finished: finished, helloBytes: helloBytes})
+			if confirmedName {
+				c.flow.backgroundNameConfirmed.Store(true)
+			}
+			c.responseWrite.Store(&routeScopedResponseWrite{conn: c, finished: finished, helloBytes: helloBytes, bytes: uint64(n), fetch: helloBytes == 0 && singleFetchWrite(b)})
 		}
 	}
 	if n > 0 {
-		c.upload.Add(uint64(n))
+		total := c.upload.Add(uint64(n))
+		if !firstWrite && total <= 4096 && c.flow != nil && c.download.Load() == 0 {
+			c.extendQuietWrite(n, total, time.Now())
+		}
+	}
+	c.ongoingWrites.Add(-1)
+	if n > 0 {
 		c.observeAdapterReturn()
-		c.observeProgress(false, false)
+		c.observeProgress(false, false, 0)
 	}
 	return n, err
 }
@@ -1072,12 +1822,21 @@ func (c *routeScopedTCPConn) WriteBuffer(b *buf.Buffer) error {
 
 func (c *routeScopedTCPConn) NeedHandshake() bool { return N.NeedHandshake(c.Conn) }
 func (c *routeScopedTCPConn) CloseWrite() error {
+	if c.download.Load() == 0 {
+		c.helloStop.CompareAndSwap(0, helloLocalWriteEnd)
+	}
+	c.noteOpeningEnd()
+	c.observePostHelloEnd()
 	if closer, ok := common.Cast[network.WriteCloser](c.Conn); ok {
-		return closer.CloseWrite()
+		err := closer.CloseWrite()
+		c.publishPostHelloEnd(err)
+		return err
 	}
 	return c.Close()
 }
 func (c *routeScopedTCPConn) CloseRead() error {
+	c.postHelloEnd.Load().cancel()
+	c.endFirstRead()
 	c.localReadClosed.Store(true)
 	if closer, ok := common.Cast[interface{ CloseRead() error }](c.Conn); ok {
 		return closer.CloseRead()
@@ -1085,16 +1844,20 @@ func (c *routeScopedTCPConn) CloseRead() error {
 	return c.Close()
 }
 func (c *routeScopedTCPConn) Close() error {
+	c.endFirstRead()
 	c.localReadClosed.Store(true)
 	err := c.Conn.Close()
 	c.once.Do(func() {
+		if err != nil || c.transferIOFailed() {
+			c.postHelloEnd.Load().cancel()
+		}
 		c.observeAdapterReturn()
 		if c.flow != nil {
 			closed := time.Now()
 			c.flow.closedAtMonotonic.Store(&closed)
 			c.flow.closedAtUnixMS.Store(closed.UnixMilli())
 		}
-		c.observeProgress(true, err != nil)
+		c.observeProgress(true, err != nil, 0)
 		if c.releaseTrial != nil {
 			c.releaseTrial()
 		}

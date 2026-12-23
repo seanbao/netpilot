@@ -23,6 +23,77 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// The Flutter launcher adopts policy authority and sends the selected policy's
+// fingerprint on Start. A legacy Start without it exercises a different receipt.
+func TestDesktopPolicyBoundMonitorAcknowledgesSuccessiveBatches(t *testing.T) {
+	o := isolated(t)
+	o.AdoptRoutingPolicy = true
+	s := startTest(t, o)
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfileContent(t, c, []byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), true)
+	policy := result(t, c, request(t, 110, &pb.RuntimeConfigRequest{ProfileId: id})).GetGetRuntimeConfig().GetRoutingPolicy().GetPolicySha256()
+	if policy == "" {
+		t.Fatal("missing routing policy")
+	}
+	started := startProfileWithPolicy(t, c, id, policy)
+	owner := &pb.RuntimeEvidenceOwner{ProfileId: id, TunnelSession: started.Lifecycle.Session.GetSession(), TunnelArtifact: started.Lifecycle.ArtifactApply.AppliedArtifact}
+	if owner.TunnelArtifact.GetRoutingPolicySha256() != policy {
+		t.Fatal("the desktop did not start with the selected policy")
+	}
+	proxyURL, err := url.Parse("http://" + nextEvent(t, connect(t, s.Ready(), 'E'), true).Mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "verified")
+	}))
+	defer origin.Close()
+	for round := 1; round <= 2; round++ {
+		res, err := client.Get(origin.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || string(body) != "verified" {
+			t.Fatalf("body=%q err=%v", body, err)
+		}
+		awaitDesktop(t, func() bool {
+			monitor := result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus().Runtime.Monitor
+			if monitor.ReportFailures != 0 {
+				t.Fatalf("round %d: events=%d failures=%d pending=%d error=%s", round, monitor.EventCount, monitor.ReportFailures, monitor.PendingEventBatches, monitor.LastError)
+			}
+			q := &pb.ListRuntimeObservationsRequest{Page: &pb.ListRuntimeObservationsRequest_Start{Start: &pb.ListRuntimeObservationsStart{
+				Owner: owner, PageSize: 32}}}
+			rows := result(t, c, request(t, 127, q)).GetListRuntimeObservations().Observations
+			closed := 0
+			for _, row := range rows {
+				if !proto.Equal(row.GetProvenance().GetTunnelArtifact(), owner.TunnelArtifact) {
+					t.Fatal("runtime evidence lost the bound policy")
+				}
+				if row.State == "closed" && row.DownloadBytes > 0 {
+					closed++
+				}
+			}
+			return closed == round && monitor.ObservationReports >= uint64(round) && monitor.PendingEventBatches == 0
+		})
+	}
+	// A stale or missing policy must not acquire the new session's rows.
+	for _, other := range []string{"", digest([]byte("unrelated policy"))} {
+		stale := proto.CloneOf(owner)
+		stale.TunnelArtifact.RoutingPolicySha256 = other
+		q := &pb.ListRuntimeObservationsRequest{Page: &pb.ListRuntimeObservationsRequest_Start{Start: &pb.ListRuntimeObservationsStart{
+			Owner: stale, PageSize: 32}}}
+		if rows := result(t, c, request(t, 127, q)).GetListRuntimeObservations().Observations; len(rows) != 0 {
+			t.Fatal("read evidence from another routing policy")
+		}
+	}
+	stopProfile(t, c, started)
+}
+
 func TestDesktopTrafficAccessAndProbes(t *testing.T) {
 	s := startTest(t, isolated(t))
 	c := connect(t, s.Ready(), 'C')
@@ -121,7 +192,41 @@ func TestDesktopTrafficAccessAndProbes(t *testing.T) {
 	if mismatch.Results[0].GetOk() || mismatch.Results[0].GetError() != "unexpected_status" {
 		t.Fatal("probe accepted an unexpected HTTP status", mismatch)
 	}
-	stopProfile(t, c, started)
+	// An explicit opt-out blocks the automatic request at the host too, even
+	// if a stale UI has already prepared it. Manual checks remain separate.
+	setCheck := func(disabled bool) {
+		t.Helper()
+		snap := result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot().Durable
+		reply := result(t, c, request(t, 204, &pb.UpdateUiPreferencesRequest{
+			ExpectedGeneration: snap.Preferences.Generation, ExpectedHostStateVersion: snap.HostStateVersion,
+			LanguageTag: proto.String(snap.Preferences.LanguageTag), StartupSelfTestDisabled: proto.Bool(disabled),
+		})).GetUpdateUiPreferences()
+		if reply.Preferences.StartupSelfTestDisabled == nil ||
+			reply.Preferences.GetStartupSelfTestDisabled() != disabled ||
+			reply.Preferences.GetSmartRouting() != snap.Preferences.GetSmartRouting() {
+			t.Fatal("startup preference patch changed routing or was dropped")
+		}
+	}
+	setCheck(true)
+	check := &pb.ProbePathsRequest{ProfileId: &id, Url: &origin.URL, MaxPaths: proto.Uint32(1), RecordSamples: proto.Bool(false)}
+	if reply := exchange(t, c, request(t, 202, check)); reply.GetError() == nil {
+		t.Fatal("opted out startup check accepted")
+	}
+	check.RecordSamples = proto.Bool(true)
+	if !result(t, c, request(t, 202, check)).GetProbePaths().GetSamplesRecorded() {
+		t.Fatal("manual probe was suppressed by startup opt-out")
+	}
+	setCheck(false)
+	check.RecordSamples = proto.Bool(false)
+	if len(result(t, c, request(t, 202, check)).GetProbePaths().Results) != 1 {
+		t.Fatal("startup check unavailable after re-enabling")
+	}
+	// Preference writes advance the host fence, but leave the tunnel alone.
+	current := result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus()
+	if !proto.Equal(started.Lifecycle.Session, current.Lifecycle.Session) {
+		t.Fatal("updating the startup setting restarted the tunnel")
+	}
+	stopProfile(t, c, current)
 	if reply := exchange(t, c, request(t, 202, &pb.ProbePathsRequest{MaxPaths: proto.Uint32(1)})); reply.GetError() == nil {
 		t.Fatal("probe ran after Stop")
 	}
@@ -331,13 +436,24 @@ func TestDesktopSystemProxyToggle(t *testing.T) {
 }
 
 func TestStopDrainsLiveConnectionIntoRetiringCoreHistory(t *testing.T) {
-	for _, restart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("restart-with-unacknowledged-reports-%t", restart), func(t *testing.T) {
+	for _, tc := range []struct{ restart, policy bool }{{}, {true, false}, {true, true}} {
+		t.Run(fmt.Sprintf("restart=%t/policy=%t", tc.restart, tc.policy), func(t *testing.T) {
+			restart := tc.restart
 			opts := isolated(t)
+			opts.AdoptRoutingPolicy = tc.policy
 			s := startTest(t, opts)
 			c := connect(t, s.Ready(), 'C')
-			id := saveProfile(t, c)
-			session := startProfile(t, c, id)
+			var id, hash string
+			if tc.policy {
+				id = saveProfileContent(t, c, []byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), true)
+				hash = result(t, c, request(t, 110, &pb.RuntimeConfigRequest{ProfileId: id})).GetGetRuntimeConfig().GetRoutingPolicy().GetPolicySha256()
+				if hash == "" {
+					t.Fatal("missing policy")
+				}
+			} else {
+				id = saveProfile(t, c)
+			}
+			session := startProfileWithPolicy(t, c, id, hash)
 			addr := nextEvent(t, connect(t, s.Ready(), 'E'), true).Mixed
 			origin, err := net.Listen("tcp4", "127.0.0.1:0")
 			if err != nil {
@@ -423,12 +539,21 @@ func TestStopDrainsLiveConnectionIntoRetiringCoreHistory(t *testing.T) {
 				for _, row := range result(t, c, q).GetListRuntimeObservations().Observations {
 					if row.Id == live.ID && row.State == "closed" && row.ClosedUnixSeconds >= row.CreatedUnixSeconds &&
 						row.ClosedUnixSeconds != 0 && row.UploadBytes == live.Upload && row.DownloadBytes == live.Download &&
-						proto.Equal(row.Provenance.TunnelSession, owner.TunnelSession) {
+						proto.Equal(row.Provenance.TunnelSession, owner.TunnelSession) &&
+						proto.Equal(row.Provenance.TunnelArtifact, owner.TunnelArtifact) {
 						return true
 					}
 				}
 				return false
 			})
+			if restart {
+				awaitDesktop(t, func() bool {
+					s.host.mu.Lock()
+					defer s.host.mu.Unlock()
+					files, err := os.ReadDir(s.host.reportDir())
+					return err == nil && len(files) == 0 && len(s.host.connectionReports) == 0
+				})
+			}
 		})
 	}
 }

@@ -276,7 +276,7 @@ func resumeLoadedEnhancementGrantLocked(ctx context.Context, store *stateStore, 
 		slot.Record.ExpiresAtUnixMS != 0 && now.UnixMilli() >= slot.Record.ExpiresAtUnixMS {
 		return reject()
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil || config.ConfigurationRevision != slot.Record.Source.ConfigurationRevision ||
 		config.Profile.ContentSHA256 != slot.Record.Source.ContentSHA256 || req.ExpectedConfigurationRevision != config.ConfigurationRevision {
 		return reject()
@@ -569,12 +569,12 @@ func (s *Service) prepareRuntimeEnhancementBinding(ctx context.Context, req Runt
 	store := s.stateStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	return prepareRuntimeEnhancementBindingLocked(ctx, store, req, clock)
+	return prepareRuntimeEnhancementBindingLocked(ctx, store, req, clock, 0)
 }
 
 // The execution issuer uses this same validation while holding the Core lock;
 // no metadata DTO can be passed back in to manufacture execution provenance.
-func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateStore, req RuntimeEnhancementBindingRequest, clock func() time.Time) (RuntimeEnhancementBinding, error) {
+func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateStore, req RuntimeEnhancementBindingRequest, clock func() time.Time, newReviewLead time.Duration) (RuntimeEnhancementBinding, error) {
 	reconcileRuntimeEnhancementAuthorityPoisonLocked(store)
 	defer publishRuntimeEnhancementAuthorityLocked(store)
 	var zero RuntimeEnhancementBinding
@@ -612,12 +612,10 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 		if errors.Is(err, ErrRuntimeCatalogReadUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return zero, err
 		}
-		authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(store)
-		defer endRuntimeEnhancementAuthorityMutationLocked(store, authorityMutation)
-		delete(store.enhancementGrantCommitted, req.RecordID)
+		retireEnhancementAnchorLocked(store, req.RecordID)
 		return zero, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil {
 		return reject(err)
 	}
@@ -647,6 +645,17 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 		return zero, cause
 	}
 	capture, err := reader.ReadRuntimeEnhancementCapture(ctx, accepted.CaptureID, accepted.Publication)
+	// A new review after a completed comparison has independent proof. Reading
+	// an almost-expired metadata slot would leave only milliseconds to confirm.
+	// Only this explicit request may roll a still-current inspection forward.
+	// Existing previews, stored directives and their evidence keep their clocks.
+	if err == nil && newReviewLead > 0 && capture.ValidUntilUnixMS <= now.Add(newReviewLead).UnixMilli() {
+		if capture.SchemaVersion != 1 || !capture.Complete || capture.CatalogCaptureID != accepted.CaptureID || capture.Publication != a.Publication ||
+			capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS || capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > maxEnhancementCaptureLifetimeMS {
+			return metadataFailure(ErrRuntimeEnhancementBinding)
+		}
+		err = ErrRuntimeEnhancementBinding
+	}
 	if err != nil {
 		// Only this explicit committed-anchor lane may request a NEW read
 		// window. It never renews an old preview or recreates a lost anchor.
@@ -671,6 +680,9 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 		after.UnixMilli() < capture.IssuedAtUnixMS || after.UnixMilli() >= capture.ValidUntilUnixMS {
 		return zero, ErrRuntimeEnhancementBinding
 	}
+	if newReviewLead > 0 && after.Add(newReviewLead).UnixMilli() >= capture.ValidUntilUnixMS {
+		return metadataFailure(ErrRuntimeEnhancementBinding)
+	}
 	slot, ok := enhancementRuntimeAnchorCurrentLocked(store, a)
 	if !ok {
 		return reject(ErrRuntimeEnhancementBinding)
@@ -678,32 +690,9 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 	if slot.Record.ExpiresAtUnixMS != 0 && after.UnixMilli() >= slot.Record.ExpiresAtUnixMS {
 		return reject(ErrRuntimeEnhancementBinding)
 	}
-	roots, err := enhancementRuntimeRoots(ctx, capture, *slot.Record)
+	binding, err := bindEnhancementScope(ctx, store, accepted, capture, a, slot, enhancementGrantCollectionRevision(store.state.EnhancementGrants, store.version.Lineage))
 	if err != nil {
-		if cancelled := ctx.Err(); cancelled != nil {
-			return zero, cancelled
-		}
 		return reject(err)
-	}
-	if !reflect.DeepEqual(roots, a.Roots) {
-		return reject(ErrRuntimeEnhancementBinding)
-	}
-	if rule := enhancementScopeRule(slot.Record.Scope); rule != nil {
-		binding, native, err := enhancementReviewRule(store.state, req.ProfileID, accepted, capture, rule.BindingOrdinal)
-		if err != nil || !reflect.DeepEqual(binding, *rule) || enhancementRuntimeNativeRuleSHA256(&native) != a.NativeRuleSHA256 {
-			return reject(ErrRuntimeEnhancementBinding)
-		}
-	} else {
-		group, err := enhancementReviewGroup(store.state, req.ProfileID, capture, slot.Record.Scope.Group.Name)
-		if err != nil || enhancementGroupBinding(slot.Record.Scope.Group.Name, group) != *slot.Record.Scope.Group {
-			return reject(ErrRuntimeEnhancementBinding)
-		}
-	}
-	for _, expected := range slot.Record.Permissions.OtherGroups {
-		group, err := enhancementReviewGroup(store.state, req.ProfileID, capture, expected.Name)
-		if err != nil || enhancementGroupBinding(expected.Name, group) != expected {
-			return reject(ErrRuntimeEnhancementBinding)
-		}
 	}
 	if err := accepted.Reader.ValidateRuntimeRouteCatalog(ctx, accepted.CaptureID, accepted.Publication); err != nil {
 		return reject(err)
@@ -726,9 +715,44 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 	if completed.UnixMilli() >= capture.ValidUntilUnixMS || ctx.Err() != nil {
 		return zero, ErrRuntimeEnhancementBinding
 	}
+	return binding, nil
+}
+
+// The same per-record authorization is used by both single and whole-set
+// issuance. The private parent and child are frozen by the caller. No record
+// may choose a different graph, root, direction or related group.
+func bindEnhancementScope(ctx context.Context, store *stateStore, accepted *runtimeCatalogAccepted, capture RuntimeEnhancementCapture, a enhancementGrantCommittedAnchor, slot model.EnhancementGrantSlot, collectionRevision string) (RuntimeEnhancementBinding, error) {
+	var zero RuntimeEnhancementBinding
+	roots, err := enhancementRuntimeRoots(ctx, capture, *slot.Record)
+	if err != nil {
+		if cancelled := ctx.Err(); cancelled != nil {
+			return zero, cancelled
+		}
+		return zero, err
+	}
+	if !reflect.DeepEqual(roots, a.Roots) {
+		return zero, ErrRuntimeEnhancementBinding
+	}
+	if rule := enhancementScopeRule(slot.Record.Scope); rule != nil {
+		binding, native, err := enhancementReviewRule(store.state, a.ProfileID, accepted, capture, rule.BindingOrdinal)
+		if err != nil || !reflect.DeepEqual(binding, *rule) || enhancementRuntimeNativeRuleSHA256(&native) != a.NativeRuleSHA256 {
+			return zero, ErrRuntimeEnhancementBinding
+		}
+	} else {
+		group, err := enhancementReviewGroup(store.state, a.ProfileID, capture, slot.Record.Scope.Group.Name)
+		if err != nil || enhancementGroupBinding(slot.Record.Scope.Group.Name, group) != *slot.Record.Scope.Group {
+			return zero, ErrRuntimeEnhancementBinding
+		}
+	}
+	for _, expected := range slot.Record.Permissions.OtherGroups {
+		group, err := enhancementReviewGroup(store.state, a.ProfileID, capture, expected.Name)
+		if err != nil || enhancementGroupBinding(expected.Name, group) != expected {
+			return zero, ErrRuntimeEnhancementBinding
+		}
+	}
 	r := cloneEnhancementGrantRecord(*slot.Record)
-	return RuntimeEnhancementBinding{ProfileID: req.ProfileID, ProfileContentSHA256: a.ContentSHA256, RecordID: a.RecordID, RecordRevision: a.RecordRevision, RecordSHA256: a.RecordSHA256,
-		CollectionRevision: enhancementGrantCollectionRevision(store.state.EnhancementGrants, store.version.Lineage), SlotRevision: a.SlotRevision,
+	return RuntimeEnhancementBinding{ProfileID: a.ProfileID, ProfileContentSHA256: a.ContentSHA256, RecordID: a.RecordID, RecordRevision: a.RecordRevision, RecordSHA256: a.RecordSHA256,
+		CollectionRevision: collectionRevision, SlotRevision: a.SlotRevision,
 		ScopeSHA256: a.ScopeSHA256, ConfigurationRevision: a.ConfigurationRevision, CatalogIdentitySHA256: a.CatalogIdentitySHA256,
 		Publication: a.Publication, CatalogCaptureID: capture.CatalogCaptureID, CaptureID: capture.CaptureID,
 		IssuedAtUnixMS: capture.IssuedAtUnixMS, ValidUntilUnixMS: capture.ValidUntilUnixMS, Scope: r.Scope, Permissions: r.Permissions,
@@ -740,4 +764,10 @@ func validateRuntimeEnhancementBindingCapture(ctx context.Context, source Runtim
 		return exact.ValidateRuntimeEnhancementCaptureBinding(ctx, capture)
 	}
 	return reader.ValidateRuntimeEnhancementCapture(ctx, capture.CaptureID, capture.CatalogCaptureID, capture.Publication)
+}
+
+func retireEnhancementAnchorLocked(store *stateStore, id string) {
+	authorityMutation := beginRuntimeEnhancementAuthorityMutationLocked(store)
+	defer endRuntimeEnhancementAuthorityMutationLocked(store, authorityMutation)
+	delete(store.enhancementGrantCommitted, id)
 }

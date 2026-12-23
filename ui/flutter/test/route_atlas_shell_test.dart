@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -19,6 +20,7 @@ import 'package:netpilot/design/atlas_viewport.dart';
 import 'package:netpilot/diagnostics/runtime_session_scope.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_screen.dart';
+import 'package:netpilot/home/home_initial_read.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/throughput_sparkline.dart';
@@ -51,6 +53,9 @@ const _views = {
 class _Host extends MockNetPilotControlV1Client {
   _Host() : super(hostBinding: testControlV1HostBinding());
 
+  Completer<void>? initialProfiles;
+  Completer<void>? initialTunnel;
+
   @override
   final TargetEvidenceFixtureClient targetEvidenceClient =
       TargetEvidenceFixtureClient();
@@ -67,6 +72,7 @@ class _Host extends MockNetPilotControlV1Client {
   Future<ProfileListView> listProfiles({
     CoreStateVersionView? minimumStateVersion,
   }) async {
+    if (initialProfiles case final gate?) await gate.future;
     final catalog =
         await super.listProfiles(minimumStateVersion: minimumStateVersion);
     final saved = catalog.profiles.single;
@@ -115,15 +121,20 @@ class _Host extends MockNetPilotControlV1Client {
 // The mock host normally reports a 1.2 second session. Supply the elapsed
 // sample used in the design while retaining its exact owner and readiness.
 class _PreviewBridge extends NetPilotBridge {
-  _PreviewBridge(_Host host)
+  _PreviewBridge(this.host, {required this.beforeFirstSelection})
       : super(controlV1Client: host, inlineProfileSourceName: 'test-inline');
+  final _Host host;
+  final bool beforeFirstSelection;
 
   @override
   Future<TunnelStatusView> tunnelStatus() async {
+    if (host.initialTunnel case final gate?) await gate.future;
     final value = await super.tunnelStatus();
     if (value.lifecycle.state != TunnelLifecycleStateView.running) return value;
     final runtime = value.runtime;
-    const elapsed = Duration(hours: 1, minutes: 28, seconds: 36);
+    final elapsed = beforeFirstSelection
+        ? const Duration(seconds: 57)
+        : const Duration(hours: 1, minutes: 28, seconds: 36);
     return TunnelStatusView(
       lifecycle: value.lifecycle,
       runtime: TunnelRuntimeView.withEvents(
@@ -167,6 +178,28 @@ class _AtlasController extends HomeController {
     ('resolver.msg.xiaomi.net', '香港 Hysteria2', 1153434, 88290099, 3),
     ('telegram.org', 'DIRECT', 1229, 0, 1),
   ];
+  // The old connection sheet hid individual targets behind four group
+  // counts. Exercise that first minute with 17 destinations, 20 sockets and
+  // no reroutes. All routing data here belongs solely to this fixture.
+  static const firstMinute = [
+    ('youtube.com', '香港 01', 5718, 91043, 2),
+    ('google.com', '香港 01', 5290, 32768, 2),
+    ('telegram.org', '香港 01', 1206, 8192, 2),
+    ('developer.android.com', '香港 01', 1339, 65536, 1),
+    ('accounts.example', '香港 01', 1024, 19382, 1),
+    ('openai.com', '香港 01', 5200, 125137, 1),
+    ('notes.example', '香港 01', 768, 9216, 1),
+    ('files.example', '香港 01', 992, 12831, 1),
+    ('media.example', '香港 01', 6012, 154921, 1),
+    ('cdn.example', '香港 01', 1209, 16582, 1),
+    ('images.example', '香港 01', 823, 9855, 1),
+    ('app.example', '香港 01', 811, 12422, 1),
+    ('assets.example', '香港 01', 963, 242365, 1),
+    ('weixin.qq.com', 'DIRECT', 2483, 15123, 1),
+    ('bilibili.com', 'DIRECT', 7992, 761283, 1),
+    ('1.1.1.1', 'DIRECT', 505, 2455, 1),
+    ('tracking.miui.com', 'DIRECT', 1229, 6400, 1),
+  ];
   late final activeCount = routes.fold(0, (n, route) => n + route.$5);
   static String protocol(String host) => host == 'bilibili.com' ? 'udp' : 'tcp';
 
@@ -201,10 +234,15 @@ class _AtlasController extends HomeController {
           rule: direct ? 'GEOSITE,CN' : 'MATCH',
           outbound: exit,
           outboundType: direct ? 'direct' : 'proxy',
-          chain: [if (!direct) exit],
+          chain: [
+            if (!direct) exit,
+            if (!direct && identical(routes, firstMinute)) '自动选择'
+          ],
           uploadBytes: socket == 0 ? upload - (count - 1) : 1,
           downloadBytes: socket == 0 ? download - 1024 * (count - 1) : 1024,
-          createdAt: _sampleUnixSeconds - 90 - rows.length,
+          createdAt: _sampleUnixSeconds -
+              (identical(routes, firstMinute) ? 20 : 90) -
+              rows.length,
           observedAt: _sampleUnixSeconds - rows.length,
           closedAt: 0,
           suspect: download == 0,
@@ -324,6 +362,18 @@ Future<void> _capture(WidgetTester tester, String device, String scene) async {
 void main() {
   setUpAll(loadProductTestFonts);
   for (final entry in _views.entries) {
+    testWidgets(
+        'Expand map in the first minute opens the current atlas on ${entry.key}',
+        (tester) async {
+      final shadows = debugDisableShadows;
+      try {
+        debugDisableShadows = false;
+        await _exerciseHome(tester, entry, firstMinute: true);
+      } finally {
+        debugDisableShadows = shadows;
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
     testWidgets('Chinese HomeScreen displays observed paths on ${entry.key}',
         (tester) async {
       final shadows = debugDisableShadows;
@@ -338,8 +388,8 @@ void main() {
   }
 }
 
-Future<void> _exerciseHome(
-    WidgetTester tester, MapEntry<String, Size> entry) async {
+Future<void> _exerciseHome(WidgetTester tester, MapEntry<String, Size> entry,
+    {bool firstMinute = false}) async {
   void resize(Size size) {
     tester.view.physicalSize = size;
     final insets = FakeViewPadding(top: size.width < 600 ? 34 : 30, bottom: 15);
@@ -354,10 +404,13 @@ Future<void> _exerciseHome(
   await precacheReliefBackground(tester);
   MockBridge.reset();
   final host = _Host();
-  final bridge = _PreviewBridge(host);
+  final bridge = _PreviewBridge(host, beforeFirstSelection: firstMinute);
   final passport = entry.key.startsWith('passport_');
-  final routes =
-      passport ? _AtlasController.busyExit : _AtlasController.balanced;
+  final routes = firstMinute
+      ? _AtlasController.firstMinute
+      : passport
+          ? _AtlasController.busyExit
+          : _AtlasController.balanced;
   final preferredExit = routes.first.$2;
   final saved = await bridge.saveProfile(
     [
@@ -375,13 +428,17 @@ Future<void> _exerciseHome(
       '  - name: 自动选择',
       '    type: select',
       '    proxies: [$preferredExit, 东京 02, SG 03, DE 04]',
-      '    default-selected: 东京 02',
+      firstMinute
+          ? '    default-selected: $preferredExit'
+          : '    default-selected: 东京 02',
       'rules:',
       '  - MATCH,自动选择',
     ].join('\n'),
     sourceName: '日常网络.yaml',
   );
   MockBridge.startTunnelSnapshot(saved.profileId);
+  host.initialProfiles = Completer<void>();
+  host.initialTunnel = Completer<void>();
   final controller = _AtlasController(bridge: bridge, routes: routes);
   await tester.pumpWidget(
     AppStringsScope(
@@ -404,7 +461,54 @@ Future<void> _exerciseHome(
       ),
     ),
   );
+  // Hold the two independent host reads across the first frame. Neither
+  // an empty import prompt nor a false "cannot read" failure should flash.
+  try {
+    for (var frame = 0; frame < 2; frame++) {
+      if (frame != 0) await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(HomeInitialRead), findsOneWidget);
+      expect(find.text('正在读取配置和 VPN 状态'), findsOneWidget);
+      for (final stale in [
+        '暂时无法读取 VPN 状态',
+        '重新检查状态',
+        '正在读取操作记录',
+        'VPN 已连接',
+        '尚未连接',
+        '断开'
+      ]) {
+        expect(find.text(stale), findsNothing);
+      }
+      expect(find.byType(AccessPathCircuit), findsNothing);
+    }
+    if (!firstMinute) await _capture(tester, entry.key, 'initial');
+    // If the system reports a live session first, disconnect must be
+    // available immediately, even while the profile is still unavailable.
+    if (entry.key == 'slab' || entry.key == 'passport_landscape') {
+      host.initialTunnel!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(controller.state.tunnelAuthorityReady, isTrue);
+      expect(find.byType(HomeInitialRead), findsNothing);
+      expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
+          findsOneWidget);
+    } else if (entry.key == 'outer' || entry.key == 'book') {
+      host.initialProfiles!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(controller.state.profile, isNotNull);
+      expect(find.text('正在确认 VPN 状态'), findsOneWidget);
+      expect(find.text('暂时无法读取 VPN 状态'), findsNothing);
+      expect(find.text('重新检查状态'), findsNothing);
+    }
+  } finally {
+    for (final gate in [host.initialTunnel!, host.initialProfiles!]) {
+      if (!gate.isCompleted) gate.complete();
+    }
+    host.initialProfiles = null;
+    host.initialTunnel = null;
+  }
   await tester.pumpAndSettle();
+  expect(find.byType(HomeInitialRead), findsNothing);
   for (var i = 1; i < _AtlasController._rates.length; i++) {
     await tester.pump(const Duration(seconds: 2));
   }
@@ -462,7 +566,7 @@ Future<void> _exerciseHome(
   expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
       findsOneWidget);
   expect(find.text('VPN 已连接'), findsOneWidget);
-  expect(find.text('01:28:36'), findsOneWidget);
+  expect(find.text(firstMinute ? '00:00:57' : '01:28:36'), findsOneWidget);
   final details = find.bySemanticsIdentifier('netpilot.home.status.explain');
   final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
   final tools = find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier);
@@ -483,6 +587,62 @@ Future<void> _exerciseHome(
   expect(find.byType(ThroughputSparkline), findsOneWidget);
   expect(circuit, findsOneWidget);
   expect(map().horizontal, entry.value.aspectRatio > 1);
+  if (firstMinute) {
+    expect(controller.activeCount, 20);
+    final action = find.text('展开线路图');
+    expect(action, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(action), alignment: .55);
+    await tester.pumpAndSettle();
+    expect(action.hitTestable(), findsOneWidget);
+    final origin = tester.getCenter(action).dy;
+    final group = find.byKey(const ValueKey('group:自动选择'));
+    final activeNode = find.byKey(ValueKey('proxy:$preferredExit'));
+    expect(group, findsOneWidget);
+    expect(activeNode, findsOneWidget);
+    expect(tester.getTopLeft(activeNode).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(group).dy));
+    await _capture(tester, entry.key, 'expand');
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final fullscreen = find.byKey(const Key('atlas-fullscreen'));
+    expect(fullscreen, findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(AccessPathMap), findsNothing);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(find.byType(AccessPathCircuit), findsOneWidget);
+    expect(map().paths.map((p) => p.relay).toSet(),
+        containsAll(['直连', preferredExit]));
+    expect(map().paths.map((p) => p.destination), everyElement(isNotEmpty));
+    await _capture(tester, entry.key, 'first');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(fullscreen, findsNothing);
+    expect(action.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(action).dy, closeTo(origin, 1),
+        reason:
+            'Back without changing the map must preserve the original scroll position');
+
+    // A deliberate change on another page returns to that destination,
+    // even if it was not part of the compact overview.
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final next = find.byTooltip('下一页');
+    expect(next.hitTestable(), findsOneWidget);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    final target = map().paths.first.destination;
+    await tester.tap(find.byKey(const ValueKey(('circuit-target', 0))));
+    await tester.pumpAndSettle();
+    expect(map().selectedIndex, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(fullscreen, findsNothing);
+    expect(map().selectedIndex, isNotNull);
+    expect(map().paths[map().selectedIndex!].destination, target);
+    expect(circuit.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    return;
+  }
   expect(map().paths.map((p) => p.destination),
       routes.map((route) => '${route.$1}:443'));
   expect(map().paths.map((p) => p.relay),
@@ -566,7 +726,7 @@ Future<void> _exerciseHome(
       expect(decisions.hitTestable(), findsOneWidget);
       await tester.tap(decisions);
       await tester.pumpAndSettle();
-      expect(find.textContaining('已为 2 条连接改选线路'), findsOneWidget);
+      expect(find.text('本次累计改选 2 条连接'), findsOneWidget);
       expect(find.text('东京 02 → $preferredExit'), findsWidgets);
       await _capture(tester, entry.key, 'decisions');
       await tester.binding.handlePopRoute();
@@ -658,7 +818,38 @@ Future<void> _exerciseMap(
   await tester.tap(find.byKey(const Key('route-clear')).hitTestable());
   await tester.pumpAndSettle();
   expect(map().selectedIndex, isNull);
+  for (final label in ['查看节点列表', '查看连接列表']) {
+    final target = find.byTooltip(label);
+    expect(target.hitTestable(), findsOneWidget);
+    final size = tester.getSize(target);
+    expect(size.height, greaterThanOrEqualTo(48), reason: label);
+    expect(size.width, greaterThanOrEqualTo(48), reason: label);
+  }
   await _capture(tester, entry.key, 'full');
+  if (entry.key == 'slab') {
+    // Resize while the real, connected screen owns the route. The tools
+    // still work even when a split window cannot fit two labelled buttons.
+    resize(const Size(300, 630));
+    await tester.pumpAndSettle();
+    final tools = find.byTooltip('线路图工具');
+    final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+    expect(tools.hitTestable(), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(tester.getRect(tools).overlaps(tester.getRect(stop)), isFalse);
+    for (final label in ['节点', '连接列表']) {
+      await tester.tap(tools);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('atlas-fullscreen')), findsOneWidget);
+    }
+    resize(entry.value);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('查看连接列表').hitTestable(), findsOneWidget);
+  }
   await tester.binding.handlePopRoute();
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('atlas-fullscreen')), findsNothing);

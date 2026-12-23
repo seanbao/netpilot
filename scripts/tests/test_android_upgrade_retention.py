@@ -154,6 +154,24 @@ class AndroidUpgradeRetentionTest(unittest.TestCase):
         self.assertNotIn(PRIVATE_VALUE, str(caught.exception))
         self.assertNotIn("never-export-this", str(caught.exception))
 
+    def test_startup_check_default_and_opt_out_retention(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            create_snapshot(root)
+            before = evidence(root)
+            host = root / "no_backup" / "netpilot-platform-state-v1.db"
+            with sqlite3.connect(host) as db:
+                db.execute("ALTER TABLE platform_preferences ADD COLUMN startup_self_test_disabled INTEGER NOT NULL DEFAULT 0")
+                db.execute("PRAGMA user_version=14")
+            enabled = evidence(root)
+            self.assertEqual(before["preferences_sha256"], enabled["preferences_sha256"])
+            with sqlite3.connect(host) as db:
+                db.execute("UPDATE platform_preferences SET startup_self_test_disabled=1")
+            disabled = evidence(root)
+            self.assertNotEqual(enabled["preferences_sha256"], disabled["preferences_sha256"])
+            with self.assertRaises(RetentionError):
+                verify_runtime_retention(disabled, enabled, "old")
+
     def test_same_apk_runtime_retention_does_not_prove_upgrade(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -1497,6 +1515,16 @@ class OwnedOwnerCycleOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
+                    (V.HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
+                    (V.HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),
+                    (V.HistoricalPreHandshakeProtocol, historical / "pre-background-handshake-f83f.schema.pb"),
+                    (V.HistoricalPreRaceSkipProtocol, historical / "pre-race-skip-f9c3.schema.pb"),
+                    (V.HistoricalPreDirectFamilyProtocol, historical / "pre-direct-family-c938.schema.pb"),
+                    (V.HistoricalPreSelectionDetailProtocol, historical / "pre-selection-detail-d71f.schema.pb"),
+                    (V.HistoricalPreMonitorBatchProtocol, historical / "pre-monitor-batch-3677.schema.pb"),
+                    (V.HistoricalPreTLSRaceProtocol, historical / "pre-tls-race-a7de.schema.pb"),
+                    (V.HistoricalPreLiveSelectorsProtocol, historical / "pre-live-selectors-25f7.schema.pb"),
                     (V.HistoricalPreSelectorOverridesProtocol, historical / "pre-selector-overrides-fa17.schema.pb"),
                     (V.HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),
                     (V.HistoricalPreTrustedLANSubscriptionProtocol, historical / "pre-trusted-lan-subscription-75b9.schema.pb"),
@@ -1703,6 +1731,16 @@ class OwnedIdentityOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
+                    (V.HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
+                    (V.HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),
+                    (V.HistoricalPreHandshakeProtocol, historical / "pre-background-handshake-f83f.schema.pb"),
+                    (V.HistoricalPreRaceSkipProtocol, historical / "pre-race-skip-f9c3.schema.pb"),
+                    (V.HistoricalPreDirectFamilyProtocol, historical / "pre-direct-family-c938.schema.pb"),
+                    (V.HistoricalPreSelectionDetailProtocol, historical / "pre-selection-detail-d71f.schema.pb"),
+                    (V.HistoricalPreMonitorBatchProtocol, historical / "pre-monitor-batch-3677.schema.pb"),
+                    (V.HistoricalPreTLSRaceProtocol, historical / "pre-tls-race-a7de.schema.pb"),
+                    (V.HistoricalPreLiveSelectorsProtocol, historical / "pre-live-selectors-25f7.schema.pb"),
                     (V.HistoricalPreSelectorOverridesProtocol, historical / "pre-selector-overrides-fa17.schema.pb"),
                     (V.HistoricalPreRouteSourceProtocol, historical / "pre-route-source-574d.schema.pb"),
                     (V.HistoricalPreTrustedLANSubscriptionProtocol, historical / "pre-trusted-lan-subscription-75b9.schema.pb"),

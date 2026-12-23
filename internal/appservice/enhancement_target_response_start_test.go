@@ -15,6 +15,11 @@ type responseStartTestWitness struct {
 	*enhancementLearningTestWitness
 	timing RuntimeEnhancementResponseStartTiming
 	valid  bool
+	ticket *RuntimeEnhancementTargetSelectionTicket
+}
+
+func (w *responseStartTestWitness) TargetTCPSelectionTicket() *RuntimeEnhancementTargetSelectionTicket {
+	return w.ticket
 }
 
 func (w *responseStartTestWitness) ResponseStartTiming() (RuntimeEnhancementResponseStartTiming, bool) {

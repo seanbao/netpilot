@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,6 +91,9 @@ func validateRuntimeEvidenceOwner(
 	if !runtimeEvidenceSHA256Pattern.MatchString(artifact.ConfigSHA256) {
 		return fmt.Errorf("%w: tunnel artifact hash is invalid", ErrRuntimeEvidenceProvenance)
 	}
+	if artifact.RoutingPolicySHA256 != "" && !validPayloadFingerprint(artifact.RoutingPolicySHA256) {
+		return fmt.Errorf("%w: routing policy hash is invalid", ErrRuntimeEvidenceProvenance)
+	}
 	if err := artifact.SourceStateVersion.ValidateCommitted(); err != nil {
 		return fmt.Errorf("%w: tunnel artifact source version: %v", ErrRuntimeEvidenceProvenance, err)
 	}
@@ -131,6 +135,50 @@ func cloneRuntimeEvidenceProvenance(
 	return &cloned
 }
 
+// A single scan can include many observations from the same producer. Keep
+// the full owner once per scan, including the routing policy and generation.
+// Slot zero is reserved for legacy rows without provenance. Slots never leave
+// the scan or replace the durable, self-contained record key.
+type observationIdentities struct {
+	last   model.RuntimeEvidenceProvenance
+	slot   int
+	owners map[model.RuntimeEvidenceProvenance]int
+}
+
+type observationKey struct {
+	id    string
+	owner int
+}
+
+func (s *observationIdentities) key(row *model.RuntimeObservation) observationKey {
+	p := row.Provenance
+	if p == nil {
+		return observationKey{id: row.ID}
+	}
+	if s.slot == 0 {
+		s.last, s.slot = *p, 1
+	} else if s.last != *p {
+		if s.owners == nil {
+			s.owners = map[model.RuntimeEvidenceProvenance]int{s.last: s.slot}
+		}
+		s.last, s.slot = *p, s.owners[*p]
+		if s.slot == 0 {
+			s.slot = len(s.owners) + 1
+			s.owners[*p] = s.slot
+		}
+	}
+	return observationKey{id: row.ID, owner: s.slot}
+}
+
+// The same owner component is used in the live index and the SQLite keys.
+// Leave the original byte sequence intact for historical unbound artifacts.
+func runtimeEvidenceArtifactKey(artifact model.RuntimeEvidenceTunnelArtifact) string {
+	if artifact.RoutingPolicySHA256 == "" {
+		return artifact.ConfigSHA256
+	}
+	return artifact.ConfigSHA256 + "\x00" + artifact.RoutingPolicySHA256
+}
+
 func runtimeEvidenceIdentityKey(
 	provenance *model.RuntimeEvidenceProvenance,
 	itemID string,
@@ -145,7 +193,7 @@ func runtimeEvidenceIdentityKey(
 			fmt.Sprintf("%d", provenance.TunnelSession.Generation),
 			fmt.Sprintf("%d", provenance.TunnelSession.Revision),
 			fmt.Sprintf("%d", provenance.TunnelSession.UpdatedUnixMS),
-			provenance.TunnelArtifact.ConfigSHA256,
+			runtimeEvidenceArtifactKey(provenance.TunnelArtifact),
 			provenance.TunnelArtifact.SourceStateVersion.Lineage,
 			fmt.Sprintf("%d", provenance.TunnelArtifact.SourceStateVersion.Generation),
 			fmt.Sprintf("%t", provenance.TunnelArtifact.SmartRouting),
@@ -433,15 +481,18 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	ignoredCount := 0
 	duplicateCount := 0
 	historyChanged := false
+	// All items must have this exact producer. Build the existing key
+	// prefix once. Normalization detaches the provenance for each row.
+	prefix := runtimeEvidenceIdentityKey(provenance, "")
 	for _, observation := range req.Observations {
 		if !validRuntimeEvidenceID(observation.ID) {
 			ignoredCount++
 			continue
 		}
-		observation.Provenance = cloneRuntimeEvidenceProvenance(provenance)
-		evidenceKey := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
-		livePrevious, exists := live[evidenceKey]
-		previous := livePrevious.observation
+		observation.Provenance = provenance
+		evidenceKey := prefix + observation.ID
+		livePrevious, inProcess := live[evidenceKey]
+		previous, exists := livePrevious.observation, inProcess
 		if !exists {
 			previous, exists = history.lookup(evidenceKey)
 		}
@@ -451,7 +502,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 			continue
 		}
 		if normalized.State != "closed" {
-			if current, exists := live[evidenceKey]; exists && reflect.DeepEqual(current.observation, normalized) {
+			if inProcess && sameRuntimeObservation(&livePrevious.observation, &normalized) {
 				duplicateCount++
 				continue
 			}
@@ -460,9 +511,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 			continue
 		}
 
-		processPrevious, hadProcessObservation := live[evidenceKey]
-		processChanged := !hadProcessObservation ||
-			!reflect.DeepEqual(processPrevious.observation, normalized)
+		processChanged := !inProcess || !sameRuntimeObservation(&livePrevious.observation, &normalized)
 		if processChanged {
 			live[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
 		}
@@ -472,7 +521,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		// governed only by the logging policy, even when an upstream keyed buffer
 		// coalesced away the active event and Core first observes the close.
 		if shouldRetainRuntimeObservationHistory(logLevel, normalized) {
-			if !wasStored || !reflect.DeepEqual(stored, normalized) {
+			if !wasStored || !sameRuntimeObservation(&stored, &normalized) {
 				history.upsertRuntimeObservation(evidenceKey, normalized)
 				historyChanged = true
 				durableChanged = true
@@ -600,6 +649,35 @@ func runtimeConfigRequestForReport(profileID string, maxObservations int, maxMet
 	}
 }
 
+// Used by both in-memory deduplication and the SQLite delta. Keep the
+// distinction between an absent collection and an explicitly empty one.
+// Check counters and lifecycle first: they change most often on a live row.
+func sameRuntimeObservation(a, b *model.RuntimeObservation) bool {
+	if a.DownloadBytes != b.DownloadBytes || a.UploadBytes != b.UploadBytes || a.ObservedAt != b.ObservedAt ||
+		a.State != b.State || a.ClosedAt != b.ClosedAt || a.CreatedAt != b.CreatedAt ||
+		a.ID != b.ID || a.ProfileID != b.ProfileID || a.Network != b.Network || a.Host != b.Host ||
+		a.Destination != b.Destination || a.Rule != b.Rule || a.Outbound != b.Outbound || a.OutboundType != b.OutboundType ||
+		a.Suspect != b.Suspect || a.Reason != b.Reason || a.RouteSource != b.RouteSource ||
+		a.RouteOriginalAdapter != b.RouteOriginalAdapter || a.RouteOriginalLeaf != b.RouteOriginalLeaf ||
+		a.RouteChangeReason != b.RouteChangeReason || a.RouteGrantSHA256 != b.RouteGrantSHA256 ||
+		a.RouteSelectionBasis != b.RouteSelectionBasis || a.RouteCandidateCount != b.RouteCandidateCount ||
+		a.RouteDirectCandidate != b.RouteDirectCandidate || a.RouteDirectRaced != b.RouteDirectRaced ||
+		a.RouteServerHelloUS != b.RouteServerHelloUS || a.RouteDirectMissingIPVersion != b.RouteDirectMissingIPVersion ||
+		a.RouteTLSRaceSkip != b.RouteTLSRaceSkip || a.RouteSelectionDetail != b.RouteSelectionDetail ||
+		a.RoutePriorDeliveryGapMS != b.RoutePriorDeliveryGapMS {
+		return false
+	}
+	if a.Provenance != b.Provenance && (a.Provenance == nil || b.Provenance == nil || *a.Provenance != *b.Provenance) {
+		return false
+	}
+	if (a.Chain == nil) != (b.Chain == nil) || !slices.Equal(a.Chain, b.Chain) {
+		return false
+	}
+	x, y := a.Transfer, b.Transfer
+	return x == y || x != nil && y != nil && x.NativeOwnerEpoch == y.NativeOwnerEpoch && x.AttemptID == y.AttemptID &&
+		(x.Windows == nil) == (y.Windows == nil) && slices.Equal(x.Windows, y.Windows)
+}
+
 func validRuntimeEvidenceID(value string) bool {
 	return runtimeEvidenceIDPattern.MatchString(value)
 }
@@ -655,6 +733,7 @@ func normalizeRuntimeObservation(
 		strings.TrimSpace(observation.RouteOriginalLeaf) != observation.RouteOriginalLeaf {
 		observation.RouteOriginalLeaf = ""
 	}
+	normalizeRouteReview(&observation)
 	if observation.RouteSource != model.RuntimeRouteSourceNetPilot || observation.RouteOriginalAdapter == "" {
 		observation.RouteChangeReason, observation.RouteGrantSHA256 = "", ""
 	}
@@ -898,6 +977,85 @@ func provisionalNoReply(reason string) bool {
 	switch strings.TrimSpace(reason) {
 	case "active_without_downstream_traffic", "closed_without_downstream_traffic", "closed without downstream traffic", "sustained_without_downstream_traffic":
 		return true
+	}
+	return false
+}
+
+// A malformed diagnostic must neither invalidate an otherwise useful transport
+// record nor imply that a candidate took part in a comparison. The candidate
+// count covers one native window, which contains at most eight entries.
+func normalizeRouteReview(o *model.RuntimeObservation) {
+	valid := o.RouteOriginalAdapter != "" && o.RouteCandidateCount > 0 && o.RouteCandidateCount <= 8
+	switch o.RouteSelectionBasis {
+	case "scoped", "original", "only_eligible", "ranked", "stable", "fallback", "exploration", "transfer", "fixed",
+		"collecting", "trial_ended", "transfer_retained":
+		valid = valid && !o.RouteDirectRaced && o.RouteServerHelloUS == 0
+	case "tls_race":
+		valid = valid && strings.EqualFold(o.Network, "tcp") && o.RouteCandidateCount >= 2 && (!o.RouteDirectRaced || o.RouteDirectCandidate) && o.RouteServerHelloUS <= 120_000_000
+	default:
+		valid = false
+	}
+	// Never preserve arbitrary error text, stale UDP fields, or an explanation
+	// that contradicts a recorded overlapping handshake.
+	switch o.RouteTLSRaceSkip {
+	case "disabled", "no_standby", "serial_plan", "transfer_active", "measured_lead", "unsupported_path", "non_tls",
+		"incomplete", "unsupported_hello", "trailing_data", "primary_ready":
+		if !valid || o.RouteSelectionBasis == "tls_race" || !strings.EqualFold(o.Network, "tcp") {
+			o.RouteTLSRaceSkip = ""
+		}
+	default:
+		o.RouteTLSRaceSkip = ""
+	}
+	if !valid || !compatibleSelectionDetail(o) {
+		o.RouteSelectionDetail = ""
+	}
+	if (o.RouteSelectionDetail != "recent" && o.RouteSelectionDetail != "history" && o.RouteSelectionDetail != "short_pair") || o.RoutePriorDeliveryGapMS > 30_000 {
+		o.RoutePriorDeliveryGapMS = 0
+	}
+	if o.RouteDirectCandidate || !valid || o.RouteDirectMissingIPVersion != 4 && o.RouteDirectMissingIPVersion != 6 {
+		o.RouteDirectMissingIPVersion = 0
+	}
+	if !valid {
+		o.RouteSelectionBasis, o.RouteCandidateCount, o.RouteDirectCandidate, o.RouteDirectRaced, o.RouteServerHelloUS = "", 0, false, false, 0
+	}
+}
+
+// Do not turn an unknown reason, mixed transport or a losing plan into a
+// claim about this connection. A detail is never required to retain a row.
+func compatibleSelectionDetail(o *model.RuntimeObservation) bool {
+	if o.RouteCandidateCount < 2 {
+		return false
+	}
+	tcp, udp := strings.EqualFold(o.Network, "tcp"), strings.EqualFold(o.Network, "udp")
+	basis := o.RouteSelectionBasis
+	normal := basis == "ranked" || basis == "original" || basis == "stable"
+	switch o.RouteSelectionDetail {
+	case "cold":
+		return (tcp || udp) && basis == "original"
+	case "learning":
+		return tcp && basis == "original"
+	case "waiting", "budget", "cooldown", "window":
+		return normal && (tcp || udp)
+	case "batch_wait", "cost_guard":
+		return tcp && normal
+	case "interactive", "segments":
+		return tcp && (basis == "ranked" || basis == "stable")
+	case "history_paused", "history_expired", "history_context":
+		return tcp && basis == "original"
+	case "recent", "history", "short_pair":
+		return tcp && basis == "ranked"
+	case "opening", "discovery", "confirmation", "recheck", "early_review", "service":
+		return tcp && basis == "exploration"
+	case "stalled":
+		return tcp && (basis == "ranked" || basis == "exploration")
+	case "bulk":
+		return tcp && basis == "collecting"
+	case "datagram":
+		return udp && basis == "original"
+	case "quic_trial", "quic_recovery":
+		return udp && basis == "exploration"
+	case "quic_comparison":
+		return udp && normal
 	}
 	return false
 }

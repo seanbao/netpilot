@@ -3,9 +3,11 @@
 package mihomo
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -25,6 +27,12 @@ import (
 
 func TestScopedThreeLeafFairNaturalHTTPSDownloads(t *testing.T) {
 	inScopedDirectNamespaceFor(t, 2*time.Minute, func(t *testing.T) { runFairNaturalHTTPSDownloads(t, 2, fairSteadyDownloads) })
+}
+
+// Same server and rates as the serial three-leaf case. Three simultaneous
+// downloads on proxy-1 together deliver more than the faster single proxy-2.
+func TestScopedConcurrentBaselineHTTPSDownloads(t *testing.T) {
+	inScopedDirectNamespaceFor(t, 2*time.Minute, func(t *testing.T) { runFairNaturalHTTPSDownloads(t, 2, fairConcurrentBaseline) })
 }
 
 func TestScopedSixLeafFairNaturalHTTPSDownloads(t *testing.T) {
@@ -50,6 +58,7 @@ const (
 	fairChangingDirect
 	fairHighVolume
 	fairSuccessor
+	fairConcurrentBaseline
 )
 
 // All routes serve the same complete bytes over a trusted TLS connection. The
@@ -179,7 +188,67 @@ func runFairNaturalHTTPSDownloads(t *testing.T, proxies int, scenario fairDownlo
 	}
 	withdrawn := false
 	var verifiedHighVolumeTrials int
-	for i := 0; i < requests; i++ {
+	openDownload := func(i int) (*C.Metadata, *http.Response, func(), error) {
+		m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: public, DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: uint16(34500 + i)}
+		client, ingress := net.Pipe()
+		done := make(chan struct{})
+		go func() { defer close(done); tunnel.Tunnel.HandleTCPConn(ingress, m) }()
+		if scenario == fairHighVolume {
+			resp, err := openPeerClosedDownload(client, origin.Client(), host, timeout)
+			return m, resp, func() { _ = client.Close(); <-done }, err
+		}
+		tr := origin.Client().Transport.(*http.Transport).Clone()
+		tr.DisableKeepAlives = true
+		tr.DialContext = func(context.Context, string, string) (net.Conn, error) { return client, nil }
+		resp, err := (&http.Client{Transport: tr, Timeout: timeout}).Get("https://" + host + "/fixture")
+		return m, resp, func() {
+			tr.CloseIdleConnections()
+			client.Close()
+			<-done
+		}, err
+	}
+	first := 0
+	if scenario == fairConcurrentBaseline {
+		first, fastest = 3, "proxy-1"
+		results := make(chan error, first)
+		for i := range first {
+			go func() {
+				m, resp, finish, err := openDownload(i)
+				var body []byte
+				if err == nil {
+					body, err = io.ReadAll(resp.Body)
+					resp.Body.Close()
+				}
+				finish()
+				if err == nil && (resp.StatusCode != 200 || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 ||
+					resp.Header.Get("X-Fixture-Leaf") != "proxy-1" || sha256.Sum256(body) != digest || m.RouteScopedExecution == nil) {
+					err = fmt.Errorf("unverified concurrent download %d", i)
+				}
+				results <- err
+			}()
+		}
+		for range first {
+			if err := <-results; err != nil {
+				t.Error(err)
+			}
+		}
+		rows := DrainScopedEnhancementTCPOutcomes(128)
+		for _, row := range rows {
+			x := row.Facts()
+			if x.Kind != "transport_closed" {
+				continue
+			}
+			if len(x.AdapterChain) == 0 || x.AdapterChain[0] != fastest || x.Trial != nil || x.AttemptID == "" || attempts[x.AttemptID] {
+				t.Fatal("unexpected or duplicate baseline")
+			}
+			attempts[x.AttemptID] = true
+			observed[fastest]++
+		}
+		if res, err := learner.Ingest(t.Context(), rows); observed[fastest] != first || err != nil || res.Accepted != len(rows) {
+			t.Fatal("missing parallel observations", observed, res, err)
+		}
+	}
+	for i := first; i < requests; i++ {
 		if scenario == fairSuccessor && i == 9 {
 			// The insufficient previous trial must cross its actual deadline before
 			// any new allocation. Keep the original exploration deadline intact.
@@ -194,14 +263,7 @@ func runFairNaturalHTTPSDownloads(t *testing.T, proxies int, scenario fairDownlo
 			collection, learner = scopedMigrationRefresh(t, f, planning, collection)
 			renewals++
 		}
-		m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: host, DstIP: public, DstPort: 443, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: uint16(34500 + i)}
-		client, ingress := net.Pipe()
-		done := make(chan struct{})
-		go func() { defer close(done); tunnel.Tunnel.HandleTCPConn(ingress, m) }()
-		tr := origin.Client().Transport.(*http.Transport).Clone()
-		tr.DisableKeepAlives = true
-		tr.DialContext = func(context.Context, string, string) (net.Conn, error) { return client, nil }
-		resp, err := (&http.Client{Transport: tr, Timeout: timeout}).Get("https://" + host + "/fixture")
+		m, resp, finish, err := openDownload(i)
 		var body []byte
 		var closed []appservice.RuntimeEnhancementTargetOutcomeWitness
 		if err == nil {
@@ -230,11 +292,11 @@ func runFairNaturalHTTPSDownloads(t *testing.T, proxies int, scenario fairDownlo
 					body, err = io.ReadAll(resp.Body)
 				}
 			}
-			resp.Body.Close()
+			if closeErr := resp.Body.Close(); err == nil && scenario == fairHighVolume {
+				err = closeErr
+			}
 		}
-		tr.CloseIdleConnections()
-		client.Close()
-		<-done
+		finish()
 		if err != nil || resp.StatusCode != 200 || resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || sha256.Sum256(body) != digest || m.RouteScopedExecution == nil {
 			t.Fatalf("request %d: err=%v, bytes=%d, scoped=%t", i+1, err, len(body), m.RouteScopedExecution != nil)
 		}
@@ -395,4 +457,56 @@ func readScopedChangingHTTPSBody(t *testing.T, body io.Reader, learner *appservi
 			return data.Bytes(), closed, err
 		}
 	}
+}
+
+// The high-volume receipt needs a peer EOF. The default HTTP transport
+// closes a non-reusable socket as soon as Content-Length is satisfied,
+// which can preempt the origin's close and correctly disqualify the flow.
+// Own this TLS client through the peer's end of the stream, under the
+// original request deadline. Nothing in the native observer is relaxed.
+func openPeerClosedDownload(client net.Conn, httpClient *http.Client, host string, timeout time.Duration) (*http.Response, error) {
+	if err := client.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, err
+	}
+	config := httpClient.Transport.(*http.Transport).TLSClientConfig.Clone()
+	config.ServerName = host
+	conn := tls.Client(client, config)
+	req, err := http.NewRequest(http.MethodGet, "https://"+host+"/fixture", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Close = true
+	if err = req.Write(conn); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		return nil, err
+	}
+	state := conn.ConnectionState()
+	resp.TLS = &state
+	resp.Body = &peerClosedDownload{ReadCloser: resp.Body, reader: reader, wire: client}
+	return resp, nil
+}
+
+type peerClosedDownload struct {
+	io.ReadCloser
+	reader *bufio.Reader
+	wire   net.Conn
+}
+
+func (b *peerClosedDownload) Close() error {
+	if err := b.ReadCloser.Close(); err != nil {
+		return err
+	}
+	// TLS close_notify may precede the socket EOF. Reject both trailing
+	// plaintext and extra bytes after the final record.
+	var one [1]byte
+	for _, r := range []io.Reader{b.reader, b.wire} {
+		if n, err := r.Read(one[:]); n != 0 || err != io.EOF {
+			return fmt.Errorf("expected peer EOF, read %d: %v", n, err)
+		}
+	}
+	return nil
 }

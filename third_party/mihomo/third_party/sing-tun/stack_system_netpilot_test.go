@@ -140,7 +140,7 @@ func TestNetpilotSystemAcceptClosesUnknownSessions(t *testing.T) {
 	var handlerCalls atomic.Int32
 	system := &System{
 		ctx: context.Background(), logger: logger.NOP(),
-		tcpNat: &TCPNat{portMap: make(map[uint16]*TCPSession)},
+		inet4NextAddress: netip.MustParseAddr("127.0.0.1"), tcpNat: &TCPNat{},
 		handler: netpilotAcceptedHandler{connection: func(context.Context, net.Conn, M.Metadata) error {
 			handlerCalls.Add(1)
 			return errors.New("unknown session must not be handed off")
@@ -170,9 +170,7 @@ func TestNetpilotSystemAcceptKeepsKnownSessionUntilHandlerReturns(t *testing.T) 
 			release := make(chan struct{})
 			system := &System{
 				ctx: ctx, logger: logger.NOP(),
-				tcpNat: &TCPNat{portMap: map[uint16]*TCPSession{12001: {
-					Source: source, Destination: destination, LastActive: time.Now(),
-				}}},
+				inet4NextAddress: netip.MustParseAddr("127.0.0.1"), tcpNat: &TCPNat{timeout: time.Minute, portIndex: 12001},
 				handler: netpilotAcceptedHandler{connection: func(actualContext context.Context, actual net.Conn, metadata M.Metadata) error {
 					if actualContext != ctx || actual != conn || metadata.Source != M.SocksaddrFromNetIP(source) || metadata.Destination != M.SocksaddrFromNetIP(destination) {
 						t.Error("accepted connection, context or NAT endpoints changed during handoff")
@@ -182,6 +180,9 @@ func TestNetpilotSystemAcceptKeepsKnownSessionUntilHandlerReturns(t *testing.T) 
 					return handlerError
 				}},
 			}
+			if system.tcpNat.Lookup(source, destination) != 12001 {
+				t.Fatal("fixture port mismatch")
+			}
 			listener := &netpilotAcceptedListener{connections: []net.Conn{conn}, acceptError: errors.New("accept stopped")}
 			system.acceptLoop(listener)
 			select {
@@ -189,6 +190,15 @@ func TestNetpilotSystemAcceptKeepsKnownSessionUntilHandlerReturns(t *testing.T) 
 			case <-time.After(time.Second):
 				close(release)
 				t.Fatal("known accepted connection was not handed off")
+			}
+			session := system.tcpNat.session(12001)
+			session.Lock()
+			session.LastActive = time.Now().Add(-time.Hour)
+			session.Unlock()
+			system.tcpNat.checkTimeout()
+			if system.tcpNat.LookupBack(12001) != session {
+				close(release)
+				t.Fatal("active socket lost its NAT association")
 			}
 			if conn.closeCount.Load() != 0 {
 				close(release)
@@ -209,5 +219,20 @@ func TestNetpilotSystemAcceptKeepsKnownSessionUntilHandlerReturns(t *testing.T) 
 			}
 			netpilotAssertAcceptedSocketClosed(t, conn, peer, raw)
 		})
+	}
+}
+
+func TestNetpilotSystemAcceptRejectsUnrelatedPeerWithKnownPort(t *testing.T) {
+	s := netpilotPacketStack(t)
+	port := s.tcpNat.Lookup(netip.MustParseAddrPort("192.0.2.1:51000"), netip.MustParseAddrPort("198.51.100.1:443"))
+	conn, peer, raw := netpilotAcceptedSocketPair(t, port)
+	s.handler = netpilotAcceptedHandler{connection: func(context.Context, net.Conn, M.Metadata) error {
+		t.Error("unrelated peer inherited a valid port")
+		return nil
+	}}
+	s.acceptLoop(&netpilotAcceptedListener{connections: []net.Conn{conn}, acceptError: net.ErrClosed})
+	netpilotAssertAcceptedSocketClosed(t, conn, peer, raw)
+	if s.tcpNat.session(port).handlers.Load() != 0 {
+		t.Fatal("wrong peer pinned an existing session")
 	}
 }

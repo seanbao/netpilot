@@ -234,3 +234,66 @@ func BenchmarkSQLiteRuntimeObservationReconcile1000(b *testing.B) {
 		})
 	}
 }
+
+// The authorizer runs when SQLite compiles each statement. The number of
+// preparations must not grow with a burst, nor can a later transaction use
+// the preceding transaction's statements. Check both reconciliation paths.
+func TestSQLiteObservationBatchPreparesOncePerOperation(t *testing.T) {
+	_, profileID, version, owner, now := runtimeObservationPageFixture(t)
+	all := runtimeObservationPageRecords(owner, now, 48)
+	previous := all[:32]
+	store, err := newSQLiteRuntimeHistoryStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ref := mustRuntimeHistoryReferenceForTest(t)
+	if err := store.Initialize(ref, observationTestSnapshot(profileID, previous), version); err != nil {
+		t.Fatal(err)
+	}
+	var inserts, updates, deletes int
+	conn, err := store.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.Raw(func(c any) error {
+		return c.(driver.Conn).Raw().SetAuthorizer(func(op sqlite3.AuthorizerActionCode, table, column, _, _ string) sqlite3.AuthorizerReturnCode {
+			if table == "runtime_history_observations" {
+				switch op {
+				case sqlite3.AUTH_INSERT:
+					inserts++
+				case sqlite3.AUTH_UPDATE:
+					if column == "payload" {
+						updates++
+					}
+				case sqlite3.AUTH_DELETE:
+					deletes++
+				}
+			}
+			return sqlite3.AUTH_OK
+		})
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, indexed := range []bool{true, false} {
+		inserts, updates, deletes = 0, 0, 0
+		next := cloneStateSlice(all[8*(i+1) : 8*(i+1)+32])
+		for j := range next {
+			next[j].DownloadBytes += int64(i + 1)
+		}
+		version.Generation++
+		if err := store.Commit(ref, observationTestDelta(profileID, next, previous, indexed), version); err != nil {
+			t.Fatal(err)
+		}
+		if inserts != 1 || updates != 1 || deletes != 1 {
+			t.Errorf("indexed=%t prepared insert/update/delete = %d/%d/%d", indexed, inserts, updates, deletes)
+		}
+		loaded, got, err := store.Load(ref)
+		if err != nil || got != version || !reflect.DeepEqual(loaded, observationTestSnapshot(profileID, next)) {
+			t.Fatalf("indexed=%t history changed after batch, version=%v err=%v", indexed, got, err)
+		}
+		previous = next
+	}
+}

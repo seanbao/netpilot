@@ -146,6 +146,7 @@ func (db *sqliteCoreStateStore) observeSpeedPriorClock(clock func() time.Time) (
 		}
 		s.mu.Unlock()
 		s.view.Store(speedPriorsThrough(s.view.Load(), now))
+		db.dropFutureInteractions(now)
 	}
 	s.clock = now
 	view, reset := s.view.Load(), s.reset
@@ -205,6 +206,9 @@ func applySpeedPriorClockReset(tx *sql.Tx, reset *speedPriorClockReset) error {
 		return nil
 	}
 	if _, err := tx.Exec("DELETE FROM core_speed_prior WHERE observed_ms > ?", reset.cutoff); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM core_interaction_prior WHERE observed_ms > ?", reset.cutoff); err != nil {
 		return err
 	}
 	_, err := tx.Exec("UPDATE core_speed_prior SET last_used_ms = ? WHERE last_used_ms > ?", reset.cutoff, reset.cutoff)
@@ -521,16 +525,16 @@ func deleteContradictedSpeedPriors(tx *sql.Tx, before, after *runtimeEnhancement
 	return changed, nil
 }
 
-func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after stateFile, lineage string) (*speedPriorView, error) {
+func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after stateFile, lineage string, interactions *interactionChanges) (*speedPriorView, error) {
 	view := s.priors.view.Load()
-	if view != nil && len(view.rows) == 0 {
+	if view != nil && len(view.rows) == 0 && interactions.before != nil && len(interactions.before.exact) == 0 {
 		return nil, nil
 	}
 	changed, err := deleteContradictedSpeedPriors(tx, before.RuntimeScopedTargetCache, after.RuntimeScopedTargetCache)
 	if err != nil {
 		return nil, err
 	}
-	remove := func(where string, args ...any) error {
+	removeSpeed := func(where string, args ...any) error {
 		res, err := tx.Exec("DELETE FROM core_speed_prior WHERE "+where, args...)
 		if err != nil {
 			return err
@@ -539,8 +543,17 @@ func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after st
 		changed = changed || n > 0
 		return err
 	}
+	// Withdraw both types of history with the same profile, grant or clear
+	// barrier, before publishing either new view. UDP retirements below only
+	// affect their speed cohorts.
+	remove := func(where string, args ...any) error {
+		if err := removeSpeed(where, args...); err != nil {
+			return err
+		}
+		return interactions.forget(tx, where, args...)
+	}
 	for id := range before.Profiles {
-		if view != nil && view.profiles[id] == 0 {
+		if view != nil && view.profiles[id] == 0 && !interactions.before.has(id) {
 			continue
 		}
 		next, err := profileConfigurationRevision(after, id, lineage)
@@ -600,7 +613,7 @@ func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after st
 					args := []any{scope.profile, scope.network, entry.Key.Scope.RecordSHA256, speedPriorTargetHash(entry.Key.Target)}
 					filter := where + " AND cohort_id IN (SELECT cohort_id FROM core_speed_prior WHERE " + where + " AND path_identity=? AND observed_ms<=?)"
 					args = append(slices.Clone(args), args...)
-					if err := remove(filter, append(args, speedPriorHash([]string{c.Direction, c.SemanticSHA256}), p.RetiredAtUnixMS)...); err != nil {
+					if err := removeSpeed(filter, append(args, speedPriorHash([]string{c.Direction, c.SemanticSHA256}), p.RetiredAtUnixMS)...); err != nil {
 						return nil, err
 					}
 				}

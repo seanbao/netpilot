@@ -306,9 +306,13 @@ class _ProfileManagerCardState extends State<ProfileManagerCard> {
                 editorHasUnsavedChanges
                     ? t.profileDraftBlocksSavedProfileActions
                     : canSwitchConnected
-                        ? (t.isZh
-                            ? '选择其他配置可切换并重新连接 VPN。'
-                            : 'Choose another profile to switch and reconnect the VPN.')
+                        ? (t.isDesktop
+                            ? (t.isZh
+                                ? '切换后将用新配置重新连接。'
+                                : 'Switching reconnects with the new profile.')
+                            : t.isZh
+                                ? '选择其他配置可切换并重新连接 VPN。'
+                                : 'Choose another profile to switch and reconnect the VPN.')
                         : t.profileSwitchBlocked,
                 style: Theme.of(context).textTheme.bodySmall,
               ),

@@ -65,7 +65,7 @@ func readEnhancementRuleChoicesLocked(ctx context.Context, store *stateStore, re
 	if store.versionLocked() != req.ExpectedStateVersion {
 		return zero, ErrEnhancementGrantReview
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, time.Now().UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, ErrEnhancementGrantReview
 	}

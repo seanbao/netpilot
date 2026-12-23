@@ -331,17 +331,54 @@ func (h *Coordinator) reportNativeObservations(ctx context.Context) {
 	}
 }
 
+// Only a retired reference or a retryable read fence can trigger a
+// fresh request. Never retry an installation, profile change or denial.
+func staleDesktopPlanRead(failure *pb.StructuredError) bool {
+	fields := failure.GetFieldViolations()
+	if !failure.GetRetryable() || len(fields) != 1 {
+		return false
+	}
+	switch fields[0].GetField() {
+	case "build_route_plan_snapshot.catalog_reference":
+		return failure.GetCode() == pb.ErrorCode_ERROR_CODE_UNAVAILABLE
+	case "build_route_plan_snapshot.context":
+		return failure.GetCode() == pb.ErrorCode_ERROR_CODE_CONFLICT
+	}
+	return false
+}
+
+func (e *engine) readDesktopPlan(ctx context.Context, id string) (*pb.BuildRoutePlanSnapshotResponse, error) {
+	for read := 0; ; read++ {
+		cfg, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+		if err != nil {
+			return nil, err
+		}
+		if cfg.ProfileID != e.profile || cfg.Profile.ContentSHA256 != e.profileHash || cfg.ConfigurationRevision != e.configRevision {
+			return nil, errors.New("applied desktop profile is no longer current")
+		}
+		request := &pb.BuildRoutePlanSnapshotRequest{
+			ArtifactSha256: "sha256:" + e.applied.ConfigSha256,
+			Context: &pb.RuntimePathPlanningContext{
+				ProfileId: id, NetworkContext: e.network.wireContext(),
+				ExpectedStateVersion: &pb.StateVersion{Lineage: cfg.StateVersion.Lineage, Generation: cfg.StateVersion.Generation},
+			},
+		}
+		r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_BuildRoutePlanSnapshot{BuildRoutePlanSnapshot: request}})
+		if failure := r.GetError(); failure != nil {
+			if read == 0 && ctx.Err() == nil && staleDesktopPlanRead(failure) {
+				continue
+			}
+			return nil, wireFailure{failure}
+		}
+		return r.GetExecute().GetBuildRoutePlanSnapshot(), nil
+	}
+}
+
 func (e *engine) buildVerificationContext(ctx context.Context, id string) (*pb.RuntimeTargetVerificationContext, error) {
-	cfg, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	plan, err := e.readDesktopPlan(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	network := e.network.wireContext()
-	r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_BuildRoutePlanSnapshot{BuildRoutePlanSnapshot: &pb.BuildRoutePlanSnapshotRequest{ArtifactSha256: "sha256:" + e.applied.ConfigSha256, Context: &pb.RuntimePathPlanningContext{ProfileId: id, ExpectedStateVersion: &pb.StateVersion{Lineage: cfg.StateVersion.Lineage, Generation: cfg.StateVersion.Generation}, NetworkContext: network}}}})
-	if r.GetError() != nil {
-		return nil, wireFailure{r.GetError()}
-	}
-	plan := r.GetExecute().GetBuildRoutePlanSnapshot()
 	if plan == nil {
 		return nil, errors.New("Core did not issue a route snapshot")
 	}

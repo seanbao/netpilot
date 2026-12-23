@@ -255,6 +255,9 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
                         } else {
                             current.preferences?.quickSettingsHintAcknowledged ?: false
                         },
+                    startupSelfTestDisabled = request
+                        .takeIf { it.hasStartupSelfTestDisabled() }
+                        ?.startupSelfTestDisabled,
                     profileIntroductionSha256 = request
                         .takeIf { it.hasProfileIntroductionSha256() }
                         ?.profileIntroductionSha256,

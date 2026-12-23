@@ -652,14 +652,13 @@ func runScopedDirectionStop(t *testing.T, direction string) {
 	admissionUntil := time.Now().Add(500 * time.Millisecond)
 	for !admitted && time.Now().Before(admissionUntil) {
 		s := installedScopedEnhancements.Load().sessions[0]
-		if s.flowMu.TryLock() {
-			for _, original := range s.flows {
+		{
+			for _, original := range sessionFlowsForTest(s) {
 				if original.flow != nil && original.flow.Current() && original.native.NativeCurrent() && original.facts.Query.Target.Identity.Value == "direction.example" {
 					admitted = true
 					t.Logf("original held private flow already admitted native=%p core=%p attempt=%s original_start=%d", original.native, original.flow, original.facts.AttemptID, original.facts.StartedUnixNS)
 				}
 			}
-			s.flowMu.Unlock()
 		}
 		if !admitted {
 			time.Sleep(time.Millisecond)

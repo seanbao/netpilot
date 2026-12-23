@@ -93,6 +93,9 @@ func (c *Conn) ReadIP(buffer *buf.Buffer) error {
 			if err != nil {
 				return err
 			}
+			if n < header.ICMPv4MinimumSize {
+				return E.New("short ICMPv4 reply")
+			}
 			buffer.Truncate(n)
 			if oobn > 0 {
 				var controlMessage ipv4.ControlMessage
@@ -127,6 +130,9 @@ func (c *Conn) ReadIP(buffer *buf.Buffer) error {
 			n, oobn, addr, err := c.readMsg(buffer.FreeBytes(), oob)
 			if err != nil {
 				return err
+			}
+			if n < header.ICMPv6MinimumSize {
+				return E.New("short ICMPv6 reply")
 			}
 			buffer.Truncate(n)
 			if oobn > 0 {
@@ -171,7 +177,7 @@ func (c *Conn) ReadIP(buffer *buf.Buffer) error {
 				ipHdr.SetTotalLength(ipHdr.TotalLengthDarwinRaw())
 				ipHdr.SetFlagsFragmentOffset(ipHdr.FlagsDarwinRaw(), ipHdr.FragmentOffsetDarwinRaw())
 			}
-			if !ipHdr.IsValid(buffer.Len()) {
+			if !ipHdr.IsValid(buffer.Len()) || ipHdr.PayloadLength() < header.ICMPv4MinimumSize {
 				return E.New("invalid IPv4 header received")
 			}
 			ipHdr.SetDestinationAddr(c.source.Load())
@@ -183,7 +189,7 @@ func (c *Conn) ReadIP(buffer *buf.Buffer) error {
 			icmpHdr.SetChecksum(header.ICMPv4Checksum(icmpHdr, 0))
 		} else {
 			ipHdr := header.IPv6(buffer.Bytes())
-			if !ipHdr.IsValid(buffer.Len()) {
+			if !ipHdr.IsValid(buffer.Len()) || ipHdr.PayloadLength() < header.ICMPv6MinimumSize {
 				return E.New("invalid IPv6 header received")
 			}
 			ipHdr.SetDestinationAddr(c.source.Load())

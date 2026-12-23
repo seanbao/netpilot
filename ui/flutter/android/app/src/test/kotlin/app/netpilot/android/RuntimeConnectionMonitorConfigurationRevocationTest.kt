@@ -31,6 +31,37 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class RuntimeConnectionMonitorConfigurationRevocationTest {
     @Test
+    fun `reports while offline wait for the actual network and never spend the build retry budget`() {
+        withRevocationFixture { f ->
+            f.onBuild = { throw scopedControlBusy() }
+            f.commit(2, 'c')
+            f.refresh(2)
+            f.awaitIdle()
+            val stale = f.deadlines.retry()
+            f.changeNetwork(null)
+            f.onBuild = {}
+            val before = f.builds.toList()
+            stale.fireEvenIfCancelled()
+            for (generation in 3L..12L) {
+                f.commit(generation, 'c')
+                f.monitor.writeConnectionSnapshots(listOf(custodyFlow("offline-$generation", ref = null)))
+                f.awaitIdle()
+            }
+            f.refresh(12)
+            f.awaitIdle()
+            assertEquals(before, f.builds.toList())
+            assertFalse(f.deadlines.hasRetry())
+            assertEquals(0L, f.nativeGeneration())
+            assertEquals(AndroidRoutePlanRefreshState.Idle, f.refreshState())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            f.changeNetwork(CUSTODY_CELL)
+            f.awaitInstalled(12)
+            assertEquals(before + 12L, f.builds.toList())
+            assertEquals(CUSTODY_CELL, f.nativeNetwork())
+        }
+    }
+
+    @Test
     fun `retry can run while snapshot expiry and ordinary evidence wake are armed`() {
         val f = ConfigurationRevocationFixture(
             ordinaryBinding = true, ordinaryDNSApplied = false, deadlinePort = AndroidRoutePlanDeadlines,
@@ -657,6 +688,35 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `withdrawn catalog schedules a fresh read before installation`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = {
+                throw AndroidDefinitiveHostInternalCoreException(
+                    ErrorCode.ERROR_CODE_UNAVAILABLE, ErrorOrigin.ERROR_ORIGIN_CORE,
+                    "catalog changed", true,
+                    listOf(FieldViolation.newBuilder().setField("build_route_plan_snapshot.catalog_reference").build()),
+                )
+            }
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            assertEquals(1, f.installCalls.get())
+            assertEquals(1L, f.nativeGeneration())
+            val retry = f.deadlines.retry()
+            assertEquals(250L, retry.delayMs)
+            f.commit(3, 'c')
+            f.onBuild = {}
+            retry.fireEvenIfCancelled()
+            f.awaitInstalled(3)
+            assertEquals(listOf(1L, 2L, 3L), f.builds.toList())
+            assertEquals(2, f.installCalls.get())
+            assertFalse(f.deadlines.hasRetry())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertEquals(0, f.loggedErrors.get())
+        }
+    }
+
+    @Test
     fun `pending native receipt defers OP133 retries without connection processing failures`() {
         withRevocationFixture { f ->
             f.commit(2, 'c')
@@ -713,6 +773,11 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
             }
             assertTrue(f.refresh(2))
             f.awaitIdle()
+            // The telemetry slot is freed before the terminal callback
+            // publishes its diagnostic. Observe both before checking exact counts.
+            awaitConfigurationCondition {
+                f.loggedErrors.get() > 0 && f.monitor.statusSnapshot().reportFailures > 0L
+            }
             assertEquals(1, f.installCalls.get())
             assertEquals(1L, f.nativeGeneration())
             assertEquals(AndroidRoutePlanRefreshState.Failed, f.refreshState())
@@ -769,6 +834,193 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
             assertEquals(1L, f.monitor.statusSnapshot().observationsReported)
             assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
             assertEquals(0, f.clearCalls.get())
+        }
+    }
+
+    @Test
+    fun `setup review rebuilds a short holder once while the previous evidence is still current`() {
+        withRevocationFixture { f ->
+            f.scopeReviewAt = 5_450L
+            assertTrue(f.refresh(1))
+            val before = requireNotNull(f.monitor.currentPresentation())
+            assertEquals(11_000L, before.validUntil)
+            val wake = f.deadlines.tasks.single { it.pending }
+            assertEquals(4_450L, wake.delayMs)
+            f.now = 5_450L
+            f.onBuild = {
+                assertTrue(before === f.monitor.currentPresentation())
+                f.validUntil = 35_450L
+                f.scopeReviewAt = 29_900L
+            }
+            wake.fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(listOf(1L, 1L), f.builds.toList())
+            assertEquals(2, f.installCalls.get())
+            assertEquals(35_450L, f.monitor.currentPresentation()?.validUntil)
+            assertEquals(24_450L, f.deadlines.tasks.single { it.pending }.delayMs)
+            wake.fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(2, f.installCalls.get())
+        }
+    }
+
+    @Test
+    fun `successful native renewal moves the setup review without another Core build`() {
+        withRevocationFixture { f ->
+            f.scopeReviewAt = 5_450L
+            assertTrue(f.refresh(1))
+            val wake = f.deadlines.tasks.single { it.pending }
+            f.now = 5_450L
+            f.validUntil = 30_000L
+            f.scopeReviewAt = 24_450L
+            wake.fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(1, f.installCalls.get())
+            assertEquals(listOf(1L), f.builds.toList())
+            assertEquals(f.validUntil, f.monitor.currentPresentation()?.validUntil)
+            assertEquals(19_000L, f.deadlines.tasks.single { it.pending }.delayMs)
+        }
+    }
+
+    @Test
+    fun `an unchanged review deadline cannot repeatedly trigger rebuilds`() {
+        withRevocationFixture { f ->
+            f.scopeReviewAt = 5_450L
+            assertTrue(f.refresh(1))
+            val wake = f.deadlines.tasks.single { it.pending }
+            f.now = 5_450L
+            wake.fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(2, f.installCalls.get())
+            val expiry = f.deadlines.tasks.single { it.pending }
+            assertEquals(5_550L, expiry.delayMs)
+            assertTrue(f.refresh(1))
+            assertTrue(expiry.pending)
+            assertEquals(2, f.installCalls.get())
+        }
+    }
+
+    @Test
+    fun `expiry follows a verified native maintenance deadline without reinstalling the same plan`() {
+        withRevocationFixture { f ->
+            val first = requireNotNull(f.monitor.currentPresentation())
+            val wake = f.deadlines.expiry()
+            f.now = first.validUntil
+            f.validUntil = f.now + 24_000L
+            wake.fireEvenIfCancelled()
+            f.awaitIdle()
+            val renewed = requireNotNull(f.monitor.currentPresentation())
+            assertEquals(first.expectation, renewed.expectation)
+            assertEquals(f.validUntil, renewed.validUntil)
+            assertTrue(first !== renewed)
+            assertEquals(11_000L, first.validUntil)
+            assertEquals(1, f.deadlines.pendingCount)
+            val replacement = f.deadlines.tasks.single { it.pending }
+            assertEquals(24_000L, replacement.delayMs)
+            assertTrue(f.refresh(1))
+            assertTrue(replacement.pending) // Identical deadlines do not churn the timer.
+            f.validUntil = f.now + 5_000L
+            assertTrue(f.refresh(1))
+            assertFalse(replacement.pending)
+            assertEquals(5_000L, f.deadlines.tasks.single { it.pending }.delayMs)
+            assertEquals(f.validUntil, f.monitor.currentPresentation()?.validUntil)
+            assertEquals(listOf(1L), f.builds.toList())
+            assertEquals(1, f.installCalls.get())
+            f.now = f.validUntil
+            assertEquals(null, f.monitor.currentPresentation())
+        }
+    }
+
+    @Test
+    fun `a changed maintenance deadline cannot adopt a mismatched or expired native publication`() {
+        for (mode in listOf("owner", "generation", "expired")) {
+            withRevocationFixture { f ->
+                val prior = requireNotNull(f.monitor.currentPresentation())
+                val wake = f.deadlines.expiry()
+                f.now = prior.validUntil
+                f.validUntil = f.now + 24_000L
+                when (mode) {
+                    "owner" -> f.overrideStatusOwner = "rm1:" + "b".repeat(32) + ":1"
+                    "generation" -> f.overrideStatusGeneration = prior.expectation.generation + 1
+                    "expired" -> f.validUntil = f.now
+                }
+                f.onBuild = { throw scopedControlBusy() }
+                wake.fireEvenIfCancelled()
+                f.awaitIdle()
+                assertEquals(mode, listOf(1L, 1L), f.builds.toList())
+                assertEquals(mode, null, f.monitor.currentPresentation())
+                assertEquals(mode, 1, f.installCalls.get())
+                assertTrue(mode, f.deadlines.hasRetry())
+            }
+        }
+    }
+
+    @Test
+    fun `expiry cannot reuse a cached snapshot when the current read fails`() {
+        withRevocationFixture { f ->
+            f.readFailure.set(true)
+            f.deadlines.expiry().fireEvenIfCancelled()
+            f.awaitIdle()
+            awaitConfigurationCondition { f.deadlines.hasRetry() }
+            assertEquals(listOf(1L), f.builds.toList())
+            assertEquals(1L, f.monitor.statusSnapshot().reportFailures)
+            assertEquals(AndroidRoutePlanRefreshState.Failed, f.refreshState())
+            assertEquals("runtime telemetry action failed route_plan=expiry", f.lastLoggedError.get())
+            f.commit(2, 'c')
+            f.readFailure.set(false)
+            f.deadlines.retry().fireEvenIfCancelled()
+            f.awaitInstalled(2)
+            assertEquals(listOf(1L, 2L), f.builds.toList())
+            assertEquals(1L, f.monitor.statusSnapshot().reportFailures)
+        }
+    }
+
+    @Test
+    fun `observation burst shares pending retry and preserves the newest committed minimum`() {
+        withRevocationFixture { f ->
+            f.onBuild = { throw scopedControlBusy() }
+            for (generation in 2L..33L) {
+                f.commit(generation, 'c')
+                val flow = custodyFlow("burst-$generation", ref = null)
+                val sample = if (generation % 2 == 0L) {
+                    flow.copy(state = "closed", closed = true, createdAt = 500L, closedAt = 1_000L, download = 2_048L)
+                } else flow
+                f.monitor.writeConnectionSnapshots(listOf(sample))
+                f.awaitIdle()
+            }
+            assertEquals(listOf(1L, 2L), f.builds.toList())
+            assertEquals(32L, f.monitor.statusSnapshot().observationsReported)
+            assertEquals(0L, f.monitor.statusSnapshot().pendingEventBatches)
+            assertEquals(250L, f.deadlines.retry().delayMs)
+            assertEquals(1L, f.nativeGeneration())
+            f.onBuild = {}
+            f.deadlines.retry().fireEvenIfCancelled()
+            f.awaitInstalled(33)
+            assertEquals(listOf(1L, 2L, 33L), f.builds.toList())
+            assertEquals(32L, f.monitor.statusSnapshot().observationsReported)
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertFalse(f.deadlines.hasRetry())
+        }
+    }
+
+    @Test
+    fun `a pending retry cannot delay a policy withdrawal from a new observation`() {
+        withRevocationFixture { f ->
+            f.onBuild = { throw scopedControlBusy() }
+            f.commit(2, 'c')
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            awaitConfigurationCondition { f.deadlines.hasRetry() }
+            val retry = f.deadlines.retry()
+            f.commit(3, 'd', enabled = false)
+            f.monitor.writeConnectionSnapshots(listOf(custodyFlow(ref = null)))
+            f.awaitIdle()
+            assertEquals(0L, f.nativeGeneration())
+            assertFalse(retry.pending)
+            retry.fireEvenIfCancelled()
+            f.awaitIdle()
+            assertEquals(listOf(1L, 2L), f.builds.toList())
+            assertEquals(AndroidRoutePlanRefreshState.Idle, f.refreshState())
         }
     }
 
@@ -913,6 +1165,33 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `a retry coalesced with a revoked queued install keeps its recovery deadline`() {
+        withRevocationFixture { f ->
+            val blocker = f.blockEventLane()
+            try {
+                f.commit(2, 'd')
+                assertTrue(f.refresh(2))
+                f.commit(3, 'e')
+                assertFalse(f.refresh(3))
+                val retry = f.deadlines.retry()
+                assertEquals(250L, retry.delayMs)
+                retry.fireEvenIfCancelled()
+                assertEquals(2L, f.telemetry.snapshot().coalescedCount)
+            } finally { blocker.countDown() }
+            f.awaitIdle()
+            assertEquals(0L, f.nativeGeneration())
+            assertTrue("revoked work cannot publish the newer configuration", f.deadlines.hasRetry())
+            val next = f.deadlines.retry()
+            assertEquals(500L, next.delayMs)
+            f.commit(4, 'e')
+            next.fireEvenIfCancelled()
+            f.awaitInstalled(4)
+            assertEquals(listOf(1L, 4L), f.builds.toList())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+        }
+    }
+
+    @Test
     fun `cancelled old configuration retry cannot build or disturb the replacement deadline`() {
         withRevocationFixture { f ->
             f.commit(2, 'd')
@@ -979,7 +1258,7 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
                 state = "closed", closed = true, createdAt = 500L, closedAt = 1_000L, download = 2_048L,
             )
             f.onPlan = { snapshot, host ->
-                // Hold only the last OP123 result. OP117 already accepted this closure.
+                // Hold only the last OP123 result. OP118 already accepted this closure.
                 if (host == closed.host && snapshot.stateVersion.generation == 1L) {
                     planned.countDown()
                     check(release.await(5, TimeUnit.SECONDS))
@@ -1076,6 +1355,7 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
             assertTrue(f.sourceReads.get() > reads)
             assertEquals(1L, f.nativeGeneration())
             val next = f.deadlines.retry()
+            awaitConfigurationCondition { f.lastLoggedError.get().endsWith("route_plan=retry") }
             assertEquals(500L, next.delayMs) // Same owner/configuration/network keeps its burst.
             next.fireEvenIfCancelled()
             f.awaitInstalled(4)
@@ -1182,8 +1462,14 @@ private class ConfigurationRevocationFixture(
     val clearFailure = AtomicBoolean(false)
     val clearNoOp = AtomicBoolean(false)
     val invalidStatus = AtomicBoolean(false)
+    @Volatile var now = 1_000L
+    @Volatile var validUntil = 11_000L
+    @Volatile var scopeReviewAt: Long? = null
+    @Volatile var overrideStatusOwner: String? = null
+    @Volatile var overrideStatusGeneration: Long? = null
     val installCalls = AtomicInteger(0)
     val loggedErrors = AtomicInteger(0)
+    val lastLoggedError = AtomicReference("")
     val clearCalls = AtomicInteger(0)
     val ownerClearCalls = AtomicInteger(0)
     val boundOwner = AtomicReference("")
@@ -1252,9 +1538,10 @@ private class ConfigurationRevocationFixture(
             if (invalidStatus.get()) return "{}"
             val installed = nativeInstalled.get() ?: return """{"installed":false}"""
             val expected = installed.expectation
-            return JSONObject().put("installed", true).put("valid_until_unix_ms", 11_000L)
+            return JSONObject().put("installed", true).put("valid_until_unix_ms", validUntil)
+                .apply { scopeReviewAt?.let { put("scoped_review_at_unix_ms", it) } }
                 .put("android_network_generation", expected.androidNetworkGeneration).put("network_generation", expected.networkGeneration)
-                .put("generation", expected.generation).put("content_sha256", expected.contentSHA256)
+                .put("generation", overrideStatusGeneration ?: expected.generation).put("content_sha256", expected.contentSHA256)
                 .put("default_entry_absent", true).put("default_plan", JSONObject.NULL)
                 .put("catalog_identity_sha256", custodyHash('f')).put("template_count", 0)
                 .put("target_plan_count", 0).put("overlay_plan_count", 0).put("fixed_operation_count", 0)
@@ -1262,7 +1549,7 @@ private class ConfigurationRevocationFixture(
                 .put("profile_content_sha256", custodyHash('e')).put("graph_sha256", custodyHash('b'))
                 .put("policy_sha256", custodyHash('c')).put("network_context_id", expected.networkContextID)
                 .put("plan_count", 0).put("dropped_plan_count", 0).put("source_plan_count", 0)
-                .put("owner_epoch", boundOwner.get()).toString()
+                .put("owner_epoch", overrideStatusOwner ?: boundOwner.get()).toString()
         }
         override fun clear() {
             clearCalls.incrementAndGet()
@@ -1338,8 +1625,8 @@ private class ConfigurationRevocationFixture(
         },
         routePlanNetworkContextProvider = network::get,
         routePlanNetworkChanges = networkChanges,
-        routePlanDeadlines = deadlinePort ?: deadlines, nowMs = { 1_000L },
-        logWarning = {}, logError = { _, _ -> loggedErrors.incrementAndGet() },
+        routePlanDeadlines = deadlinePort ?: deadlines, nowMs = { now },
+        logWarning = {}, logError = { message, _ -> lastLoggedError.set(message); loggedErrors.incrementAndGet() },
         initialSelectorControlRevision = initialSelectorControlRevision,
         selectorControl = selectorControl,
         initialOverriddenSelectorGroups = initialOverriddenSelectorGroups,

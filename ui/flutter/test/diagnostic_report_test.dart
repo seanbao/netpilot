@@ -6,6 +6,8 @@ import 'package:netpilot/diagnostics/diagnostic_export_policy.dart';
 import 'package:netpilot/diagnostics/diagnostic_report_parser.dart';
 import 'package:netpilot/diagnostics/startup_self_test_state.dart';
 
+import 'support/tunnel_status_fixtures.dart' show networkStartFailureFixture;
+
 const _tunnelSessionOpaqueId =
     'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _tunnelArtifactSha256 =
@@ -241,6 +243,35 @@ void main() {
       diagnosticUrlValue('https:\\/\\/example.test\\/private'),
       '<redacted-invalid-url>',
     );
+  });
+
+  test('exports a safe timeout category separately from the stopped state', () {
+    for (final level in DiagnosticExportEvidenceLevel.values) {
+      final report = buildDiagnosticReport(
+        DiagnosticReportInput(
+          renderContext: _reportRenderContext(
+            strings: strings,
+            evidenceLevel: level,
+            generatedAt: DateTime(2026, 7, 23),
+          ),
+          status: networkStartFailureFixture(),
+          hostDiagnostics: null,
+          profile: profile(),
+          runtimeConfig: runtimeConfig(),
+          pathProbeResult: null,
+          smartRouting: null,
+          compiledWarnings: const [],
+          compiledRuntimeRules: const [],
+          notificationPermission: null,
+        ),
+      );
+
+      expect(report, contains('diagnostic_state=stopped'));
+      expect(report, contains('_key=runtime_start_network_timeout'));
+      expect(report, isNot(contains('_key=runtime_apply_failed')));
+      expect(report, isNot(contains('private host detail')));
+      expect(report, isNot(contains('UNVALIDATED')));
+    }
   });
 
   test('omits preference-derived semantics when Host preferences are absent',
@@ -1348,6 +1379,23 @@ void main() {
     expect(report, contains('ui_telemetry_terminal_callback_error_count=1'));
   });
 
+  test('race skip diagnostics are bounded and restricted to full evidence', () {
+    final full = _privacyReport(
+        DiagnosticExportEvidenceLevel.fullConnectionEvidence,
+        raceSkip: 'incomplete');
+    expect(full, contains('runtime_connection_1_tls_race_skip=incomplete'));
+    expect(full, isNot(contains('runtime_connection_1_server_hello_us')));
+    expect(
+        _privacyReport(DiagnosticExportEvidenceLevel.summary,
+            raceSkip: 'incomplete'),
+        isNot(contains('tls_race_skip')));
+    final unknown = _privacyReport(
+        DiagnosticExportEvidenceLevel.fullConnectionEvidence,
+        raceSkip: 'untrusted.invalid');
+    expect(unknown, isNot(contains('tls_race_skip')));
+    expect(unknown, isNot(contains('untrusted.invalid')));
+  });
+
   test(
       'summary suppresses connection evidence while preserving facts and coverage',
       () {
@@ -1543,6 +1591,13 @@ void main() {
       'runtime_connection_1_destination=198.51.100.42:443',
       'runtime_connection_1_rule=DOMAIN-SUFFIX,privacy.example.test',
       'runtime_connection_1_outbound=route-1',
+      'runtime_connection_1_route_source=yaml',
+      'runtime_connection_1_original_adapter=route-1',
+      'runtime_connection_1_selection_basis=tls_race',
+      'runtime_connection_1_candidate_count=5',
+      'runtime_connection_1_direct_candidate=true',
+      'runtime_connection_1_direct_raced=true',
+      'runtime_connection_1_server_hello_us=9214',
       'runtime_connection_1_created_at=1711111100',
       'runtime_connection_1_observed_at=1711111111',
       'runtime_connection_1_closed_at=1711111111',
@@ -1743,6 +1798,7 @@ String _privacyReport(
   String? expected,
   String? probeUrl,
   String routeName = 'Sensitive Route',
+  String? raceSkip,
 }) {
   final session = TunnelSessionCursorView(
     opaqueId: _tunnelSessionOpaqueId,
@@ -1838,6 +1894,19 @@ String _privacyReport(
             profileId: 'profile',
             state: 'closed',
             host: 'privacy.example.test',
+            network: 'tcp',
+            routeSource: RuntimeRouteSource.yaml,
+            routeDecision: RuntimeRouteDecisionView(
+              originalAdapter: routeName,
+              review: RuntimeRouteReview.read(
+                  network: 'tcp',
+                  basis: raceSkip == null ? 'tls_race' : 'original',
+                  count: 5,
+                  directCandidate: true,
+                  directRaced: raceSkip == null,
+                  tlsRaceSkip: raceSkip ?? '',
+                  serverHelloUs: raceSkip == null ? 9214 : 0),
+            ),
             destination: '198.51.100.42:443',
             rule: 'DOMAIN-SUFFIX,privacy.example.test',
             outbound: routeName,

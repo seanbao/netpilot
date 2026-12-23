@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/transport/anytls/pipe"
@@ -20,12 +21,15 @@ type Stream struct {
 	pipeW         *pipe.PipeWriter
 	writeDeadline pipe.PipeDeadline
 
-	dieOnce sync.Once
 	dieHook func()
-	dieErr  error
+	closed  atomic.Pointer[streamClose]
 
 	reportOnce sync.Once
 }
+
+// The first close owns cleanup and publishes one immutable reason to
+// concurrent readers and writers, including a FIN from the receive loop.
+type streamClose struct{ err error }
 
 // newStream initiates a Stream struct
 func newStream(id uint32, sess *Session) *Stream {
@@ -40,8 +44,10 @@ func newStream(id uint32, sess *Session) *Stream {
 // Read implements net.Conn
 func (s *Stream) Read(b []byte) (n int, err error) {
 	n, err = s.pipeR.Read(b)
-	if n == 0 && s.dieErr != nil {
-		err = s.dieErr
+	if n == 0 {
+		if closed := s.closed.Load(); closed != nil {
+			err = closed.err
+		}
 	}
 	return
 }
@@ -53,8 +59,8 @@ func (s *Stream) Write(b []byte) (n int, err error) {
 		return 0, os.ErrDeadlineExceeded
 	default:
 	}
-	if s.dieErr != nil {
-		return 0, s.dieErr
+	if closed := s.closed.Load(); closed != nil {
+		return 0, closed.err
 	}
 	n, err = s.sess.writeDataFrame(s.id, b)
 	return
@@ -65,38 +71,30 @@ func (s *Stream) Close() error {
 	return s.closeWithError(io.ErrClosedPipe)
 }
 
-// closeLocally only closes Stream and don't notify remote peer
+// closeLocally does not echo a FIN to the remote peer.
 func (s *Stream) closeLocally() {
-	var once bool
-	s.dieOnce.Do(func() {
-		s.dieErr = net.ErrClosed
-		s.pipeR.Close()
-		once = true
-	})
-	if once {
-		if s.dieHook != nil {
-			s.dieHook()
-			s.dieHook = nil
-		}
-	}
+	_ = s.finish(net.ErrClosed, false)
 }
 
 func (s *Stream) closeWithError(err error) error {
-	var once bool
-	s.dieOnce.Do(func() {
-		s.dieErr = err
-		s.pipeR.Close()
-		once = true
-	})
-	if once {
-		if s.dieHook != nil {
-			s.dieHook()
-			s.dieHook = nil
-		}
-		return s.sess.streamClosed(s.id)
-	} else {
-		return s.dieErr
+	return s.finish(err, true)
+}
+
+func (s *Stream) finish(reason error, notify bool) error {
+	if !s.closed.CompareAndSwap(nil, &streamClose{reason}) {
+		return s.closed.Load().err
 	}
+	_ = s.pipeR.Close()
+	var err error
+	if notify {
+		err = s.sess.streamClosed(s.id)
+	}
+	// Reuse is safe only after the outgoing FIN and stream removal.
+	if s.dieHook != nil {
+		s.dieHook()
+		s.dieHook = nil
+	}
+	return err
 }
 
 func (s *Stream) SetReadDeadline(t time.Time) error {
@@ -139,7 +137,7 @@ func (s *Stream) HandshakeFailure(err error) error {
 	s.reportOnce.Do(func() {
 		once = true
 	})
-	if once && err != nil && s.sess.peerVersion >= 2 {
+	if once && err != nil && s.sess.peerVersion.Load() >= 2 {
 		f := newFrame(cmdSYNACK, s.id)
 		f.data = []byte(err.Error())
 		if _, err := s.sess.writeControlFrame(f); err != nil {
@@ -155,7 +153,7 @@ func (s *Stream) HandshakeSuccess() error {
 	s.reportOnce.Do(func() {
 		once = true
 	})
-	if once && s.sess.peerVersion >= 2 {
+	if once && s.sess.peerVersion.Load() >= 2 {
 		if _, err := s.sess.writeControlFrame(newFrame(cmdSYNACK, s.id)); err != nil {
 			return err
 		}

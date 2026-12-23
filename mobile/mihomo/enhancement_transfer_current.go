@@ -134,7 +134,7 @@ func scopedTransferSourceRead(s *ScopedEnhancementExecution, diagnostic *Runtime
 		}
 		return false, false
 	}
-	acquired := operations.TryLock()
+	acquired := operations.TryRLock()
 	if diagnostic != nil {
 		diagnostic.OperationsChecked, diagnostic.OperationsAcquired = true, acquired
 	}
@@ -144,7 +144,7 @@ func scopedTransferSourceRead(s *ScopedEnhancementExecution, diagnostic *Runtime
 		}
 		return false, false
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	owner, dns := currentRouteAuthorityOwner.Load(), dnsCapture
 	if owner != s.owner || dns != s.dns || dns == nil || dns.revoked.Load() ||
 		owner == nil || owner.RuntimeToken != dnsRuntimeToken || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 ||

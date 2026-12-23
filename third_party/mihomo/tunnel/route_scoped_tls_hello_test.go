@@ -49,7 +49,7 @@ func TestScopedTLSHelloInspectionSharedDeadlineAndImmutableCopy(t *testing.T) {
 		}
 		// Simulate an opportunistic peek which already spent 225 ms.
 		deadline := time.Now().Add(tlsHelloInspectionBudget - 225*time.Millisecond)
-		hello := inspectScopedClientHello(buf, &sync.Mutex{}, deadline)
+		hello, _ := inspectScopedClientHello(buf, &sync.Mutex{}, deadline)
 		if len(log.set) != 2 || log.set[0] != deadline || !log.set[1].IsZero() || (hello == nil) != partial {
 			t.Fatal("inspection added a deadline or failed to restore it", partial, log.set)
 		}
@@ -96,7 +96,7 @@ func TestScopedTLSHelloAfterRouteResolution(t *testing.T) {
 			if _, err := buf.Peek(len(tc.buffered)); err != nil {
 				t.Fatal(err)
 			}
-			hello := inspectScopedClientHello(buf, &sync.Mutex{}, time.Now().Add(-time.Second))
+			hello, _ := inspectScopedClientHello(buf, &sync.Mutex{}, time.Now().Add(-time.Second))
 			if (hello != nil) != tc.accept || hello != nil && hello.wire != string(record) {
 				t.Fatalf("cached hello accepted = %t, want %t", hello != nil, tc.accept)
 			}
@@ -251,6 +251,113 @@ func TestScopedTLSHelloModernClientExtensions(t *testing.T) {
 			body = append(body, wire...)
 			if _, ok := parseScopedClientHello(scopedTestTLSMessage(1, body)); ok != tc.valid {
 				t.Fatal("admission", ok)
+			}
+		})
+	}
+}
+
+func TestScopedHelloCountsSeparateInspectionFromRacing(t *testing.T) {
+	body := append([]byte{3, 3}, make([]byte, 32)...)
+	body = append(body, 0, 0, 2, 0xc0, 0x2f, 1, 0)
+	record := scopedTestTLSRecord(scopedTestTLSMessage(1, body))
+	for _, tc := range []struct {
+		want string
+		wire []byte
+	}{
+		{"tcpHelloNonTLS", []byte("HEAD / HTTP/1.1\r\n\r\n")},
+		{"tcpHelloIncomplete", record[:6]},
+		{"tcpHelloUnsupported", []byte{22, 3, 4, 0, 2}},
+		{"tcpHelloUnsupported", []byte{23, 3, 3, 0, 1, 0}},
+		{"tcpHelloTrailing", append(append([]byte(nil), record...), 0)},
+		{"tcpHelloUnsupported", scopedTestTLSRecord([]byte{1, 0, 0, 0})},
+		{"tcpHelloReady", record},
+	} {
+		lhs, rhs := net.Pipe()
+		defer lhs.Close()
+		defer rhs.Close()
+		in := N.NewBufferedConn(lhs)
+		// net.Pipe rejects SetReadDeadline as soon as either end is
+		// closed. Keep the peer live while classifying buffered bytes.
+		go func() { _, _ = rhs.Write(tc.wire) }()
+		if _, err := in.Peek(len(tc.wire)); err != nil {
+			t.Fatal(err)
+		}
+		before, after := map[string]int64{}, map[string]int64{}
+		AppendSelectionReviewCounts(before)
+		deadline := time.Now().Add(time.Second)
+		if tc.want == "tcpHelloIncomplete" {
+			// Exhaust the inspection budget without waiting for an EOF.
+			deadline = time.Now()
+		}
+		hello, why := inspectScopedClientHello(in, &sync.Mutex{}, deadline)
+		want := map[string]string{
+			"tcpHelloIncomplete": "incomplete", "tcpHelloNonTLS": "non_tls",
+			"tcpHelloTrailing": "trailing_data", "tcpHelloUnsupported": "unsupported_hello",
+		}[tc.want]
+		if why != want {
+			t.Fatalf("%s skip=%q want=%q", tc.want, why, want)
+		}
+		AppendSelectionReviewCounts(after)
+		if (hello != nil) != (tc.want == "tcpHelloReady") || in.Buffered() != len(tc.wire) {
+			t.Fatal("inspection changed stream", tc.want)
+		}
+		if after[tc.want] != before[tc.want]+1 {
+			t.Fatal(tc.want, after)
+		}
+		for key, n := range after {
+			if key != tc.want && before[key] != n {
+				t.Fatalf("inspection also counted %s", key)
+			}
+		}
+	}
+}
+
+func TestTLSHelloDeclineCountsOnlyRecognizedExclusions(t *testing.T) {
+	var totals selectionReviewTotals
+	for i, typ := range []uint16{42, 0xfe0d, 0xfd00, 0xffff, 0} {
+		body := append([]byte{3, 3}, make([]byte, 32)...)
+		body = append(body, 0, 0, 2, 0xc0, 0x2f, 1, 0, 0, 5, byte(typ>>8), byte(typ), 0, 1, 0)
+		offer, ok := parseScopedClientHello(scopedTestTLSMessage(1, body))
+		if ok {
+			t.Fatalf("unsupported client record %d was accepted", i)
+		}
+		totals.declinedClientHello(offer.excludedExtension)
+	}
+	if totals.tcpHelloUnsupported.Load() != 5 || totals.tcpHelloPrivate.Load() != 2 || totals.tcpHelloEarlyData.Load() != 1 || totals.tcpHelloReady.Load() != 0 {
+		t.Fatalf("unexpected unsupported=%d private=%d early=%d ready=%d", totals.tcpHelloUnsupported.Load(), totals.tcpHelloPrivate.Load(), totals.tcpHelloEarlyData.Load(), totals.tcpHelloReady.Load())
+	}
+}
+
+func TestRejectedHelloClassificationIsIndependentOfExtensionOrder(t *testing.T) {
+	// The first unsupported extension need not be the sensitive one.
+	// Never inspect opaque bodies or scan past a broken length.
+	ext := func(typ uint16, data ...byte) []byte {
+		return append([]byte{byte(typ >> 8), byte(typ), 0, byte(len(data))}, data...)
+	}
+	unknown, private, early := ext(0xffff), ext(0xfe0d, 1), ext(0x002a)
+	for _, tc := range []struct {
+		name   string
+		want   uint16
+		fields [][]byte
+	}{
+		{"unknown first", 0xfe0d, [][]byte{unknown, private}},
+		{"private first", 0xfe0d, [][]byte{private, unknown}},
+		{"private legacy", 0xfd00, [][]byte{unknown, ext(0xfd00)}},
+		{"early last", 42, [][]byte{unknown, private, early}},
+		{"early first", 42, [][]byte{early, private, unknown}},
+		{"private then early", 42, [][]byte{private, early}},
+		{"opaque", 0, [][]byte{ext(0xffff, private...)}},
+		{"bad length", 0, [][]byte{unknown, {0, 51, 0, 18}, private}},
+		{"duplicate", 0, [][]byte{ext(18), ext(18)}},
+		{"only unknown", 0, [][]byte{unknown}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := bytes.Join(tc.fields, nil)
+			body := append([]byte{3, 3}, make([]byte, 32)...)
+			body = append(body, 0, 0, 2, 0xc0, 0x2f, 1, 0, 0, byte(len(fields)))
+			offer, ok := parseScopedClientHello(scopedTestTLSMessage(1, append(body, fields...)))
+			if ok || offer.excludedExtension != tc.want {
+				t.Fatalf("accepted=%v class=0x%x want rejection/0x%x", ok, offer.excludedExtension, tc.want)
 			}
 		})
 	}

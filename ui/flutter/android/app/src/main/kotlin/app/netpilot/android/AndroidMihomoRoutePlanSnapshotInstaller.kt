@@ -82,7 +82,13 @@ internal data class AndroidRoutePlanSnapshotStatus(
     val sourcePlanCount: Int = 0,
     val validUntilUnixMS: Long = 0L,
     val ownerEpoch: String = "",
-)
+    val scopedReviewAtUnixMS: Long? = null,
+) {
+    // Only arm an early review if the verified installation predates it.
+    // A non-advancing replacement cannot cause a zero-delay rebuild loop.
+    fun nextReviewAfter(publication: Long): Long =
+        scopedReviewAtUnixMS?.takeIf { it > publication } ?: validUntilUnixMS
+}
 
 internal data class AndroidRoutePlanStatusPath(
     val type: String,
@@ -192,7 +198,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             value.requireExactKeys(setOf("installed"))
             return AndroidRoutePlanSnapshotStatus(installed = false)
         }
-        val optional = setOf("owner_epoch", "default_entry_absent", "catalog_identity_sha256", "template_count", "target_plan_count", "temporary_plan_count", "persistent_plan_count", "fixed_operation_count", "enforcement_mode", "overlay_plan_count", "automatic_routing_state")
+        val optional = setOf("owner_epoch", "default_entry_absent", "catalog_identity_sha256", "template_count", "target_plan_count", "temporary_plan_count", "persistent_plan_count", "fixed_operation_count", "enforcement_mode", "overlay_plan_count", "automatic_routing_state", "scoped_review_at_unix_ms")
         value.requireExactKeys(STATUS_KEYS + optional, optional = optional)
         val automaticRoutingState = if (value.has("automatic_routing_state")) {
             requireNotNull(value.get("automatic_routing_state") as? String) {
@@ -232,6 +238,11 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
             droppedPlanCount = value.getInt("dropped_plan_count"),
             sourcePlanCount = value.getInt("source_plan_count"),
             validUntilUnixMS = value.getLong("valid_until_unix_ms"),
+            scopedReviewAtUnixMS = if (value.has("scoped_review_at_unix_ms")) {
+                val raw = value.get("scoped_review_at_unix_ms")
+                require(raw is Int || raw is Long)
+                (raw as Number).toLong()
+            } else null,
         )
         require(status.androidNetworkGeneration >= 0L)
         require(status.networkGeneration > 0L && status.generation > 0L)
@@ -260,6 +271,7 @@ internal class AndroidMihomoRoutePlanSnapshotInstaller(
         require(status.templateCount in 0..256 && status.targetPlanCount in 0..1024)
         require(status.templateCount + status.targetPlanCount <= status.planCount)
         require(status.validUntilUnixMS > 0L)
+        status.scopedReviewAtUnixMS?.let { require(it > 0L && it < status.validUntilUnixMS) }
         status.defaultPlan?.let { require(status.validUntilUnixMS <= it.validUntilUnixMS) }
         return status
     }

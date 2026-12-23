@@ -24,10 +24,14 @@ class AtlasViewport extends InheritedWidget {
   const AtlasViewport({
     super.key,
     required this.height,
+    this.pastHeader = false,
     required super.child,
   });
 
   final double height;
+  // True only once the preceding slivers have left the viewport. Consumers
+  // can move an action without rebuilding the map on every scroll tick.
+  final bool pastHeader;
 
   static AtlasViewport? maybeOf(BuildContext context) =>
       switch (context.dependOnInheritedWidgetOfExactType<AtlasViewport>()) {
@@ -37,5 +41,5 @@ class AtlasViewport extends InheritedWidget {
 
   @override
   bool updateShouldNotify(AtlasViewport oldWidget) =>
-      height != oldWidget.height;
+      height != oldWidget.height || pastHeader != oldWidget.pastHeader;
 }

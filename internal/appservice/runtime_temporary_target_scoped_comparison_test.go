@@ -200,3 +200,53 @@ func TestScopedTemporaryComparisonLostAfterPreviewRejectsCommitWithoutDowngrade(
 		t.Fatal("lost comparison downgraded to domain-only directive", outcome)
 	}
 }
+
+func TestScopedTemporaryReviewNearCaptureBoundary(t *testing.T) {
+	for _, mode := range []string{"closing", "stable", "refresh_failed", "expired_proof", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, req, port := temporaryScopedComparisonFixture(t, false)
+			reader := svc.stateStore().runtimeCatalogAccepted.Reader.(*enhancementExecutionTestReader)
+			now := time.Now()
+			if mode != "stable" {
+				reader.graph.ValidUntilUnixMS = now.Add(2 * time.Second).UnixMilli()
+			}
+			old := cloneEnhancementReviewCapture(reader.graph)
+			reader.fresh = cloneEnhancementReviewCapture(reader.graph)
+			reader.fresh.CaptureID = strings.Repeat("4", 32)
+			reader.fresh.IssuedAtUnixMS = now.UnixMilli()
+			reader.fresh.ValidUntilUnixMS = now.Add(30 * time.Second).UnixMilli()
+			proof := port.comparison.facts
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch mode {
+			case "refresh_failed":
+				reader.refreshError = ErrRuntimeCatalogSource
+			case "expired_proof":
+				port.comparison.facts.ValidUntilUnixMS = now.UnixMilli()
+				port.comparison.facts.IdentitySHA256, _ = RuntimeTemporaryTargetScopedComparisonIdentity(port.comparison.facts)
+			case "cancelled":
+				cancel()
+			}
+			preview, err := svc.PreviewRuntimeScopedTemporaryTargetRoute(ctx, req, port)
+			switch mode {
+			case "closing":
+				if err != nil || preview.Scoped == nil || reader.refreshes != 1 || preview.Scoped.Grant.CaptureID != reader.fresh.CaptureID || preview.ValidUntilUnixMS <= old.ValidUntilUnixMS || preview.ValidUntilUnixMS > reader.fresh.ValidUntilUnixMS ||
+					preview.ValidUntilUnixMS > proof.ValidUntilUnixMS || preview.Scoped.Grant.RecordID != proof.GrantRecordID || preview.Scoped.Grant.SlotRevision != proof.GrantSlotRevision || port.comparison.facts.ValidUntilUnixMS != proof.ValidUntilUnixMS || port.prepareCalls != 1 {
+					t.Fatalf("new review reused a closing window or changed consent: refreshes=%d remaining=%dms err=%v", reader.refreshes, preview.ValidUntilUnixMS-now.UnixMilli(), err)
+				}
+			case "stable":
+				if err != nil || preview.Scoped == nil || reader.refreshes != 0 || preview.Scoped.Grant.CaptureID != old.CaptureID || preview.ValidUntilUnixMS > old.ValidUntilUnixMS {
+					t.Fatal("still-current review metadata was replaced", err)
+				}
+			default:
+				want := 0
+				if mode == "refresh_failed" {
+					want = 1
+				}
+				if err == nil || reader.refreshes != want || preview.Scoped != nil || port.prepareCalls != 0 {
+					t.Fatal("unavailable proof or caller obtained new authority", err, reader.refreshes)
+				}
+			}
+		})
+	}
+}

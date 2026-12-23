@@ -68,9 +68,12 @@ type runtimeTargetTransferProgress struct {
 }
 
 type runtimeTargetTransferStream struct {
-	Admission runtimeTransferAdmission
-	Progress  runtimeTargetTransferProgress
-	Last      *model.RuntimeObservation
+	// The first reply, a later byte crossing and EOF belong to one connection.
+	// Stage the debit alongside its cursor so a batch cannot sponsor two trials.
+	responseOfferIssued bool
+	Admission           runtimeTransferAdmission
+	Progress            runtimeTargetTransferProgress
+	Last                *model.RuntimeObservation
 }
 
 func runtimeTransferWinnerAdmission(event RuntimeTargetEvent, observation routing.TargetObservation,

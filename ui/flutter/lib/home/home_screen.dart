@@ -21,6 +21,7 @@ import '../diagnostics/connection_readiness.dart';
 import '../profile/profile_lifecycle_page.dart';
 import '../platform/desktop/desktop_window_channel.dart';
 import 'home_controller.dart';
+import 'home_initial_read.dart';
 import 'home_dialogs.dart';
 import 'home_connection_controls.dart';
 import 'home_page_presenter.dart';
@@ -343,7 +344,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             enableDevelopmentSampleProfile:
                 widget.enableDevelopmentSampleProfile,
           );
-          final current = presenter.build(context);
+          final initialRead = state.initialHomeRead;
+          final current = initialRead
+              ? HomeInitialRead(
+                  checkingTunnel: !state.tunnelAuthorityReady,
+                  readingProfiles: state.readingInitialProfiles)
+              : presenter.build(context);
           if (!route.isSecondary) _primaryPages[route] = current;
           final page = Stack(fit: StackFit.expand, children: [
             for (final entry in _primaryPages.entries)
@@ -378,11 +384,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               page: page,
               hasProfile: state.workspace.profile != null,
               liveAtlas: presenter.showsLiveAtlas(context),
-              connectionIdentity: HomeConnectionIdentity(
-                controller: _controller,
-                onShowEvidence: showConnectionEvidence,
-              ),
-              connectionAction: state.route.isSecondary
+              initialHomeRead: initialRead || state.initialTunnelRead,
+              connectionIdentity: initialRead
+                  ? null
+                  : HomeConnectionIdentity(
+                      controller: _controller,
+                      onShowEvidence: showConnectionEvidence,
+                    ),
+              connectionAction: initialRead ||
+                      state.initialTunnelRead ||
+                      state.route.isSecondary
                   ? null
                   : HomeConnectionControls(
                       controller: _controller,
@@ -423,6 +434,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 unawaited(
                     _controller.refreshRuntimeData(force: true, full: true));
               },
+              onOpenSection: _controller.selectRoute,
               onRouteSelected: (route) {
                 if (route == HomeRoute.activity && state.route == route) {
                   _clearActivitySelection();

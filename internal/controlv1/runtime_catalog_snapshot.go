@@ -2,9 +2,11 @@ package controlv1
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/seanbao/netpilot/internal/appservice"
+	contractv1 "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
 )
@@ -17,7 +19,7 @@ func (e *Executor) buildCatalogRouteSnapshot(ctx context.Context, config *model.
 		if err := ctx.Err(); err != nil {
 			return appservice.RuntimeRoutePlanSnapshotResult{}, err
 		}
-		if err := e.BeforeScopedEnhancementCatalogAdmission(ctx, e.Service); err != nil {
+		if err := e.BeforeScopedEnhancementCatalogAdmission(appservice.RuntimeEnhancementSnapshotHookContext(ctx), e.Service); err != nil {
 			return appservice.RuntimeRoutePlanSnapshotResult{}, routePlanSnapshotHookError(err)
 		}
 		if err := ctx.Err(); err != nil {
@@ -39,6 +41,16 @@ func (e *Executor) buildCatalogRouteSnapshot(ctx context.Context, config *model.
 		ExpectedArtifactSHA256: artifact, NowUnixMS: now.UnixMilli()}
 	admitted, retained, err := e.Service.ReadRuntimeCatalogSnapshotReference(ctx, request)
 	if err != nil {
+		// A reload can preserve the artifact but replace the native owner.
+		// This read has already withdrawn the stale reference. Only the host
+		// may submit a new request against a freshly read configuration.
+		if errors.Is(err, appservice.ErrRuntimeCatalogSource) && ctx.Err() == nil {
+			return appservice.RuntimeRoutePlanSnapshotResult{}, executionError{
+				code: contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE, retryable: true,
+				field:   "build_route_plan_snapshot.catalog_reference",
+				message: "The previous route catalog was withdrawn. Read current state before retrying.",
+			}
+		}
 		return appservice.RuntimeRoutePlanSnapshotResult{}, err
 	}
 	var capture appservice.RuntimeCatalogCapture

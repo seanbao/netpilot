@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from scripts.assert_android_release import (
     AndroidReleaseVerificationError,
     assert_control_v1_protobuf_fields,
+    check_arm64_upgrade_version,
     expected_flutter_version,
     flutter_split_version_code,
     normalize_sha256,
@@ -116,6 +117,29 @@ class AndroidReleaseContractTest(unittest.TestCase):
                 AndroidReleaseVerificationError
             ):
                 normalize_sha256(value)
+
+    def test_arm64_upgrade_uses_app_version_and_rejects_equal_or_lower_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            spec = Path(root) / "pubspec.yaml"
+            spec.write_text("version: 0.1.3-rc.41+6364\n", encoding="utf-8")
+            for previous in (8323, 8363):
+                self.assertEqual(("0.1.3-rc.41", 8364), check_arm64_upgrade_version(spec, previous))
+            for previous in (0, 8364, 8365, 2_100_000_001):
+                with self.assertRaises(AndroidReleaseVerificationError):
+                    check_arm64_upgrade_version(spec, previous)
+            spec.write_text("version: 0.1.3+2100000000\n", encoding="utf-8")
+            with self.assertRaises(AndroidReleaseVerificationError):
+                check_arm64_upgrade_version(spec, 8363)
+
+    def test_standard_and_full_arm64_builds_use_the_same_source_and_floor(self) -> None:
+        make = (Path(__file__).resolve().parents[2] / "Makefile").read_text(encoding="utf-8")
+        for target in ("release-apk-arm64", "release-apk-full", "verify-release-apk"):
+            rule = make.split("\n" + target + ":", 1)[1].split("\n\n", 1)[0]
+            self.assertNotIn("--build-number", rule)
+            self.assertNotIn("--expected-build-number", rule)
+            if target != "verify-release-apk":
+                self.assertIn("check-release-version", rule.splitlines()[0])
+                self.assertIn("--split-per-abi --target-platform android-arm64", rule)
 
     def test_flutter_split_version_code_matches_abi_override_contract(self) -> None:
         self.assertEqual(1001, flutter_split_version_code(1, "armeabi-v7a"))

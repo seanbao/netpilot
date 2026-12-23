@@ -7,53 +7,34 @@ import (
 )
 
 type cachefileStore struct {
-	cache *cachefile.FakeIpStore
+	cache  *cachefile.FakeIpStore
+	prefix netip.Prefix
 }
 
-// GetByHost implements store.GetByHost
 func (c *cachefileStore) GetByHost(host string) (netip.Addr, bool) {
-	return c.cache.GetByHost(host)
+	ip, ok := c.cache.GetByHost(host)
+	return ip, ok && c.prefix.Contains(ip)
 }
-
-// PutByHost implements store.PutByHost
-func (c *cachefileStore) PutByHost(host string, ip netip.Addr) {
-	c.cache.PutByHost(host, ip)
-}
-
-// GetByIP implements store.GetByIP
 func (c *cachefileStore) GetByIP(ip netip.Addr) (string, bool) {
+	if !c.prefix.Contains(ip) {
+		return "", false
+	}
 	return c.cache.GetByIP(ip)
 }
-
-// PutByIP implements store.PutByIP
-func (c *cachefileStore) PutByIP(ip netip.Addr, host string) {
-	c.cache.PutByIP(ip, host)
+func (c *cachefileStore) Bind(host string, ip netip.Addr) error {
+	return c.cache.Bind(c.prefix, host, ip)
 }
-
-// DelByIP implements store.DelByIP
-func (c *cachefileStore) DelByIP(ip netip.Addr) {
-	c.cache.DelByIP(ip)
-}
-
-// Exist implements store.Exist
 func (c *cachefileStore) Exist(ip netip.Addr) bool {
 	_, exist := c.GetByIP(ip)
 	return exist
 }
-
-// CloneTo implements store.CloneTo
-// already persistence
-func (c *cachefileStore) CloneTo(store store) {}
-
-// FlushFakeIP implements store.FlushFakeIP
-func (c *cachefileStore) FlushFakeIP() error {
-	return c.cache.FlushFakeIP()
-}
+func (c *cachefileStore) CloneTo(store store) {} // Shared durable cache.
+func (c *cachefileStore) FlushFakeIP() error  { return c.cache.FlushFakeIP() }
 
 func newCachefileStore(cache *cachefile.CacheFile, prefix netip.Prefix) *cachefileStore {
+	s := cache.FakeIpStore()
 	if prefix.Addr().Is6() {
-		return &cachefileStore{cache.FakeIpStore6()}
-	} else {
-		return &cachefileStore{cache.FakeIpStore()}
+		s = cache.FakeIpStore6()
 	}
+	return &cachefileStore{s, prefix.Masked()}
 }

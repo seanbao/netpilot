@@ -19,6 +19,28 @@ import (
 
 var ErrRouteNativeGroupInspection = errors.New("native group cannot be inspected faithfully")
 
+// One bounded, immutable settings digest. This memo contains no
+// adapter handles, live provider state or validity result.
+type routeSettingsDigest struct {
+	settings  routeGroupSettings
+	probeURL  [sha256.Size]byte
+	providers []routeProviderSettings
+	digest    string
+}
+type routeProviderSettings struct{ name, kind, vehicle string }
+
+func (m *routeSettingsDigest) matches(settings *routeGroupSettings, providers []C.RouteNativeProviderInspection) bool {
+	if m == nil || m.settings != *settings || len(providers) != len(m.providers) {
+		return false
+	}
+	for i, p := range providers {
+		if m.providers[i] != (routeProviderSettings{p.Name, p.Type, p.Vehicle}) {
+			return false
+		}
+	}
+	return true
+}
+
 type routeGroupAlgorithm struct {
 	TestURL         string
 	ExpectedStatus  string
@@ -106,10 +128,20 @@ func routeInspectionFilters(value string) ([]*regexp2.Regexp, error) {
 	return filters, nil
 }
 
+// Inspect only exact, built-in groups. The tunnel guards the concrete
+// outer type; object replacements (including either embedded base) matter
+// even when all descriptive fields of the new object are identical.
+func (gb *GroupBase) RouteNativeGroupAnchors() (group, base any) {
+	if gb == nil || gb.Base == nil {
+		return nil, nil
+	}
+	return gb, gb.Base
+}
+
 // inspectRouteGroup does not enter GetProxies or any native selection/health
 // algorithm. Provider getters only inspect immutable published member lists;
 // the enclosing native capture must additionally fence its actual Source.
-func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected string, disableUDP bool, algorithm routeGroupAlgorithm) (out C.RouteNativeGroupInspection, err error) {
+func (gb *GroupBase) inspectRouteGroup(previous *C.RouteNativeGroupInspection, strategy, selectionMode, rawSelected string, disableUDP bool, algorithm routeGroupAlgorithm) (out C.RouteNativeGroupInspection, err error) {
 	defer func() {
 		if recover() != nil || err != nil {
 			out, err = C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
@@ -146,9 +178,17 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 	case C.Relay, C.Selector, C.URLTest, C.Fallback, C.LoadBalance:
 		return out, ErrRouteNativeGroupInspection
 	}
-	members := make([][]C.Proxy, len(gb.providers))
-	vehicles := make([]P.VehicleType, len(gb.providers))
-	providers := make([]C.RouteNativeProviderInspection, len(gb.providers))
+	var members [][]C.Proxy
+	var vehicles []P.VehicleType
+	var providers []C.RouteNativeProviderInspection
+	if previous == nil {
+		providers = make([]C.RouteNativeProviderInspection, len(gb.providers))
+	} else {
+		if len(previous.Providers) != len(gb.providers) {
+			return out, ErrRouteNativeGroupInspection
+		}
+		providers = previous.Providers
+	}
 	total := 0
 	// Unfiltered groups still validate every live member. They need only the
 	// ordered projection, so avoid a per-member hash table and three copies
@@ -157,6 +197,8 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 	var identities map[C.Proxy]routeMemberIdentity
 	var effective []C.Proxy
 	if filtered {
+		members = make([][]C.Proxy, len(gb.providers))
+		vehicles = make([]P.VehicleType, len(gb.providers))
 		identities = make(map[C.Proxy]routeMemberIdentity)
 	}
 	for i, pd := range gb.providers {
@@ -171,33 +213,62 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 		if !ok || !tracked.AuthorityTracked() {
 			return out, ErrRouteNativeGroupInspection
 		}
-		vehicles[i] = vehicle
 		version := pd.Version()
 		published := pd.Proxies()
 		if len(published) > C.MaxRouteNativeGroupMembers-total {
 			return out, ErrRouteNativeGroupInspection
 		}
 		total += len(published)
+		var batch []C.Proxy
 		if filtered {
-			members[i] = append([]C.Proxy(nil), published...)
-		} else {
+			vehicles[i] = vehicle
+			batch = append([]C.Proxy(nil), published...)
+			members[i] = batch
+		} else if previous == nil {
 			start := len(effective)
 			effective = append(effective, published...)
-			members[i] = effective[start:]
+			batch = effective[start:]
+		} else {
+			// The provider already publishes an immutable snapshot. Compare
+			// it in place, then check its generation again below. A changed
+			// member must never be hidden by a matching name or version.
+			if previous.EmptyFallbackUsed && total != 0 || total > len(previous.EffectiveMembers) {
+				return out, ErrRouteNativeGroupInspection
+			}
+			batch = published
 		}
-		for _, p := range members[i] {
+		for j, p := range batch {
 			identity, err := routeInspectionMemberIdentity(p)
 			if err != nil {
 				return out, ErrRouteNativeGroupInspection
 			}
 			if filtered {
 				identities[p] = identity
+			} else if previous != nil && previous.EffectiveMembers[total-len(batch)+j] != p {
+				return out, ErrRouteNativeGroupInspection
 			}
 		}
 		if pd.Version() != version {
 			return out, ErrRouteNativeGroupInspection
 		}
-		providers[i] = C.RouteNativeProviderInspection{Name: pd.Name(), Type: pd.Type().String(), Vehicle: vehicles[i].String(), Version: version, AuthorityTracked: true}
+		info := C.RouteNativeProviderInspection{Name: pd.Name(), Type: pd.Type().String(), Vehicle: vehicle.String(), Version: version, AuthorityTracked: true}
+		if previous == nil {
+			providers[i] = info
+		} else if providers[i] != info {
+			return out, ErrRouteNativeGroupInspection
+		}
+	}
+	if previous != nil && !filtered {
+		if total == 0 {
+			if !previous.EmptyFallbackUsed || len(previous.EffectiveMembers) != 1 || previous.EffectiveMembers[0] != gb.emptyFallback {
+				return out, ErrRouteNativeGroupInspection
+			}
+		} else {
+			if total != len(previous.EffectiveMembers) {
+				return out, ErrRouteNativeGroupInspection
+			}
+			effective = previous.EffectiveMembers
+		}
 	}
 	if filtered {
 		filters, err := routeInspectionFilters(gb.routeFilter)
@@ -241,25 +312,60 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 	if out.Kind == C.Selector {
 		settingsSelection = algorithm.DefaultSelected
 	}
-	// Preserve the original JSON bytes/hash without reflection or a second
-	// provider projection. Fresh member/version/source checks above and in the
-	// enclosing native custody remain unchanged. Larger settings grow locally.
+	settings := groupSettings(gb, out, strategy, selectionMode, settingsSelection, disableUDP, algorithm, emptyIdentity)
+	// Only reuse the encoding digest. Live members, provider versions, raw
+	// selection and native generations are independently checked every time.
+	// A custom health-check URL can contain credentials. Keep only its hash,
+	// never the URL itself, on automatic groups.
+	key := settings
+	var probeURL [sha256.Size]byte
+	memoize := out.Kind == C.Selector && !filtered && (algorithm.TestURL == "" || algorithm.TestURL == C.DefaultTestURL)
+	if !filtered && (out.Kind == C.URLTest || out.Kind == C.Fallback) && selectionMode == "native_auto" &&
+		len(algorithm.TestURL) <= 512 && len(algorithm.ExpectedStatus) <= 64 {
+		probeURL = sha256.Sum256([]byte(algorithm.TestURL))
+		key.algorithm.TestURL = ""
+		memoize = true
+	}
+	if memoize {
+		if known := gb.routeSettingsDigest.Load(); known.matches(&key, out.Providers) && known.probeURL == probeURL {
+			out.SemanticsSHA256 = known.digest
+			return out, nil
+		}
+	}
 	var scratch [1024]byte
-	encoded := appendRouteGroupSettingsJSON(scratch[:0], gb, out, strategy, selectionMode, settingsSelection, disableUDP, algorithm, emptyIdentity)
+	encoded := settings.appendJSON(scratch[:0], out.Providers)
 	sum := sha256.Sum256(encoded)
-	out.SemanticsSHA256 = "sha256:" + hex.EncodeToString(sum[:])
+	var digest [len("sha256:") + sha256.Size*2]byte
+	off := copy(digest[:], "sha256:")
+	hex.Encode(digest[off:], sum[:])
+	out.SemanticsSHA256 = string(digest[:])
+	if memoize && len(encoded) <= len(scratch) {
+		m := &routeSettingsDigest{settings: key, probeURL: probeURL, digest: out.SemanticsSHA256, providers: make([]routeProviderSettings, len(out.Providers))}
+		for i, p := range out.Providers {
+			m.providers[i] = routeProviderSettings{p.Name, p.Type, p.Vehicle}
+		}
+		gb.routeSettingsDigest.Store(m)
+	}
 	return out, nil
 }
 
 func (s *Selector) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, error) {
+	return s.ReinspectRouteNativeGroup(nil)
+}
+
+func (s *Selector) ReinspectRouteNativeGroup(previous *C.RouteNativeGroupInspection) (C.RouteNativeGroupInspection, error) {
 	if s == nil {
 		return C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
 	}
-	return s.inspectRouteGroup("manual-select", "selector", s.selected.Load(), s.disableUDP,
+	return s.inspectRouteGroup(previous, "manual-select", "selector", s.selected.Load(), s.disableUDP,
 		routeGroupAlgorithm{TestURL: s.testUrl, DefaultSelected: s.routeDefaultSelected})
 }
 
 func (u *URLTest) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, error) {
+	return u.ReinspectRouteNativeGroup(nil)
+}
+
+func (u *URLTest) ReinspectRouteNativeGroup(previous *C.RouteNativeGroupInspection) (C.RouteNativeGroupInspection, error) {
 	if u == nil {
 		return C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
 	}
@@ -267,10 +373,14 @@ func (u *URLTest) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, er
 	if selected != "" {
 		mode = "manual_override"
 	}
-	return u.inspectRouteGroup("url-test", mode, selected, u.disableUDP, routeGroupAlgorithm{TestURL: u.testUrl, ExpectedStatus: u.expectedStatus, Tolerance: u.tolerance})
+	return u.inspectRouteGroup(previous, "url-test", mode, selected, u.disableUDP, routeGroupAlgorithm{TestURL: u.testUrl, ExpectedStatus: u.expectedStatus, Tolerance: u.tolerance})
 }
 
 func (f *Fallback) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, error) {
+	return f.ReinspectRouteNativeGroup(nil)
+}
+
+func (f *Fallback) ReinspectRouteNativeGroup(previous *C.RouteNativeGroupInspection) (C.RouteNativeGroupInspection, error) {
 	if f == nil {
 		return C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
 	}
@@ -278,14 +388,18 @@ func (f *Fallback) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, e
 	if selected != "" {
 		mode = "manual_override"
 	}
-	return f.inspectRouteGroup("fallback", mode, selected, f.disableUDP, routeGroupAlgorithm{TestURL: f.testUrl, ExpectedStatus: f.expectedStatus})
+	return f.inspectRouteGroup(previous, "fallback", mode, selected, f.disableUDP, routeGroupAlgorithm{TestURL: f.testUrl, ExpectedStatus: f.expectedStatus})
 }
 
 func (lb *LoadBalance) RouteNativeGroupInspection() (C.RouteNativeGroupInspection, error) {
+	return lb.ReinspectRouteNativeGroup(nil)
+}
+
+func (lb *LoadBalance) ReinspectRouteNativeGroup(previous *C.RouteNativeGroupInspection) (C.RouteNativeGroupInspection, error) {
 	if lb == nil {
 		return C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
 	}
-	return lb.inspectRouteGroup(lb.routeStrategy, "native_auto", "", lb.disableUDP, routeGroupAlgorithm{TestURL: lb.testUrl, ExpectedStatus: lb.expectedStatus})
+	return lb.inspectRouteGroup(previous, lb.routeStrategy, "native_auto", "", lb.disableUDP, routeGroupAlgorithm{TestURL: lb.testUrl, ExpectedStatus: lb.expectedStatus})
 }
 
 var (

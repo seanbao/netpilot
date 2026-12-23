@@ -14,22 +14,39 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
+// Extra plans exist only for a monitor read. They are leaves in request
+// order, never a second source of policy or a persisted decision.
 type RuntimePathPlanResult struct {
+	Additional  []RuntimePathPlanResult
 	MatchKey    model.RuntimeMatchKey
 	ProbePolicy model.RuntimeProbePolicy
 	RoutePlan   *routing.RoutePlan
 	Source      string
 }
 
-// PlanRuntimePath is the one Core composition seam around routing.Rank. The
-// Host supplies only an authoritative Core snapshot identity and a host; it
-// never interprets, scores, or reorders policy candidates.
-func PlanRuntimePath(req model.RuntimePathPlanRequest) (RuntimePathPlanResult, error) {
+// One immutable policy input per matched rule, local to this read. Different
+// hosts still have distinct match keys and go through Rank independently.
+type runtimePlanInput struct {
+	prepared routing.PreparedRankContext
+	network  routing.NetworkContext
+	health   routing.PathHealthSnapshot
+	probe    model.RuntimeProbePolicy
+	source   string
+}
+
+const MaxRuntimePlanAdditionalHosts = 16
+
+// PlanRuntimePath consumes one authoritative state, network observation and
+// clock. A monitor may include the hosts of a single close batch alongside
+// its empty-host policy read. Nothing is cached across calls or generations.
+func PlanRuntimePath(req model.RuntimePathPlanRequest, additionalHosts ...string) (RuntimePathPlanResult, error) {
 	config := req.RuntimeConfig
-	match := runtimeMatchKeyForHost(req.Host)
+	if len(additionalHosts) > MaxRuntimePlanAdditionalHosts || len(additionalHosts) > 0 && (config == nil || req.Host != "") {
+		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: invalid companion batch")
+	}
 	if config == nil {
 		return RuntimePathPlanResult{
-			MatchKey:    match,
+			MatchKey:    runtimeMatchKeyForHost(req.Host),
 			ProbePolicy: runtimeProbePolicy(nil),
 			Source:      "available_paths",
 		}, nil
@@ -40,72 +57,93 @@ func PlanRuntimePath(req model.RuntimePathPlanRequest) (RuntimePathPlanResult, e
 		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: authoritative Profile, policy, version, or clock is invalid")
 	}
 
-	overlay := firstRuntimeOverlay(config.RuleOverlays, req.Host)
-	source := "runtime_policy"
-	if overlay != nil {
-		match = model.RuntimeMatchKey{
-			Kind:  strings.ToUpper(strings.TrimSpace(overlay.Kind)),
-			Value: strings.TrimSpace(overlay.Value),
-		}
-		if overlay.FixedPath != nil {
-			source = "rule_overlay_fixed"
-		} else {
-			source = "rule_overlay"
-		}
-	} else if !config.RuntimePolicy.Enabled {
-		source = "available_paths"
-	}
-	legacyPolicy := config.RuntimePolicy
-	if overlay == nil && !legacyPolicy.Enabled {
-		legacyPolicy.CandidatePaths = model.DefaultPolicyPaths(config.AvailablePaths)
-	}
-	graph, err := routing.BuildPathGraph(
-		config.Profile,
-		runtimeProfileGraphGeneration(config.Profile.ContentSHA256),
-	)
+	graph, err := routing.BuildPathGraph(config.Profile, runtimeProfileGraphGeneration(config.Profile.ContentSHA256))
 	if err != nil {
 		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: build PathGraph: %w", err)
 	}
+	// Pointer identity is local to config.RuleOverlays, including nil for the
+	// profile default. Equal-looking rules must not share compiled inputs.
+	var inputs map[*model.RuleOverlay]*runtimePlanInput
+	if len(additionalHosts) > 0 {
+		inputs = make(map[*model.RuleOverlay]*runtimePlanInput)
+	}
+	planFor := func(host string) (RuntimePathPlanResult, error) {
+		overlay := firstRuntimeOverlay(config.RuleOverlays, host)
+		match := runtimeMatchKeyForHost(host)
+		if overlay != nil {
+			match = model.RuntimeMatchKey{Kind: strings.ToUpper(strings.TrimSpace(overlay.Kind)), Value: strings.TrimSpace(overlay.Value)}
+		}
+		in := inputs[overlay]
+		if in == nil {
+			input, err := prepareRuntimePlanInput(req, graph, overlay)
+			if err != nil {
+				return RuntimePathPlanResult{}, err
+			}
+			in = &input
+			if inputs != nil {
+				inputs[overlay] = in
+			}
+		}
+		plan, err := routing.Rank(routing.RankInput{
+			Flow:   routing.FlowContext{MatchKey: routing.RouteMatchKey{Kind: match.Kind, Value: match.Value}},
+			Health: in.health, Network: in.network, NowUnixMS: req.NowUnixMS,
+			PlanGeneration: config.StateVersion.Generation, Prepared: in.prepared,
+		})
+		if err != nil {
+			return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: Rank: %w", err)
+		}
+		return RuntimePathPlanResult{RoutePlan: &plan, Source: in.source, MatchKey: match, ProbePolicy: in.probe}, nil
+	}
+	root, err := planFor(req.Host)
+	if err != nil || len(additionalHosts) == 0 {
+		return root, err
+	}
+	root.Additional = make([]RuntimePathPlanResult, len(additionalHosts))
+	for i, h := range additionalHosts {
+		item, err := planFor(h)
+		if err != nil {
+			return RuntimePathPlanResult{}, err
+		}
+		root.Additional[i] = item
+	}
+	return root, nil
+}
+
+func prepareRuntimePlanInput(req model.RuntimePathPlanRequest, graph routing.PathGraph, overlay *model.RuleOverlay) (runtimePlanInput, error) {
+	config := req.RuntimeConfig
+	legacyPolicy := config.RuntimePolicy
+	source := "runtime_policy"
+	if overlay != nil {
+		source = "rule_overlay"
+		if overlay.FixedPath != nil {
+			source = "rule_overlay_fixed"
+		}
+	} else if !legacyPolicy.Enabled {
+		source = "available_paths"
+		legacyPolicy.CandidatePaths = model.DefaultPolicyPaths(config.AvailablePaths)
+	}
 	spec, err := runtimeCanonicalPolicy(config.Profile, graph, legacyPolicy, overlay)
 	if err != nil {
-		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: compile CanonicalPolicySpec: %w", err)
+		return runtimePlanInput{}, fmt.Errorf("runtime planner: compile CanonicalPolicySpec: %w", err)
 	}
 	prepared, err := routing.PrepareRankContext(graph, spec)
 	if err != nil {
-		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: prepare Rank input: %w", err)
+		return runtimePlanInput{}, fmt.Errorf("runtime planner: prepare Rank input: %w", err)
 	}
 	policySHA256, err := routing.CanonicalPolicySHA256(spec)
 	if err != nil {
-		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: hash CanonicalPolicySpec: %w", err)
+		return runtimePlanInput{}, fmt.Errorf("runtime planner: hash CanonicalPolicySpec: %w", err)
 	}
 	network, err := runtimeRankNetworkContext(config, policySHA256, req.NetworkContext)
 	if err != nil {
-		return RuntimePathPlanResult{}, err
+		return runtimePlanInput{}, err
 	}
 	health, err := runtimePathHealthSnapshot(spec, network, config.MetricSamples, req.NowUnixMS)
 	if err != nil {
-		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: reduce PathHealth: %w", err)
+		return runtimePlanInput{}, fmt.Errorf("runtime planner: reduce PathHealth: %w", err)
 	}
-	plan, err := routing.Rank(routing.RankInput{
-		Flow: routing.FlowContext{MatchKey: routing.RouteMatchKey{
-			Kind:  match.Kind,
-			Value: match.Value,
-		}},
-		Health:         health,
-		Network:        network,
-		NowUnixMS:      req.NowUnixMS,
-		PlanGeneration: config.StateVersion.Generation,
-		Prepared:       prepared,
-	})
-	if err != nil {
-		return RuntimePathPlanResult{}, fmt.Errorf("runtime planner: Rank: %w", err)
-	}
-	return RuntimePathPlanResult{
-		RoutePlan:   &plan,
-		Source:      source,
-		MatchKey:    match,
-		ProbePolicy: runtimeProbePolicyFromCanonical(config.RuntimePolicy, spec),
-	}, nil
+	return runtimePlanInput{source: source, prepared: prepared, network: network, health: health,
+		probe: runtimeProbePolicyFromCanonical(config.RuntimePolicy, spec)}, nil
 }
 
 func runtimeUnobservedContextID(config *model.RuntimeConfig) string {

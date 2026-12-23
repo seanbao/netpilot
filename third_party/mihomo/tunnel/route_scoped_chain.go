@@ -107,12 +107,12 @@ type routeScopedChainEdge struct {
 // cached selection. A name, object ordinal, or serialized receipt cannot make
 // it executable. The generation retains transitions even if A returns after B.
 type RouteScopedNativeChainCustody struct {
-	stableSpeedExit bool
-	capture         *RouteNativeInspection
-	branch          []C.Proxy
-	edges           []routeScopedChainEdge
-	binding         *RouteNativeExecutionBinding
-	retired         atomic.Bool
+	fixedChoices bool
+	capture      *RouteNativeInspection
+	branch       []C.Proxy
+	edges        []routeScopedChainEdge
+	binding      *RouteNativeExecutionBinding
+	retired      atomic.Bool
 }
 
 func (*RouteScopedNativeChainCustody) MarshalJSON() ([]byte, error) {
@@ -124,11 +124,17 @@ func (c *RouteScopedNativeChainCustody) Metadata() RouteScopedNativeChainMetadat
 		return RouteScopedNativeChainMetadata{}
 	}
 	m := RouteScopedNativeChainMetadata{}
-	for i := len(c.branch) - 1; i >= 0; i-- {
-		m.AdapterChain = append(m.AdapterChain, c.branch[i].Name())
+	if n := len(c.branch); n != 0 {
+		m.AdapterChain = make([]string, n)
+		for i := n - 1; i >= 0; i-- {
+			m.AdapterChain[n-1-i] = c.branch[i].Name()
+		}
 	}
-	for _, edge := range c.edges {
-		m.Generations = append(m.Generations, RouteScopedNativeChainGeneration{edge.objectIdentity, edge.childIdentity, edge.generation})
+	if n := len(c.edges); n != 0 {
+		m.Generations = make([]RouteScopedNativeChainGeneration, n)
+		for i, edge := range c.edges {
+			m.Generations[i] = RouteScopedNativeChainGeneration{edge.objectIdentity, edge.childIdentity, edge.generation}
+		}
 	}
 	return m
 }
@@ -137,16 +143,33 @@ func (c *RouteScopedNativeChainCustody) Metadata() RouteScopedNativeChainMetadat
 // In particular this never invokes a permit, refreshes a choice or writes any
 // clock/generation/retirement state. Unknown is simply unavailable.
 func (c *RouteScopedNativeChainCustody) NativeCurrent() bool {
-	current, _ := c.check(context.Background(), false)
-	return current
+	return c.NativeCurrentContext(context.Background())
 }
 
 // NativeCurrentContext is the same non-refreshing native-only try-read, with
 // the caller's existing bounded observation context. It creates no authority
 // and never retries or renews an expired source.
 func (c *RouteScopedNativeChainCustody) NativeCurrentContext(ctx context.Context) bool {
-	current, _ := c.check(ctx, false)
-	return current
+	return c.validateNativeCurrent(ctx) == nil
+}
+
+func (c *RouteScopedNativeChainCustody) validateNativeCurrent(ctx context.Context) error {
+	if c == nil || c.binding == nil || ctx == nil || ctx.Err() != nil {
+		return ErrRouteAuthorityUnknown
+	}
+	if !scopedSmallBinding(c.binding) {
+		return ErrRouteNativeBranchUnsupported
+	}
+	if err := c.binding.validateBranch(ctx, validateObservation, nil, c); err != nil {
+		return err
+	}
+	if current, changed := c.checkAutomaticChoices(ctx, false); !current {
+		if changed {
+			return ErrRouteAuthorityChanged
+		}
+		return ErrRouteAuthorityUnknown
+	}
+	return nil
 }
 
 // A sealed transition remains an actual historical native fact after a later
@@ -162,7 +185,7 @@ func (c *RouteScopedNativeChainCustody) TransitionFrom(old *RouteScopedNativeCha
 		if chain.binding == nil || !scopedSmallBinding(chain.binding) {
 			return false
 		}
-		if _, err := chain.binding.resolveEstablished(context.Background()); err != nil {
+		if err := chain.binding.validate(context.Background(), validateObservation, nil); err != nil {
 			return false
 		}
 	}
@@ -191,22 +214,20 @@ func (c *RouteScopedNativeChainCustody) TransitionFrom(old *RouteScopedNativeCha
 	return advanced
 }
 
-func (c *RouteScopedNativeChainCustody) check(ctx context.Context, refresh bool) (current, changed bool) {
+// Selector defaults and generations are checked against the live member
+// list by validateBranch. Automatic groups additionally require their real
+// cached health choice; only an allocation may ask them to refresh.
+func (c *RouteScopedNativeChainCustody) checkAutomaticChoices(ctx context.Context, refresh bool) (current, changed bool) {
 	if c == nil || c.capture == nil || c.retired.Load() || ctx == nil || ctx.Err() != nil {
 		return false, false
 	}
 	if !ruleauthority.IsCurrent(c.capture.source) {
 		return false, true
 	}
-	if !refresh && c.binding != nil {
-		if !scopedSmallBinding(c.binding) {
-			return false, true
-		}
-		if _, err := c.binding.resolveEstablished(ctx); err != nil {
-			return false, false
-		}
-	}
 	for _, edge := range c.edges {
+		if !edge.automatic {
+			continue
+		}
 		reader, ok := edge.group.Adapter().(interface {
 			ReadNativeAutoChoice(context.Context) (C.Proxy, uint64, bool)
 			TryNativeAutoChoice(context.Context) (C.Proxy, uint64, error)
@@ -233,13 +254,13 @@ func (c *RouteScopedNativeChainCustody) check(ctx context.Context, refresh bool)
 			return false, true
 		}
 	}
-	return ctx.Err() == nil && ruleauthority.IsCurrent(c.capture.source), false
+	return ctx.Err() == nil && !c.retired.Load() && ruleauthority.IsCurrent(c.capture.source), false
 }
 
 func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, first string) ([]string, *RouteScopedNativeChainCustody, error) {
 	v := routeNativeBranchValidator{capture: c}
 	path, seen := []string{}, map[string]bool{}
-	chain := &RouteScopedNativeChainCustody{capture: c, stableSpeedExit: true}
+	chain := &RouteScopedNativeChainCustody{capture: c, fixedChoices: true}
 	id := root
 	for depth := 0; depth < MaxRouteScopedBranchNodes; depth++ {
 		index, err := v.index(id)
@@ -252,7 +273,7 @@ func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, 
 			return nil, nil, ErrRouteNativeBranchUnsupported
 		}
 		if row.IsGroup && (row.Kind != C.Selector.String() || row.SelectionMode != "selector") {
-			chain.stableSpeedExit = false
+			chain.fixedChoices = false
 		}
 		chain.branch = append(chain.branch, proxy)
 		if !row.IsGroup {
@@ -271,31 +292,36 @@ func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, 
 		if err != nil || original == nil || generation == 0 {
 			return nil, nil, ErrRouteAuthorityUnknown
 		}
-		next, originalIdentity := "", ""
+		// Resolve the actual child and the optional root override together.
+		// An ID elsewhere in the capture is not proof of group membership.
+		originalIndex, childIndex := -1, -1
+		override := depth == 0 && first != ""
 		for _, memberID := range row.EffectiveMembers {
 			memberIndex, err := v.index(memberID)
-			if err == nil && c.retained[memberIndex] == original {
-				next, originalIdentity = memberID, c.objects[memberIndex].RuntimeIdentity
+			if err != nil {
+				return nil, nil, err
+			}
+			if originalIndex < 0 && c.retained[memberIndex] == original {
+				originalIndex = memberIndex
+				if !override {
+					childIndex = memberIndex
+				}
+			}
+			if override && memberID == first {
+				childIndex = memberIndex
+			}
+			if originalIndex >= 0 && childIndex >= 0 {
 				break
 			}
 		}
-		if next == "" {
+		if originalIndex < 0 {
 			return nil, nil, ErrRouteAuthorityChanged
 		}
-		if depth == 0 && first != "" {
-			next = first
-		}
-		childIndex, err := v.index(next)
-		if err != nil {
-			return nil, nil, err
-		}
-		found := false
-		for _, memberID := range row.EffectiveMembers {
-			found = found || next == memberID
-		}
-		if !found {
+		if childIndex < 0 {
 			return nil, nil, ErrRouteNativeBranchUnsupported
 		}
+		originalIdentity := c.objects[originalIndex].RuntimeIdentity
+		next := c.objects[childIndex].ObjectID
 		chain.edges = append(chain.edges, routeScopedChainEdge{originalIdentity: originalIdentity, automatic: row.Kind == C.URLTest.String() || row.Kind == C.Fallback.String(), group: proxy, original: original, child: c.retained[childIndex], generation: generation,
 			objectIdentity: row.RuntimeIdentity, childIdentity: c.objects[childIndex].RuntimeIdentity})
 		path = append(path, next)
@@ -440,5 +466,5 @@ func (e *RouteScopedExecution) LeafIdentity() string {
 // StableSpeedPriorExit identifies a particular retained leaf branch. Automatic
 // selection, balancing and implicit dialer hops cannot identify a stable exit.
 func (c *RouteScopedNativeChainCustody) StableSpeedPriorExit() bool {
-	return c != nil && c.stableSpeedExit
+	return c != nil && c.fixedChoices
 }

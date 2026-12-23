@@ -35,26 +35,27 @@ type nativePersistentScopedPermit struct {
 	execution atomic.Pointer[appservice.RuntimePersistentRepairScopedExecutionLease]
 }
 
+// Established use receipts only require the original physical source.
+// Allocation additionally requires a live preparation or installed binding.
+// Join both identities in one read of the publication, never across a write.
 func (b *nativePersistentScopedBinding) physicalCurrent() bool {
-	if b == nil || b.owner == nil || b.dns == nil || b.native == nil || b.projection == nil || b.dns.revoked.Load() ||
-		!ruleauthority.IsCurrent(b.native.header.Source) || !b.native.inspection.Current() || !b.projection.native.Current() || !operations.TryLock() {
+	return b.sourceCurrent(false)
+}
+
+func (b *nativePersistentScopedBinding) sourceCurrent(allocation bool) bool {
+	if b == nil || b.owner == nil || b.dns == nil || b.native == nil || b.projection == nil ||
+		!ruleauthority.IsCurrent(b.native.header.Source) || !b.native.inspection.Current() || !b.projection.native.Current() || !operations.TryRLock() {
 		return false
 	}
-	defer operations.Unlock()
-	if currentRouteAuthorityOwner.Load() != b.owner || dnsCapture != b.dns || b.native.owner != b.owner || b.owner.OwnerEpoch != b.facts.Publication.OwnerEpoch ||
+	defer operations.RUnlock()
+	if b.dns.revoked.Load() || currentRouteAuthorityOwner.Load() != b.owner || dnsCapture != b.dns || b.native.owner != b.owner || b.owner.OwnerEpoch != b.facts.Publication.OwnerEpoch ||
 		b.owner.ArtifactSHA256 != b.facts.Publication.ArtifactSHA256 || b.dns.source.OwnerEpoch != b.owner.OwnerEpoch || b.dns.source.ArtifactSHA256 != b.owner.ArtifactSHA256 || b.owner.RuntimeToken != dnsRuntimeToken || !state.mu.TryRLock() {
 		return false
 	}
 	current := state.initialized && state.configLoaded && state.tun == b.owner.tun
 	state.mu.RUnlock()
-	return current
-}
-func (b *nativePersistentScopedBinding) NativeCurrent() bool {
-	if b == nil || !time.Now().Before(b.deadline) || time.Now().UnixMilli() < b.facts.IssuedAtUnixMS || time.Now().UnixMilli() >= b.facts.ValidUntilUnixMS || !b.physicalCurrent() {
-		return false
-	}
-	if !operations.TryLock() {
-		return false
+	if !current || !allocation {
+		return current
 	}
 	installed := false
 	if b.permit != nil {
@@ -64,9 +65,13 @@ func (b *nativePersistentScopedBinding) NativeCurrent() bool {
 			}
 		}
 	}
-	current := (installed || currentRouteNativeInspection == b.native) && !b.native.revoked && currentRouteAuthorityRead == b.native.catalog
-	operations.Unlock()
-	return current && (b.actor == nil || b.actor.NativeCurrent())
+	return (installed || currentRouteNativeInspection == b.native) && !b.native.revoked.Load() && currentRouteAuthorityRead == b.native.catalog
+}
+
+func (b *nativePersistentScopedBinding) NativeCurrent() bool {
+	now := time.Now()
+	return b != nil && now.Before(b.deadline) && now.UnixMilli() >= b.facts.IssuedAtUnixMS && now.UnixMilli() < b.facts.ValidUntilUnixMS &&
+		b.sourceCurrent(true) && (b.actor == nil || b.actor.NativeCurrent())
 }
 func (b *nativePersistentScopedBinding) Facts() appservice.RuntimePersistentRepairScopedBindingFacts {
 	if b == nil {
@@ -84,49 +89,40 @@ func (p *nativePersistentScopedPermit) Facts() tunnel.RouteScopedPermitFacts {
 	return p.facts
 }
 func (p *nativePersistentScopedPermit) Current() bool {
-	if p == nil || p.binding == nil {
+	return p.current(context.Background())
+}
+
+func (p *nativePersistentScopedPermit) CurrentWithContextFor(ctx context.Context, original tunnel.RouteScopedExecutionPermit) (bool, string) {
+	if ctx == nil || ctx.Err() != nil || original == nil {
+		return false, "unspecified"
+	}
+	if original != p {
+		return original.Current() && ctx.Err() == nil, "unspecified"
+	}
+	return p.current(ctx), "unspecified"
+}
+
+func (p *nativePersistentScopedPermit) current(ctx context.Context) bool {
+	if p == nil || p.binding == nil || ctx == nil || ctx.Err() != nil {
 		return false
 	}
-	// Only private control-lane preparation can use this state. No selection
-	// exposes the actor until the same binding is joined to committed Core custody.
 	lease := p.execution.Load()
 	if lease == nil {
-		return p.binding.NativeCurrent()
+		// No socket can use a private binding while it is being prepared.
+		return p.binding.NativeCurrent() && p.execution.Load() == nil && ctx.Err() == nil
 	}
-	// Retain this original lease and wait only for an authenticated Core store
-	// lock collision. Every unavailable Native/holder/authority result fails
-	// immediately, including an old actor after revoke or source replacement.
-	deadline := time.Now().Add(tunnel.MaxRouteScopedValidationDuration)
-	originalUntil := lease.ValidUntilUnixMS()
-	for sampledNow := time.Now(); sampledNow.Before(deadline) && sampledNow.UnixMilli() < originalUntil; sampledNow = time.Now() {
-		if !p.binding.NativeCurrent() {
-			return false
-		}
-		h := installedPersistentScopedHolder.Load()
-		if h == nil || !h.owns(p, lease) || !h.nativeCurrent() || h.core == nil {
-			return false
-		}
-		collectionStatus := h.core.CurrentReadStatus()
-		switch collectionStatus {
-		case appservice.RuntimeScopedCurrentReady, appservice.RuntimeScopedCurrentStoreBusy:
-		default:
-			return false
-		}
-		// A busy collection cannot hide an unavailable original lease. Read
-		// both existing objects; only two Ready results authorize this actor.
-		leaseStatus := lease.CurrentReadStatus()
-		switch leaseStatus {
-		case appservice.RuntimeScopedCurrentReady, appservice.RuntimeScopedCurrentStoreBusy:
-		default:
-			return false
-		}
-		if collectionStatus == appservice.RuntimeScopedCurrentReady && leaseStatus == appservice.RuntimeScopedCurrentReady {
-			return true
-		}
-		time.Sleep(time.Millisecond)
+	h := installedPersistentScopedHolder.Load()
+	if h == nil || h.core == nil || !h.owns(p, lease) || lease.NativeBinding() != p.binding {
+		return false
 	}
-	return false
+	return currentScopedRepair(ctx, lease.ValidUntilUnixMS(), func(ctx context.Context) bool {
+		// The collection joins each actual binding, including this one.
+		// A superseding holder cannot lend its permission to this actor.
+		return h.sourceCurrent() && h.core.CurrentForAllocation(ctx, lease) && h.sourceCurrent() &&
+			p.execution.Load() == lease
+	})
 }
+
 func (p *nativePersistentScopedPermit) AllowsRouteScopedCandidateRoot(r tunnel.RouteScopedNativeRootIdentity) bool {
 	return p != nil && p.binding != nil && p.binding.record.Reviewed.Permissions.AllowSelectedOtherRoot && r == p.other
 }
@@ -155,7 +151,7 @@ func findPersistentScopedRole(objects map[string]tunnel.RouteNativeObject, role 
 }
 
 func PrepareRuntimePersistentRepairScopedBinding(ctx context.Context, req appservice.RuntimePersistentRepairScopedBindingRequest) (appservice.RuntimePersistentRepairScopedBindingWitness, error) {
-	if ctx == nil || ctx.Err() != nil || req.Record == nil || rulerepair.ValidateScopedPersistentRepairRecord(*req.Record) != nil || req.ProfileID != req.Record.Reviewed.ProfileID || req.ConfigurationRevision != req.Record.Reviewed.ConfigurationRevision || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || req.Record == nil || rulerepair.ValidateScopedPersistentRepairRecord(*req.Record) != nil || req.ProfileID != req.Record.Reviewed.ProfileID || req.ConfigurationRevision != req.Record.Reviewed.ConfigurationRevision || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	// Persistent permission is independently committed. Its read-only native
@@ -163,7 +159,7 @@ func PrepareRuntimePersistentRepairScopedBinding(ctx context.Context, req appser
 	catalog := currentRouteAuthorityRead
 	parentCurrent := catalog != nil && catalog.header.CaptureID == req.CatalogCaptureID && catalog.currentLocked()
 	refresh := parentCurrent && (currentRouteNativeInspection == nil || currentRouteNativeInspection.catalog != catalog || !currentRouteNativeInspection.currentLocked())
-	operations.Unlock()
+	operations.RUnlock()
 	if !parentCurrent {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
@@ -172,14 +168,14 @@ func PrepareRuntimePersistentRepairScopedBinding(ctx context.Context, req appser
 			return nil, err
 		}
 	}
-	if ctx.Err() != nil || !operations.TryLock() {
+	if ctx.Err() != nil || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	native, owner, dns := currentRouteNativeInspection, currentRouteAuthorityOwner.Load(), dnsCapture
 	valid := native != nil && owner != nil && dns != nil && !dns.revoked.Load() && native.header.CatalogCaptureID == req.CatalogCaptureID &&
 		dns.source.OwnerEpoch == req.Publication.OwnerEpoch && dns.source.ArtifactSHA256 == req.Publication.ArtifactSHA256 &&
 		native.header.OwnerEpoch == req.Publication.OwnerEpoch && native.header.LoadedArtifactSHA256 == req.Publication.ArtifactSHA256 && native.header.Source == (ruleauthority.Source{NativeEpoch: req.Publication.NativeEpoch, RuleRevision: req.Publication.RuleRevision, ProxyRevision: req.Publication.ProxyRevision}) && native.currentLocked()
-	operations.Unlock()
+	operations.RUnlock()
 	if !valid {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}

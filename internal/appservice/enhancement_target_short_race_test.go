@@ -77,7 +77,10 @@ func TestActualClosedShortPreferenceAndTLSRace(t *testing.T) {
 			if tc.name == "mature_winner" && rank.OrderedCandidateIdentities[0] != f.query.Candidates[1].Identity {
 				t.Fatal("full exchange Rank did not select faster application path", rank)
 			}
-			d, guard := ticket.ClaimTLSHelloRace(t.Context(), candidates)
+			d, guard, skip := ticket.ClaimTLSHelloRaceWithReason(t.Context(), candidates)
+			if tc.wantRace && skip != "" || !tc.wantRace && skip != "measured_lead" {
+				t.Fatalf("unexpected skip evidence %q", skip)
+			}
 			actual := guard != nil && guard(t.Context())
 			t.Logf("ordered_primary_is_faster=%t actual_race=%t configured_stagger_ms=%d secondary_retained=true", rank.OrderedCandidateIdentities[0] == f.query.Candidates[1].Identity, actual, d.Milliseconds())
 			if actual != tc.wantRace {

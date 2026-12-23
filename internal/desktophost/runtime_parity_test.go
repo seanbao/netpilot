@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -285,6 +286,94 @@ func trackTestConnection(t *testing.T, conn, peer net.Conn) statistic.Tracker {
 		}
 	})
 	return tracker
+}
+
+func TestDesktopMixedPortReservesBothProtocols(t *testing.T) {
+	// Occupy only UDP on the first ephemeral TCP address, just before bind.
+	// This exercises a real conflict without knowing the OS port range.
+	var other net.PacketConn
+	lc := net.ListenConfig{Control: func(network, address string, _ syscall.RawConn) error {
+		if network == "udp4" && other == nil {
+			var err error
+			other, err = net.ListenPacket("udp4", address)
+			return err
+		}
+		return nil
+	}}
+	i, err := newIngressWithConfig("127.0.0.1:0", lc)
+	if other != nil {
+		defer other.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer i.Close()
+	addr := i.listener.Address()
+	if other == nil || addr == other.LocalAddr().String() || i.reserved == nil || i.reserved.LocalAddr().String() != addr {
+		t.Fatal("auto port did not reserve a fresh TCP/UDP pair")
+	}
+	// An explicit port must fail without publishing a different listener.
+	if fixed, err := newIngress(other.LocalAddr().String()); fixed != nil || !errors.Is(err, ingressAddressInUse) {
+		if fixed != nil {
+			fixed.Close()
+		}
+		t.Fatal("fixed port ignored an occupied UDP socket", err)
+	}
+	rebound, err := net.Listen("tcp4", other.LocalAddr().String())
+	if err != nil {
+		t.Fatal("conflict leaked the TCP listener", err)
+	}
+	rebound.Close()
+	if err := i.openUDP(); err != nil || i.udp.Address() != addr || i.reserved != nil {
+		t.Fatal("SOCKS did not adopt the reserved socket", err)
+	}
+	if err := i.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDesktopMixedPortReservationRollback(t *testing.T) {
+	i, err := newIngress("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := i.listener.Address()
+	// Simulate a failed configuration before the UDP handler is installed.
+	if err := i.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.openUDP(); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("closed ingress reopened", err)
+	}
+	next, err := newIngress(addr)
+	if err != nil {
+		t.Fatal("pre-publication cleanup left a bound socket", err)
+	}
+	next.Close()
+}
+
+func TestDesktopMixedPortRetriesOnlyConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  int
+	}{{ingressAddressInUse, 8}, {errors.New("denied"), 1}} {
+		calls := 0
+		lc := net.ListenConfig{Control: func(network, _ string, _ syscall.RawConn) error {
+			if network == "udp4" {
+				calls++
+				return tc.cause
+			}
+			return nil
+		}}
+		i, err := newIngressWithConfig("127.0.0.1:0", lc)
+		if i != nil {
+			i.Close()
+			t.Fatal("unexpected listener")
+		}
+		if !errors.Is(err, tc.cause) || calls != tc.want {
+			t.Fatalf("bind %v returned %v after %d attempts, want %d", tc.cause, err, calls, tc.want)
+		}
+	}
 }
 
 func TestDesktopCloseConnectionInspection(t *testing.T) {

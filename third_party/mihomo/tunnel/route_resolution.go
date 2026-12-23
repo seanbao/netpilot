@@ -293,6 +293,32 @@ func publishRouteResolution(
 	return resolution
 }
 
+// These are process-local counts of selection returns, never dial or
+// application results. No observer, per-packet sampling or timer is needed.
+type scopedDecisionCounts struct {
+	applied, planExpired, applyExpired, declined atomic.Int64
+}
+
+var scopedDecisions scopedDecisionCounts
+
+func ScopedDecisionCounts() (applied, planExpired, applyExpired, declined int64) {
+	return scopedDecisions.applied.Load(), scopedDecisions.planExpired.Load(),
+		scopedDecisions.applyExpired.Load(), scopedDecisions.declined.Load()
+}
+
+// A timer notification can be delayed. Count a late refusal at its original
+// occurrence deadline, separately from an on-time guard rejection. A late
+// return does not prove which check originally declined the selection.
+func (c *scopedDecisionCounts) rejected(original context.Context) {
+	if original != nil {
+		if deadline, ok := original.Deadline(); ok && !time.Now().Before(deadline) {
+			c.applyExpired.Add(1)
+			return
+		}
+	}
+	c.declined.Add(1)
+}
+
 func applyRouteResolutionSelection(
 	metadata *C.Metadata,
 	original C.Proxy,
@@ -339,6 +365,16 @@ func applyRouteResolutionSelection(
 		return holder.selectRoute(resolution)
 	}()
 	if selection.ScopedExecution != nil {
+		// A failed apply owns cleanup only for this exact match. An unrelated
+		// or replayed selection cannot release another occurrence's decision.
+		s := selection.ScopedExecution
+		if s.occurrence != nil && s.occurrence == resolution.nativeRuleContext && s.occurrence.metadata == metadata {
+			defer func() {
+				if selectedProxy != s.actor {
+					s.actor.discardUnstartedSelection()
+				}
+			}()
+		}
 		if selection.Adapter != "" || selection.SecondaryAdapter != "" || len(selection.FallbackAdapters) != 0 || selection.HedgeDelayMS != 0 ||
 			selection.SelectionKind != "" || selection.Enforce || selection.FixedAdmission != nil || selection.PersistentAdmission != nil ||
 			selection.TemporaryAdmission != nil || selection.TransferPathAdmission != nil || selection.TransferTrialAdmission != nil ||
@@ -355,10 +391,15 @@ func applyRouteResolutionSelection(
 		}
 		if actor != nil {
 			diagnosticReason = "scoped_single_primary_selected"
+			scopedDecisions.applied.Add(1)
 			return actor
 		}
 		diagnosticReason = "scoped_selection_declined"
+		scopedDecisions.rejected(resolution.ScopedValidationContext())
 		return original
+	}
+	if selection.DiagnosticReason == "scoped_budget_exhausted" {
+		scopedDecisions.planExpired.Add(1)
 	}
 	// Validate the final route at publication, after looking up every candidate.
 	// A group may select a control/reject adapter or its source may change while
@@ -550,15 +591,7 @@ func catalogProxyRoutable(proxy C.Proxy, metadata *C.Metadata) bool {
 }
 
 func validRoutePlanSelectionSHA256(value string) bool {
-	if len(value) != len("sha256:")+sha256.Size*2 || !strings.HasPrefix(value, "sha256:") {
-		return false
-	}
-	raw := strings.TrimPrefix(value, "sha256:")
-	if raw != strings.ToLower(raw) {
-		return false
-	}
-	_, err := hex.DecodeString(raw)
-	return err == nil
+	return routeNativeHash(value)
 }
 
 func newRouteResolution(

@@ -10,6 +10,7 @@ import '../activity/target_diagnosis.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
+import '../app_strings.dart';
 import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models/diagnostic_models.dart';
 import '../bridge/models/runtime_models.dart';
@@ -96,7 +97,220 @@ class HomeConnectionAppFilter {
       );
 }
 
+/// The monitor refreshes observedAt on open sockets. Showing that as the
+/// selection time would make an old path look like a new routing decision.
+(String, String)? homeConnectionTime(
+    BuildContext context, RuntimeObservationView flow) {
+  String text(String zh, String en) => targetText(context, zh, en);
+  if (flow.createdAt <= 0 ||
+      (flow.observedAt > 0 && flow.createdAt > flow.observedAt) ||
+      (flow.closedAt > 0 && flow.createdAt > flow.closedAt)) {
+    return flow.lastEventAt > 0
+        ? (
+            text('观测时间', 'Observed'),
+            formatUnixTimestampMinute(flow.lastEventAt)
+          )
+        : null;
+  }
+  final sec = (flow.createdAt % 60).toString().padLeft(2, '0');
+  final stamp = '${formatUnixTimestampMinute(flow.createdAt)}:$sec';
+  return (text('建立时间', 'Opened'), stamp);
+}
+
+String? homeTlsRaceSkipLabel(BuildContext context, RuntimeTlsRaceSkip? skip) {
+  String text(String zh, String en) => targetText(context, zh, en);
+  return switch (skip) {
+    RuntimeTlsRaceSkip.disabled =>
+      text('未启用并行握手', 'Parallel handshakes disabled'),
+    RuntimeTlsRaceSkip.noStandby => text('无可竞速的备选', 'No eligible standby'),
+    RuntimeTlsRaceSkip.serialPlan => text('按顺序尝试线路', 'Serial attempts'),
+    RuntimeTlsRaceSkip.transferActive =>
+      text('正在测量下载速度', 'Measuring download speed'),
+    RuntimeTlsRaceSkip.measuredLead =>
+      text('已有实测领先线路', 'Recent leader on record'),
+    RuntimeTlsRaceSkip.unsupportedPath =>
+      text('线路不支持并行握手', 'Route cannot race handshakes'),
+    RuntimeTlsRaceSkip.nonTls =>
+      text('首包未见 TLS 握手', 'No TLS handshake in first packet'),
+    RuntimeTlsRaceSkip.incomplete =>
+      text('未及时收到完整握手', 'Incomplete handshake at inspection'),
+    RuntimeTlsRaceSkip.unsupportedHello =>
+      text('此握手不适合并行比较', 'Handshake unsuitable for a race'),
+    RuntimeTlsRaceSkip.trailingData =>
+      text('握手后已有数据', 'Data already follows handshake'),
+    RuntimeTlsRaceSkip.primaryReady =>
+      text('备选启动前首选已响应', 'Primary replied before standby started'),
+    null => null,
+  };
+}
+
+/// Candidate membership describes one selection window. Only an overlapping
+/// TLS receipt can establish that two paths actually competed.
+String? homeSelectionEvidence(BuildContext context, HomeNetworkConnection line,
+    {bool compact = false}) {
+  final flow = line.observation;
+  final review = flow.routeDecision?.review;
+  String text(String zh, String en) => targetText(context, zh, en);
+  if (flow.routeSource == RuntimeRouteSource.unknown) return null;
+  if (review == null) {
+    if (flow.routeSource == RuntimeRouteSource.yaml &&
+        flow.routeDecision?.originalAdapter.isNotEmpty == true) {
+      return text('按配置转发，未记录比较过程', 'Configured route · no comparison recorded');
+    }
+    return null;
+  }
+  final count = review.count;
+  final candidateCount =
+      text('$count 条候选', count == 1 ? '1 candidate' : '$count candidates');
+  final family = review.directMissingIpVersion;
+  final scope = review.directCandidate
+      ? text('含直连', 'incl. direct')
+      : family != 0
+          ? text('当时网络无 IPv$family 直连', 'No direct IPv$family on that network')
+          : text('无直连', 'no direct');
+  if (review.basis == RuntimeSelectionBasis.tlsRace) {
+    final us = review.serverHelloUs;
+    final latency = us > 0
+        ? ' · ${(us / 1000).toStringAsFixed(us < 100000 ? 1 : 0)} ms'
+        : '';
+    final result = review.directRaced
+        ? (line.direct
+            ? text('直连先响应', 'Direct replied first')
+            : text('代理先于直连响应', 'Proxy replied before direct'))
+        : text('代理间竞速', 'Proxy race');
+    final headline = 'TLS · $result$latency';
+    if (compact && family != 0) return '$result · $scope';
+    return compact ? headline : '$headline\n$candidateCount · $scope';
+  }
+  final detail = review.detail;
+  final gap = review.priorDeliveryGapMs;
+  final previous =
+      gap > 0 ? text('过往快至少 $gap ms', 'Previously ≥$gap ms faster') : null;
+  final explanation = switch (detail) {
+    RuntimeSelectionDetail.cold => text('暂无可用记录，先用原路', 'No usable history yet'),
+    RuntimeSelectionDetail.learning =>
+      text('继续观察原路', 'Observing original route'),
+    RuntimeSelectionDetail.waiting =>
+      text('等待上次试路结果', 'Waiting for trial result'),
+    RuntimeSelectionDetail.cooldown => text('备选线路暂缓重试', 'Pausing retries'),
+    RuntimeSelectionDetail.budget => text('本轮试路次数已用完', 'Trial limit reached'),
+    RuntimeSelectionDetail.window =>
+      text('本轮剩余时间不足', 'Too little time for a trial'),
+    RuntimeSelectionDetail.opening =>
+      text('原路仍在等，试用另一条', 'Original still pending · trying another route'),
+    RuntimeSelectionDetail.earlyReview =>
+      text('多条连接等待中，提前试路', 'Parallel requests pending · early trial'),
+    RuntimeSelectionDetail.discovery =>
+      text('首次试用这条线路', 'First trial on this route'),
+    RuntimeSelectionDetail.confirmation =>
+      text('复测备选线路', 'Checking a previous trial'),
+    RuntimeSelectionDetail.recheck =>
+      text('重新比较线路', 'Rechecking route quality'),
+    RuntimeSelectionDetail.batchWait =>
+      text('同批试路已达上限', 'Batch trial limit reached'),
+    RuntimeSelectionDetail.costGuard => compact
+        ? text('备选近期较慢', 'Recent slow replies')
+        : text('备选近期较慢，暂缓试路', 'Recent slow replies · trial deferred'),
+    RuntimeSelectionDetail.shortPair =>
+      text('沿用首轮比较结果', 'Recent delivery lead'),
+    RuntimeSelectionDetail.interactive =>
+      text('按短请求耗时比较', 'Compared short requests'),
+    RuntimeSelectionDetail.segments =>
+      text('按前 512 KiB 到达时间比较', 'Compared time to 512 KiB'),
+    RuntimeSelectionDetail.historyPaused =>
+      text('近期响应变慢，暂停复用', 'Slower replies · history paused'),
+    RuntimeSelectionDetail.historyExpired =>
+      text('历史结果已过期，等待新样本', 'Past result due for review'),
+    RuntimeSelectionDetail.historyContext =>
+      text('选路条件已变，暂不复用', 'Route conditions changed'),
+    RuntimeSelectionDetail.recent => text('参考近期收发', 'Recent transfers'),
+    RuntimeSelectionDetail.history => text('参考历史收发', 'Past transfers'),
+    RuntimeSelectionDetail.service =>
+      text('参考同服务表现，提前试路', 'Earlier trial based on related hosts'),
+    RuntimeSelectionDetail.stalled =>
+      text('此前响应慢，尝试其他线路', 'Trying another route after a slow response'),
+    RuntimeSelectionDetail.bulk => text('记录传输速度', 'Measuring throughput'),
+    RuntimeSelectionDetail.datagram => text('UDP 沿用原路', 'Original UDP route'),
+    RuntimeSelectionDetail.quicTrial =>
+      text('QUIC 试用另一条线路', 'QUIC route trial'),
+    RuntimeSelectionDetail.quicRecovery =>
+      text('QUIC 等待后试用备用线路', 'QUIC retry after a stall'),
+    RuntimeSelectionDetail.quicComparison =>
+      text('参考 QUIC 收发耗时', 'Previous QUIC response times'),
+    null => null,
+  };
+  final title = explanation ??
+      switch (review.basis) {
+        RuntimeSelectionBasis.original => text('原线路优先', 'Original preferred'),
+        RuntimeSelectionBasis.onlyEligible =>
+          text('仅一条符合条件', 'One eligible path'),
+        RuntimeSelectionBasis.ranked => text('按综合评分选线', 'Selected by score'),
+        RuntimeSelectionBasis.stable => text('沿用已有线路', 'Kept previous route'),
+        RuntimeSelectionBasis.collecting =>
+          text('测量下载基准', 'Measuring baseline'),
+        RuntimeSelectionBasis.trialEnded =>
+          text('试用结束，回到基准线路', 'Trial ended, back to baseline'),
+        RuntimeSelectionBasis.transferRetained =>
+          text('下载对比后保留基准线路', 'Kept download baseline'),
+        RuntimeSelectionBasis.fallback => text('备用线路接管', 'Fallback'),
+        RuntimeSelectionBasis.exploration => text('试用候选线路', 'Trial route'),
+        RuntimeSelectionBasis.transfer => text('按传输表现选线', 'Transfer history'),
+        RuntimeSelectionBasis.fixed => text('遵循固定规则', 'Fixed by rule'),
+        _ => text('已参与选路', 'Smart routing applied'),
+      };
+  // Report the gate recorded for this flow. Do not infer a protocol from a
+  // port or infer a winner from the presence of a candidate.
+  final why = homeTlsRaceSkipLabel(context, review.tlsRaceSkip);
+  if (explanation != null) {
+    final headline = previous == null ? title : '$title · $previous';
+    final contextLine = <String>[
+      if (!compact) candidateCount,
+      scope,
+      if (why != null) why,
+    ].join(' · ');
+    // A reason can describe a trial or evidence from an earlier visit.
+    // It cannot establish the result of today's business request.
+    if (compact &&
+        family == 0 &&
+        why == null &&
+        (previous != null ||
+            detail?.deferredTrial == true ||
+            detail?.heldHistory == true ||
+            detail == RuntimeSelectionDetail.segments ||
+            detail == RuntimeSelectionDetail.interactive)) {
+      return headline;
+    }
+    return '$headline\n$contextLine';
+  }
+  if (why != null || review.directCandidate && !line.direct) {
+    final mode = flow.network.toLowerCase() == 'udp'
+        ? text('UDP 单路', 'Single UDP path')
+        : why == null
+            ? text('未记录竞速', 'No race recorded')
+            : text('本次未竞速', 'No race');
+    final summary = compact
+        ? '$title · $scope · $mode'
+        : '$title · $mode\n$candidateCount · $scope';
+    final withReason = why == null ? summary : '$summary · $why';
+    // Use the recorded lifetime, never wall-clock age of a stale snapshot.
+    final held = flow.network.toLowerCase() == 'tcp' &&
+        !line.direct &&
+        review.directCandidate &&
+        flow.active &&
+        flow.closedAt <= 0 &&
+        flow.createdAt > 0 &&
+        flow.observedAt - flow.createdAt >= 60 &&
+        review.basis != RuntimeSelectionBasis.fixed;
+    if (!held) return withReason;
+    final next = text('现有连接保持出口，新连接再选路',
+        'This connection keeps its route. New ones are evaluated again.');
+    return '$withReason\n$next';
+  }
+  return compact ? '$title · $scope' : '$title\n$candidateCount · $scope';
+}
+
 String? homeRouteReason(BuildContext context, HomeNetworkConnection line) =>
+    homeSelectionEvidence(context, line) ??
     switch (line.observation.routeDecision?.reason) {
       RuntimeRouteChangeReason.fallback => targetText(
           context,
@@ -171,6 +385,8 @@ AccessMapLineReadings homeInlineLineReadings(
           '${targetText(context, '原配置出口', 'Original route')} · $route',
         if (homeRouteReason(context, line) case final reason?) reason,
       ],
+      if (!changed)
+        if (homeSelectionEvidence(context, line) case final evidence?) evidence,
       if (sample != null) ..._downloadReadings(context, sample),
     ],
   );
@@ -243,6 +459,47 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
 }) async {
   final controls = ConnectionControlsScope.maybeOf(context);
   ModalRoute<dynamic>? sheet;
+  final palette = Theme.of(context).colorScheme;
+  final dark = palette.brightness == Brightness.dark;
+  final fill = backgroundColor ?? (dark ? palette.surface : Colors.white);
+  final border =
+      BorderSide(color: dark ? palette.outlineVariant : NetPilotTheme.hairline);
+  final desktop = context
+          .getInheritedWidgetOfExactType<AppStringsScope>()
+          ?.strings
+          .isDesktop ??
+      false;
+  if (desktop) {
+    final result = await showDialog<T>(
+      context: context,
+      useRootNavigator: false,
+      barrierLabel: barrierLabel,
+      animationStyle: ExperienceMotion.inspection(context) == Duration.zero
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (context) {
+        if (waitForDismissal) sheet = ModalRoute.of(context);
+        return Dialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          constraints: constraints ?? const BoxConstraints(maxWidth: 720),
+          backgroundColor: fill,
+          shape: RoundedRectangleBorder(
+            side: border,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: connectionAwareBottomSheet(context,
+                controlsBuilder: controls, child: builder(context)),
+          ),
+        );
+      },
+    );
+    if (result != null && waitForDismissal) await sheet?.completed;
+    return result;
+  }
   final result = await showModalBottomSheet<T>(
     context: context,
     barrierLabel: barrierLabel,
@@ -250,10 +507,10 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
     isScrollControlled: true,
     showDragHandle: false,
     constraints: constraints,
-    backgroundColor: backgroundColor ?? Colors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      side: BorderSide(color: NetPilotTheme.hairline),
+    backgroundColor: fill,
+    shape: RoundedRectangleBorder(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      side: border,
     ),
     sheetAnimationStyle: ExperienceMotion.inspection(context) == Duration.zero
         ? AnimationStyle.noAnimation
@@ -700,6 +957,8 @@ class HomeLineDetails extends StatelessWidget {
         ? onFilterByApp
         : null;
     final comparison = homeNetworkRouteComparison(context, line);
+    final routeLabel = text('为此目标设置路线', 'Route this destination');
+    final recordsLabel = text('查看选路记录', 'View routing records');
     String outcome(RuntimeNodeTrafficView? traffic) =>
         switch (flow.reason.trim().toLowerCase()) {
           'timeout' ||
@@ -798,6 +1057,7 @@ class HomeLineDetails extends StatelessWidget {
                         ],
                       ),
                     TargetDiagnosisCard(
+                      routeEvidence: homeSelectionEvidence(context, line),
                       outcome:
                           _withTraffic((traffic) => Text(outcome(traffic))),
                       exitPath: homeNetworkPath(context, line),
@@ -810,6 +1070,10 @@ class HomeLineDetails extends StatelessWidget {
                       scopeKey: const Key('network-line-app-scope'),
                       checkRules: check,
                       checkKey: const Key('network-line-check'),
+                      routingKey: const Key('network-line-adjust-routing'),
+                      routingLabel: routeLabel,
+                      recordsLabel: recordsLabel,
+                      recordsKey: const Key('network-line-target'),
                       reviewRouting: onAdjustRouting == null
                           ? null
                           : () => open(() => onAdjustRouting!(target)),
@@ -832,14 +1096,14 @@ class HomeLineDetails extends StatelessWidget {
                           icon: const Icon(Icons.filter_alt_outlined),
                           label: Text(text('只看该应用连接', 'Filter by this app')),
                         ),
-                      if (onAdjustRouting != null)
+                      if (onAdjustRouting != null &&
+                          (scope != null || check != null))
                         OutlinedButton.icon(
                           key: const Key('network-line-adjust-routing'),
                           onPressed: () => open(() => onAdjustRouting!(target)),
                           style: style,
                           icon: const Icon(Icons.alt_route_rounded),
-                          label:
-                              Text(text('为此目标设置路线', 'Route this destination')),
+                          label: Text(routeLabel),
                         ),
                       if (canInvestigate)
                         OutlinedButton.icon(
@@ -868,7 +1132,10 @@ class HomeLineDetails extends StatelessWidget {
                           label: Text(text(
                               '撤销这条换线授权', 'Revoke this rerouting permission')),
                         ),
-                      if (onOpen != null)
+                      if (onOpen != null &&
+                          (scope != null ||
+                              check != null ||
+                              onAdjustRouting != null))
                         TextButton.icon(
                           key: const Key('network-line-target'),
                           onPressed: () => open(() => onOpen!(target)),
@@ -876,7 +1143,7 @@ class HomeLineDetails extends StatelessWidget {
                               minimumSize: const Size(48, 48),
                               visualDensity: VisualDensity.standard),
                           icon: const Icon(Icons.arrow_forward_rounded),
-                          label: Text(text('查看选路记录', 'View routing records')),
+                          label: Text(recordsLabel),
                         ),
                     ]),
                     const SizedBox(height: 12),
@@ -891,11 +1158,13 @@ class HomeLineDetails extends StatelessWidget {
                           _withTraffic((traffic) =>
                               _TrafficReadings(line: line, traffic: traffic)),
                         ]),
-                    const SizedBox(height: 10),
-                    Text(
-                        text('这条线路没有延迟测量记录',
-                            'No connection delay measurements for this line'),
-                        style: Theme.of(context).textTheme.bodySmall),
+                    if (line.observation.routeDecision?.review == null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                          text('这条线路没有延迟测量记录',
+                              'No connection delay measurements for this line'),
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ],
                   ],
                 )),
       ),
@@ -1118,7 +1387,8 @@ class HomeNetworkInspectionCloseButton extends StatelessWidget {
       child: IconButton(
         tooltip: label,
         onPressed: close,
-        style: IconButton.styleFrom(foregroundColor: NetPilotTheme.graphMuted),
+        style: IconButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant),
         icon: const Icon(Icons.close, size: 20),
       ),
     );
@@ -1221,6 +1491,7 @@ class _LineRouteCard extends StatelessWidget {
     final theme = Theme.of(context).textTheme;
     final detail = theme.bodySmall?.copyWith(color: NetPilotTheme.graphMuted);
     const telemetry = TextStyle(fontFamily: 'monospace');
+    final reason = line.observation.routeDecision?.reason;
     final source = switch (line.observation.routeSource) {
       RuntimeRouteSource.netpilot =>
         text('NetPilot 选线', 'Selected by NetPilot'),
@@ -1242,10 +1513,13 @@ class _LineRouteCard extends StatelessWidget {
                 tone: rerouted ? ExperienceTone.action : ExperienceTone.neutral,
                 maxLines: 2,
               ),
-              if (rerouted)
+              // The generic smart-route label duplicates the NetPilot source.
+              // Only add a second badge when the observation names a reason.
+              if (rerouted &&
+                  reason != null &&
+                  reason != RuntimeRouteChangeReason.unknown)
                 ExperienceStatusPill(
-                  label: homeNetworkRouteReasonLabel(
-                      context, line.observation.routeDecision?.reason),
+                  label: homeNetworkRouteReasonLabel(context, reason),
                   tone: ExperienceTone.action,
                   maxLines: 2,
                 ),
@@ -1279,12 +1553,18 @@ class _LineRouteCard extends StatelessWidget {
             if (homeOriginalRoute(context, line) case final route?)
               Text('${text('原配置出口', 'Original route')} · $route',
                   style: detail),
-            if (rerouted) ...[
+            if (!rerouted && homeSelectionEvidence(context, line) == null)
               Text(
-                  homeRouteReason(context, line) ??
-                      text('这次换线的原因未记录。',
-                          'The reason for this route change was not recorded.'),
+                  text('这条连接未记录选路依据，无法确认哪些线路参与了比较。',
+                      'No selection evidence. The paths compared are unknown.'),
                   style: detail),
+            if (rerouted) ...[
+              if (homeSelectionEvidence(context, line) == null)
+                Text(
+                    homeRouteReason(context, line) ??
+                        text('这次换线的原因未记录。',
+                            'The reason for this route change was not recorded.'),
+                    style: detail),
               Text(text('应用访问结果待确认。', 'App access is unconfirmed.'),
                   style: detail),
             ],
@@ -1298,14 +1578,12 @@ class _LineRouteCard extends StatelessWidget {
                       TextSpan(text: rule, style: telemetry),
                     ]),
                     style: detail),
-              if (line.observation.lastEventAt > 0)
+              if (homeConnectionTime(context, line.observation)
+                  case (final name, final value))
                 Text.rich(
                     TextSpan(children: [
-                      TextSpan(text: '${text('观测时间', 'Observed at')}  '),
-                      TextSpan(
-                          text: formatUnixTimestampMinute(
-                              line.observation.lastEventAt),
-                          style: telemetry),
+                      TextSpan(text: '$name  '),
+                      TextSpan(text: value, style: telemetry),
                     ]),
                     style: detail),
             ],
@@ -1405,8 +1683,7 @@ class _NodeReadings extends StatelessWidget {
                     Text(targetText(
                         context, '累计流量暂不可读', 'Session totals unavailable'))
                   else ...[
-                    Text(targetText(
-                        context, '本次 VPN 连接累计', 'Total for this VPN session')),
+                    Text(targetText(context, '本次连接累计', 'Session totals')),
                     const SizedBox(height: 6),
                     _DirectionReadings(
                         upload: volume.upload, download: volume.download),

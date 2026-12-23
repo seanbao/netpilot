@@ -9,7 +9,9 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
+import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/fixtures/sample_config.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
@@ -20,10 +22,12 @@ import 'enhancement_grants_page_test.dart' as editor;
 import 'ordinary_traffic_setup_test.dart' as ordinary;
 import 'support/control_v1_test_support.dart';
 import 'support/enhancement_cache_fixtures.dart';
+import 'support/tunnel_status_fixtures.dart';
 import 'target_enhancement_grant_test.dart' as targets;
 
 class _ScenarioClient extends editor.Grants {
   bool noBackup = false;
+  bool omitBackgroundConfirmation = false;
   List<pb.EnhancementGrantGroupChoice>? catalog;
   final rows = [
     ordinary.rule(0, exit: 'DIRECT'),
@@ -56,6 +60,9 @@ class _ScenarioClient extends editor.Grants {
   Future<pb.EnhancementGrantReview> preview(
       pb.PreviewEnhancementGrantRequest request) async {
     final review = await super.preview(request);
+    if (omitBackgroundConfirmation) {
+      review.permissions.clearBackgroundHandshake();
+    }
     // The confirmation sheet must use the review's count, even when the
     // earlier group choices had a different count.
     review.originalGroup.effectiveMemberCount = 7;
@@ -116,11 +123,132 @@ pb.EnhancementGrantPermissionIntent _intent({
         proxyToDirect: toDirect,
         otherGroupNames: otherGroups,
         activeProbe: probe,
+        backgroundHandshake: probe ? true : null,
         hedge: hedge);
 
 enum _Scope { group, directRule, proxyRule, directTarget, proxyTarget }
 
+Widget _sessionStrip(BuildContext context,
+        {required bool localOperationInProgress, required bool compact}) =>
+    ConnectionControlBar(
+      compact: compact,
+      profile: ProfileView.fromJson(
+          const {'id': 'p', 'source_name': 'Daily.yaml', 'engine': 'mihomo'}),
+      tunnelStatus: tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running,
+        profileId: 'p',
+        hostRuntimeActive: true,
+        ingressActive: true,
+        controlEndpointActive: true,
+        nativeOwnerConfirmed: true,
+        monitor: const RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected),
+      ),
+      busy: localOperationInProgress,
+      stopInProgress: false,
+      failureResolutionInProgress: false,
+      onStartTunnel: () {},
+      onRunSecondaryTunnelAction: () {},
+    );
+
 void main() {
+  for (final language in AppLanguage.values) {
+    String label(String zh, String en) => language == AppLanguage.zh ? zh : en;
+    for (final viewport in [
+      const Size(320, 640),
+      const Size(360, 740),
+      const Size(780, 360),
+      const Size(960, 780),
+      const Size(860, 609),
+      const Size(609, 860)
+    ]) {
+      testWidgets(
+          'Background consent has readable bounds and resets at $viewport $language',
+          (tester) async {
+        final client = _ScenarioClient();
+        await editor.show(tester, client,
+            connectionControlsBuilder: _sessionStrip,
+            viewport: viewport,
+            textScale: 1.3,
+            language: language,
+            theme: NetPilotTheme.data());
+        await _tap(tester, _key('grant-quick-preview-fastest'));
+        expect(client.lastPreview!.permissions.backgroundHandshake, false);
+        expect(_key('grant-reviewed-background'), findsNothing);
+        await editor.closeReview(tester);
+        await _tap(tester, _key('grant-preset-custom'));
+        final probe = _key('grant-active-probe');
+        final direction = find.widgetWithText(CheckboxListTile,
+            label('单独允许代理 → 直连', 'Separately allow proxy → DIRECT'));
+        await _tap(tester, probe);
+        expect(tester.widget<CheckboxListTile>(probe).value, true);
+        await _tap(tester, direction);
+        expect(tester.widget<CheckboxListTile>(probe).value, false);
+        expect(tester.widget<CheckboxListTile>(probe).onChanged, isNull);
+        await _tap(tester, direction);
+        expect(tester.widget<CheckboxListTile>(probe).value, false);
+        await _tap(tester, probe);
+        await _tap(tester, _key('grant-preview'));
+        final notice = _key('grant-reviewed-background');
+        expect(notice, findsOneWidget);
+        expect(
+            find.descendant(
+                of: notice,
+                matching: find.textContaining(label('仅限 MATCH', 'MATCH only'))),
+            findsOneWidget);
+        expect(
+            find
+                .text(label('保存并允许后台比较', 'Allow checks and save'))
+                .hitTestable(),
+            findsOneWidget);
+        expect(_key('grant-review-close').hitTestable(), findsOneWidget);
+        expect(find.text(label('VPN 已连接', 'VPN connected')).hitTestable(),
+            findsOneWidget);
+        expect(
+            find.text(label('断开', 'Disconnect')).hitTestable(), findsOneWidget);
+        expect(
+            find.descendant(
+                of: notice,
+                matching: find.textContaining(label('低延迟', 'Low latency'))),
+            findsOneWidget);
+        expect(
+            find
+                .descendant(
+                    of: notice,
+                    matching: find.textContaining(label('直连 IP', 'direct IP')))
+                .hitTestable(),
+            findsOneWidget);
+        expect(
+            find.descendant(
+                of: notice, matching: find.textContaining('Fake-IP')),
+            findsOneWidget);
+        expect(
+            find.descendant(
+                of: notice,
+                matching: find.textContaining(label('12 组', '12 pairs'))),
+            findsOneWidget);
+        expect(client.lastPreview!.permissions.backgroundHandshake, true);
+        expect(client.sends, 0);
+        expect(_key('grant-confirm').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await editor.closeReview(tester);
+        expect(client.sends, 0);
+      });
+    }
+  }
+  testWidgets('A preview losing background consent cannot be confirmed',
+      (tester) async {
+    final client = _ScenarioClient()..omitBackgroundConfirmation = true;
+    await editor.show(tester, client);
+    await _tap(tester, _key('grant-preset-custom'));
+    await _tap(tester, find.widgetWithText(CheckboxListTile, '单独允许代理 → 直连'));
+    await _tap(tester, _key('grant-active-probe'));
+    await _tap(tester, _key('grant-preview'));
+    expect(client.lastPreview!.permissions.backgroundHandshake, true);
+    expect(_key('grant-confirm'), findsNothing);
+    expect(client.sends, 0);
+  });
+
   for (final language in AppLanguage.values) {
     final zh = language == AppLanguage.zh;
     for (final scope in _Scope.values) {
@@ -206,14 +334,12 @@ void main() {
             await editor.closeReview(tester);
           }
           await _tap(tester, _key('grant-preset-custom'));
-          await _tap(tester, _key('grant-active-probe'));
-          await _tap(tester, _key('grant-preview'));
-          expect(client.lastPreview!.permissions,
-              _intent(within: !direct, probe: true));
-          expect(tester.widget<Text>(_key('grant-reviewed-hedge')).data,
-              contains(zh ? '竞速关闭' : 'racing is off'));
+          final probe =
+              tester.widget<CheckboxListTile>(_key('grant-active-probe'));
+          expect(probe.onChanged, isNull);
+          expect(probe.value, isFalse);
+          expect(client.previews, direct ? 0 : 1);
           expect(client.sends, 0);
-          await editor.closeReview(tester);
 
           await _tap(tester, _key('grant-quick-preview-fastest'));
           final request = client.lastPreview!;
@@ -275,7 +401,7 @@ void main() {
             expect(guarantee, contains(term));
           }
           expect(_key('grant-confirm').hitTestable(), findsOneWidget);
-          expect(client.previews, direct ? 2 : 3);
+          expect(client.previews, direct ? 1 : 2);
           expect(client.prepares, 0);
           expect(client.sends, 0);
           expect(store.creates, 0);
@@ -289,6 +415,35 @@ void main() {
       }
     }
   }
+
+  testWidgets(
+      'MATCH,DIRECT compares all eligible siblings even if the selector currently uses DIRECT',
+      (t) async {
+    final client = _ScenarioClient()
+      ..catalog = [
+        pb.EnhancementGrantGroupChoice(
+            name: 'Proxy',
+            kind: 'Selector',
+            selectionMode: 'selector',
+            rawSelected: 'DIRECT',
+            effectiveMemberCount: 5),
+      ];
+    client.rows[0] = ordinary.rule(0, kind: 'Match', exit: 'DIRECT');
+    await editor.show(t, client, language: AppLanguage.en);
+    await _tap(t, find.text('Actual rules'));
+    await _tap(t, find.byType(RadioListTile<int>).first);
+    expect(find.textContaining('all eligible nodes in Proxy'), findsOneWidget);
+    expect(find.textContaining('current node in Proxy'), findsNothing);
+    await _tap(t, _key('grant-quick-preview-fastest'));
+    expect(client.lastPreview!.permissions,
+        _intent(fromDirect: true, hedge: true, otherGroups: ['Proxy']));
+    expect(t.widget<Text>(_key('grant-reviewed-candidates')).data,
+        'DIRECT and all eligible nodes in Proxy');
+    expect(
+        find.textContaining('group default stays unchanged'), findsOneWidget);
+    expect(client.prepares, 0);
+    expect(client.sends, 0);
+  });
 
   testWidgets(
       'a usable selector is suggested and can be switched without consent',
@@ -471,6 +626,7 @@ void main() {
     await _tap(t, _key('grant-preview'));
     expect(client.lastPreview!.permissions,
         _intent(within: true, toDirect: true, probe: true));
+    expect(_key('grant-reviewed-background'), findsOneWidget);
     expect(t.widget<Text>(_key('grant-reviewed-hedge')).data,
         contains('racing is off'));
     expect(client.previews, 2);

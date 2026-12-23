@@ -389,9 +389,11 @@ func testScopedCatalogRealPipeline(t *testing.T) {
 	// explicit request reads current Core state and may admit the new source;
 	// neither operation can restore this rule's retired consent/flow custody.
 	rejected := scopedMigrationCatalogResponse(t, f)
-	if rejected.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_INTERNAL ||
-		rejected.GetError().GetOrigin() != contractv1.ErrorOrigin_ERROR_ORIGIN_CORE ||
-		!strings.Contains(rejected.GetError().GetMessage(), appservice.ErrRuntimeCatalogSource.Error()) || rejected.GetExecute() != nil {
+	failure := rejected.GetError()
+	fields := failure.GetFieldViolations()
+	if failure.GetCode() != contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || !failure.GetRetryable() ||
+		failure.GetOrigin() != contractv1.ErrorOrigin_ERROR_ORIGIN_CORE || len(fields) != 1 ||
+		fields[0].GetField() != "build_route_plan_snapshot.catalog_reference" || rejected.GetExecute() != nil {
 		t.Fatal("changed structural source was silently readmitted or not rejected", rejected)
 	}
 	operations.Lock()

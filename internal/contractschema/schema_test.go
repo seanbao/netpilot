@@ -1422,6 +1422,7 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 		{"snapshot", 1, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimePathPlanningSnapshot", ""},
 		{"host", 2, protoreflect.StringKind, scalar, false, "", ""},
 		{"context", 3, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimePathPlanningContext", ""},
+		{"additional_hosts", 4, protoreflect.StringKind, repeated, false, "", ""},
 	})
 	assertMessage("PlanRuntimePathsResponse", []fieldContract{
 		{"profile_id", 1, protoreflect.StringKind, scalar, true, "", ""},
@@ -1442,6 +1443,11 @@ func TestRuntimeEvidenceAndPathPlanningContractsAreFullyTyped(t *testing.T) {
 		{"policy_sha256", 16, protoreflect.StringKind, scalar, false, "", ""},
 		{"eligible_candidate_count", 17, protoreflect.Uint32Kind, scalar, false, "", ""},
 		{"network_context_id", 18, protoreflect.StringKind, scalar, false, "", ""},
+		{"additional_plans", 19, protoreflect.MessageKind, repeated, false, contractPackage + "RuntimeHostPlan", ""},
+	})
+	assertMessage("RuntimeHostPlan", []fieldContract{
+		{"host", 1, protoreflect.StringKind, scalar, false, "", ""},
+		{"plan", 2, protoreflect.MessageKind, scalar, true, contractPackage + "PlanRuntimePathsResponse", ""},
 	})
 	assertMessage("BuildRoutePlanSnapshotRequest", []fieldContract{
 		{"context", 1, protoreflect.MessageKind, scalar, true, contractPackage + "RuntimePathPlanningContext", ""},

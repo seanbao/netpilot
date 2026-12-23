@@ -34,6 +34,11 @@ class HomeConnectionControls extends StatelessWidget {
       listenable: controller.presentationChanges,
       builder: (context, _) {
         final state = controller.state;
+        if (state.initialTunnelRead) {
+          return actionOnly
+              ? const SizedBox.shrink()
+              : const _CheckingTunnelStatus();
+        }
         final dialogs = HomeDialogs(context);
         return ConnectionControlBar(
           compact: compact,
@@ -61,6 +66,37 @@ class HomeConnectionControls extends StatelessWidget {
       });
 }
 
+class _CheckingTunnelStatus extends StatelessWidget {
+  const _CheckingTunnelStatus();
+  @override
+  Widget build(BuildContext context) {
+    final label = context.t.initialTunnelStatus;
+    return Semantics(
+      liveRegion: true,
+      identifier: 'netpilot.connection.reading',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (MediaQuery.disableAnimationsOf(context))
+            const Icon(Icons.sync_rounded, size: 16, color: NetPilotTheme.brand)
+          else
+            const SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: NetPilotTheme.brand),
+            ),
+          const SizedBox(width: 10),
+          Flexible(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelLarge)),
+        ],
+      ),
+    );
+  }
+}
+
 class HomeConnectionIdentity extends StatelessWidget {
   const HomeConnectionIdentity({
     super.key,
@@ -74,6 +110,7 @@ class HomeConnectionIdentity extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = controller.state;
+    if (state.initialTunnelRead) return const _CheckingTunnelStatus();
     final t = context.t;
     final theme = Theme.of(context);
     final profile = state.workspace.profile;
@@ -97,9 +134,15 @@ class HomeConnectionIdentity extends StatelessWidget {
             hasProfile: profile != null,
             tunnelStatus: state.tunnelStatus)
         .state;
-    final tone = connectionStateTone(readiness,
-        preparing: action.isPreparingStart,
-        statusReadUnconfirmed: state.tunnelStatusUnconfirmed);
+    final tone = !t.isDesktop &&
+            !state.tunnelStatusUnconfirmed &&
+            !action.isPreparingStart &&
+            !state.tunnelStopInProgress &&
+            state.tunnelStatus.lastStartNetworkIssue != null
+        ? ExperienceTone.caution
+        : connectionStateTone(readiness,
+            preparing: action.isPreparingStart,
+            statusReadUnconfirmed: state.tunnelStatusUnconfirmed);
     final dotColor = switch (tone) {
       ExperienceTone.positive => const Color(0xff07b586),
       ExperienceTone.caution => NetPilotTheme.cautionBright,

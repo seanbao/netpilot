@@ -393,6 +393,12 @@ class HomeController extends ChangeNotifier {
   HomeRoute _route = HomeRoute.home;
   final List<HomeRoute> _routeHistory = [];
   HomeRoute _lastAdvancedRoute = HomeRoute.advancedProfiles;
+  // A missing Host read must not silently enable automatic network traffic.
+  bool? _startupChecksEnabled;
+  int _startupChecksGeneration = -1;
+  bool _savingStartupChecks = false;
+  int _startupCheckRevision = 0;
+  StartupSelfTestOwnerV1? _skipStartupCheckOwner;
   bool _startupSelfTestInProgress = false;
   String _startupSelfTestKey = '';
   StartupSelfTestOwnerV1? _startupSelfTestOwner;
@@ -445,7 +451,7 @@ class HomeController extends ChangeNotifier {
         workspace: _workspace,
         profileEditor: _profileEditor,
         profileHydration: _profileHydration,
-        tunnelStatus: _tunnelStatus,
+        tunnelStatus: _tunnelStatus.forCatalog(_workspace.catalogStateVersion),
         hostDiagnostics: _hostDiagnostics,
         operation: _operation,
         smartRouting: _smartRouting,

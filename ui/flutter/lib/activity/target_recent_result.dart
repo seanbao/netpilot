@@ -7,6 +7,50 @@ import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import 'target_evidence_presentation.dart';
 
+/// Reload local evidence once after actually leaving the app. A permission
+/// dialog, keyboard or notification shade can briefly change focus without
+/// hiding this page. Hidden tabs and covered routes must not issue reads.
+VoidCallback observeHistoryResume(BuildContext context, VoidCallback reload) {
+  final binding = WidgetsBinding.instance;
+  final observer = _HistoryResumeObserver(() {
+    if (context.mounted &&
+        TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false) {
+      reload();
+    }
+  });
+  binding.addObserver(observer);
+  return () => binding.removeObserver(observer);
+}
+
+class _HistoryResumeObserver with WidgetsBindingObserver {
+  _HistoryResumeObserver(this.reloadIfVisible);
+
+  final VoidCallback reloadIfVisible;
+  bool _hidden = false;
+  bool _scheduled = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _hidden = true;
+    }
+    if (state != AppLifecycleState.resumed || !_hidden || _scheduled) return;
+    // HomeScreen keeps all tickers off until it rebuilds on resume. Only
+    // after that frame can we distinguish the active tab from offstage tabs.
+    final binding = WidgetsBinding.instance;
+    _scheduled = true;
+    binding.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (binding.lifecycleState != AppLifecycleState.resumed) return;
+      _hidden = false;
+      reloadIfVisible();
+    });
+    binding.ensureVisualUpdate();
+  }
+}
+
 enum TargetResultCategory { needsAttention, checkPassed, unconfirmed }
 
 String targetResultCategoryLabel(

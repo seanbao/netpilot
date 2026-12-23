@@ -1,9 +1,9 @@
 package routing
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,6 +27,32 @@ func preferColdGroupBackups(candidates []rankCandidate, members []BoundPathRef, 
 	}
 }
 
+// An unscored timing must not make the graph's canonical direction order
+// sticky. UDP keeps its original. For TCP only a proved pair qualifies,
+// and both endpoints must already share the best score and availability.
+func (v rankValidation) preferMeasuredTie(candidates []rankCandidate, tie *scopedShortPath, now int64) bool {
+	first := candidates[0]
+	if !first.evidence || v.prepared.policy.Weights == (PolicyWeights{Availability: PolicyWeightScale}) {
+		return false
+	}
+	other := tie.path
+	if tie.against != nil {
+		if first.path == tie.path {
+			other = *tie.against
+		} else if first.path != *tie.against {
+			return false
+		}
+	}
+	c, ok := findRankCandidate(candidates[1:], other)
+	if ok && c.evidence && c.availability == first.availability && c.rawScore == first.rawScore && c.effectiveScore == first.effectiveScore &&
+		transferPathHasNoAvailabilityLoss(v.healthByPath.get(pathIdentityOf(other)), v, now) &&
+		transferPathHasNoAvailabilityLoss(v.healthByPath.get(pathIdentityOf(first.path)), v, now) {
+		moveRankCandidateFirst(candidates, tie.path)
+		return true
+	}
+	return false
+}
+
 // Keep the primary and the relative order of proxy fallbacks. Only an eligible
 // DIRECT with no target evidence can take the reserved fallback position.
 func includeUntriedDirect(candidates []rankCandidate, slot int) bool {
@@ -43,6 +69,60 @@ func includeUntriedDirect(candidates []rankCandidate, slot int) bool {
 	return false
 }
 
+// DIRECT as original already has an opposing proxy in the second
+// slot. For a proxy original, break only the corresponding backup tie.
+// Rotate the slice, preserving the incumbent sibling as next fallback.
+func preferUntriedQUICDirection(candidates []rankCandidate) bool {
+	if len(candidates) < 3 || candidates[0].path.Type == PathTypeDirect ||
+		!candidates[0].untried || !candidates[1].untried {
+		return false
+	}
+	first := candidates[1]
+	for i := 1; i < len(candidates); i++ {
+		c := candidates[i]
+		if !c.untried || c.rawScore != first.rawScore || c.effectiveScore != first.effectiveScore {
+			return false
+		}
+		if c.path.Type == PathTypeDirect {
+			moveRankCandidateFirst(candidates[1:i+1], c.path)
+			return true
+		}
+	}
+	return false
+}
+
+// Break only an untried backup tie on an authorized MATCH. Swapping instead
+// of shifting keeps the third attempt available to an untried DIRECT.
+func preferColdSpeedRecheck(candidates []rankCandidate, opts scopedRankOptions, canHedge bool, path BoundPathRef) bool {
+	if len(candidates) < 3 || opts.protocol != TargetTCP && opts.protocol != TargetUDP {
+		return false
+	}
+	slot := 1
+	if candidates[0].path.Type == PathTypeDirect {
+		switch {
+		case opts.protocol == TargetTCP && canHedge:
+			// Native may have already tested or excluded this challenger.
+			if !slices.Contains(opts.challengers, path) {
+				return false
+			}
+		case opts.protocol == TargetUDP && len(opts.challengers) != 0:
+			slot = 2 // Preserve the selected backup group member.
+		}
+	} else if candidates[1].path.Type == PathTypeDirect {
+		slot = 2 // Preserve the opposing direction in the first pair.
+	}
+	i := slices.IndexFunc(candidates, func(c rankCandidate) bool { return c.path == path })
+	if i <= slot {
+		return false
+	}
+	a, b := candidates[slot], candidates[i]
+	if !a.untried || !b.untried || a.rawScore != b.rawScore || a.effectiveScore != b.effectiveScore {
+		return false
+	}
+	candidates[slot], candidates[i] = b, a
+	return true
+}
+
 func weightedFeatureScore(weights PolicyWeights, features normalizedFeatures) uint16 {
 	total := uint64(weights.Availability)*uint64(features.availability) +
 		uint64(weights.ConnectLatency)*uint64(features.connectLatency) +
@@ -54,14 +134,16 @@ func weightedFeatureScore(weights PolicyWeights, features normalizedFeatures) ui
 }
 
 func sortRankCandidates(candidates []rankCandidate) {
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].effectiveScore != candidates[j].effectiveScore {
-			return candidates[i].effectiveScore > candidates[j].effectiveScore
+	// Canonical preferences are unique. The path comparison breaks any
+	// remaining tie, so moving equal keys stably adds no information.
+	slices.SortFunc(candidates, func(a, b rankCandidate) int {
+		if a.effectiveScore != b.effectiveScore {
+			return cmp.Compare(b.effectiveScore, a.effectiveScore)
 		}
-		if candidates[i].preference != candidates[j].preference {
-			return candidates[i].preference < candidates[j].preference
+		if a.preference != b.preference {
+			return cmp.Compare(a.preference, b.preference)
 		}
-		return compareBoundPath(candidates[i].path, candidates[j].path) < 0
+		return compareBoundPath(a.path, b.path)
 	})
 }
 
@@ -124,6 +206,10 @@ func addBPS(left uint16, right uint16) uint16 {
 
 const minimumHedgeDelayMS = 50
 
+// OpeningHedgeDelayMS applies to the first comparison of two eligible directions. The ordinary
+// calibration floor and the threshold for a measured delivery lead stay 50 ms.
+const OpeningHedgeDelayMS = 10
+
 func calibratedHedgeDelay(configured uint32, primaryP95 uint32) uint32 {
 	result := configured
 	if calibrated := primaryP95 / 2; calibrated > result {
@@ -145,36 +231,24 @@ func previousPlanApplies(input RankInput, prepared PreparedRankContext, plan Rou
 		plan.ValidUntilUnixMS > input.NowUnixMS
 }
 
-func validateFlowPathConstraints(prepared PreparedRankContext, flow FlowContext) error {
-	seen := make(map[string]struct{}, len(flow.AllowedPaths)+len(flow.ForbiddenPaths))
-	for _, path := range flow.AllowedPaths {
-		if err := validateBoundPath(prepared.graph, path); err != nil {
-			return fmt.Errorf("%w: FlowContext allowed path differs from graph", ErrRankFence)
-		}
-		identity := pathIdentityOf(path)
-		if _, exists := prepared.graphPaths[identity]; !exists {
-			return fmt.Errorf("%w: FlowContext allowed path differs from graph", ErrRankFence)
-		}
-		key := boundPathKey(path)
-		if _, duplicate := seen["allow:"+key]; duplicate {
-			return fmt.Errorf("%w: duplicate FlowContext allowed path", ErrInvalidRankInput)
-		}
-		seen["allow:"+key] = struct{}{}
+// Validate each constraint once. Keep the per-flow sets separate so that a
+// denial always wins when a path is present in both.
+func validateFlowPaths(prepared *PreparedRankContext, paths []BoundPathRef, kind string) (map[pathIdentity]struct{}, error) {
+	if len(paths) == 0 {
+		return nil, nil
 	}
-	for _, path := range flow.ForbiddenPaths {
-		if err := validateBoundPath(prepared.graph, path); err != nil {
-			return fmt.Errorf("%w: FlowContext forbidden path differs from graph", ErrRankFence)
+	seen := make(map[pathIdentity]struct{}, len(paths))
+	for _, path := range paths {
+		key := pathIdentityOf(path)
+		if _, exists := prepared.graphPaths[key]; !exists || validateBoundPath(prepared.graph, path) != nil {
+			return nil, fmt.Errorf("%w: FlowContext %s path differs from graph", ErrRankFence, kind)
 		}
-		if _, exists := prepared.graphPaths[pathIdentityOf(path)]; !exists {
-			return fmt.Errorf("%w: FlowContext forbidden path differs from graph", ErrRankFence)
+		if _, duplicate := seen[key]; duplicate {
+			return nil, fmt.Errorf("%w: duplicate FlowContext %s path", ErrInvalidRankInput, kind)
 		}
-		key := boundPathKey(path)
-		if _, duplicate := seen["deny:"+key]; duplicate {
-			return fmt.Errorf("%w: duplicate FlowContext forbidden path", ErrInvalidRankInput)
-		}
-		seen["deny:"+key] = struct{}{}
+		seen[key] = struct{}{}
 	}
-	return nil
+	return seen, nil
 }
 
 func validRouteMatchKey(value RouteMatchKey) bool {
@@ -215,12 +289,16 @@ func validNetworkContext(value NetworkContext) bool {
 	}
 }
 
-func validatePathHealth(prepared PreparedRankContext, contextID string, nowUnixMS int64, health PathHealth) error {
+func validatePathHealth(prepared *PreparedRankContext, contextID string, nowUnixMS int64, health *PathHealth) error {
 	if health.ContextID != contextID || health.LastObservedUnixMS < 0 || health.LastObservedUnixMS > nowUnixMS ||
 		health.CircuitOpenUntilUnixMS < 0 || health.AvailabilityConfidenceBPS > PolicyWeightScale ||
 		health.LossRateBPS > PolicyWeightScale || health.MeteredCostBPS > PolicyWeightScale ||
 		health.ThroughputEWMABPS > MaxHealthThroughputBPS ||
 		health.ProxySetupLatencyP50MS > 120_000 || health.ProxySetupSampleCount > 16 ||
+		health.Initial64KiBWaitingP50MS > 30_000 || health.Initial64KiBSampleCount > health.ResponseStartSampleCount ||
+		(health.Initial64KiBSampleCount == 0) != (health.Initial64KiBWaitingP50MS == 0) ||
+		health.Initial512KiBWaitingP50MS > 30_000 || health.Initial512KiBSampleCount > health.Initial64KiBSampleCount ||
+		(health.Initial512KiBSampleCount == 0) != (health.Initial512KiBWaitingP50MS == 0) ||
 		health.ShortExchangeWaitingP50MS > 30_000 || health.ShortExchangeSampleCount > health.ResponseStartSampleCount ||
 		(health.ShortExchangeSampleCount == 0) != (health.ShortExchangeWaitingP50MS == 0) ||
 		health.ResponseStartWaitingP50MS > 120_000 || health.ResponseStartSampleCount > 16 ||
@@ -242,12 +320,4 @@ func validatePathHealth(prepared PreparedRankContext, contextID string, nowUnixM
 		return fmt.Errorf("%w: PathHealth path differs from graph", ErrRankFence)
 	}
 	return nil
-}
-
-func pathSet(paths []BoundPathRef) map[pathIdentity]struct{} {
-	result := make(map[pathIdentity]struct{}, len(paths))
-	for _, path := range paths {
-		result[pathIdentityOf(path)] = struct{}{}
-	}
-	return result
 }

@@ -304,6 +304,56 @@ public  final class UpdateUiPreferencesRequest extends
     bitField0_ |= 0x00000004;
   }
 
+  public static final int STARTUP_SELF_TEST_DISABLED_FIELD_NUMBER = 7;
+  private boolean startupSelfTestDisabled_;
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return Whether the startupSelfTestDisabled field is set.
+   */
+  @java.lang.Override
+  public boolean hasStartupSelfTestDisabled() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @return The startupSelfTestDisabled.
+   */
+  @java.lang.Override
+  public boolean getStartupSelfTestDisabled() {
+    return startupSelfTestDisabled_;
+  }
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   * @param value The startupSelfTestDisabled to set.
+   */
+  private void setStartupSelfTestDisabled(boolean value) {
+    bitField0_ |= 0x00000008;
+    startupSelfTestDisabled_ = value;
+  }
+  /**
+   * <pre>
+   * Missing = leave unchanged. Explicit false re-enables startup checks.
+   * </pre>
+   *
+   * <code>optional bool startup_self_test_disabled = 7;</code>
+   */
+  private void clearStartupSelfTestDisabled() {
+    bitField0_ = (bitField0_ & ~0x00000008);
+    startupSelfTestDisabled_ = false;
+  }
+
   public static app.netpilot.contract.v1.UpdateUiPreferencesRequest parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -700,6 +750,58 @@ public  final class UpdateUiPreferencesRequest extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Missing = leave unchanged. Explicit false re-enables startup checks.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return Whether the startupSelfTestDisabled field is set.
+     */
+    @java.lang.Override
+    public boolean hasStartupSelfTestDisabled() {
+      return instance.hasStartupSelfTestDisabled();
+    }
+    /**
+     * <pre>
+     * Missing = leave unchanged. Explicit false re-enables startup checks.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return The startupSelfTestDisabled.
+     */
+    @java.lang.Override
+    public boolean getStartupSelfTestDisabled() {
+      return instance.getStartupSelfTestDisabled();
+    }
+    /**
+     * <pre>
+     * Missing = leave unchanged. Explicit false re-enables startup checks.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @param value The startupSelfTestDisabled to set.
+     * @return This builder for chaining.
+     */
+    public Builder setStartupSelfTestDisabled(boolean value) {
+      copyOnWrite();
+      instance.setStartupSelfTestDisabled(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Missing = leave unchanged. Explicit false re-enables startup checks.
+     * </pre>
+     *
+     * <code>optional bool startup_self_test_disabled = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearStartupSelfTestDisabled() {
+      copyOnWrite();
+      instance.clearStartupSelfTestDisabled();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.UpdateUiPreferencesRequest)
   }
   @java.lang.Override
@@ -723,10 +825,11 @@ public  final class UpdateUiPreferencesRequest extends
             "experienceMode_",
             "quickSettingsHintAcknowledged_",
             "profileIntroductionSha256_",
+            "startupSelfTestDisabled_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0003\u0002\u1208" +
-              "\u0000\u0003\t\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0003\u0002\u1208" +
+              "\u0000\u0003\t\u0004\f\u0005\u1007\u0001\u0006\u1208\u0002\u0007\u1007\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

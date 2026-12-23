@@ -17,6 +17,9 @@ func routeScopedFixedDestination(p *routeScopedProxy) netip.Addr {
 	if p == nil || p.execution == nil {
 		return netip.Addr{}
 	}
+	if p.background != nil {
+		return p.background.ip
+	}
 	fixed, ok := p.execution.permit.(RouteScopedFixedDestinationPermit)
 	if !ok {
 		return netip.Addr{}

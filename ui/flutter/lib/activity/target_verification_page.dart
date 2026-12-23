@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import '../app_strings.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/models.dart';
@@ -1221,7 +1222,15 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           ),
         ),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          step(Icons.phone_android_rounded, text('本机', 'Device')),
+          step(
+              context
+                          .dependOnInheritedWidgetOfExactType<AppStringsScope>()
+                          ?.strings
+                          .isDesktop ==
+                      true
+                  ? Icons.computer_rounded
+                  : Icons.phone_android_rounded,
+              text('本机', 'Device')),
           step(
               Icons.alt_route_rounded,
               _scopedEntry
@@ -1740,7 +1749,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                   ? widget.onOpenEnhancementGrant
                   : null,
               icon: const Icon(Icons.tune),
-              label: Text(text('查看选线授权', 'Review target authorization'))),
+              label: Text(context.t.reviewReroutingPermission)),
       ];
 
   Widget _scopedPathPicker() {
@@ -1927,8 +1936,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           'The original path failed. Review the alternative, its scope and how to restore the original routing.');
     } else if (retryInApp) {
       nextTitle = text('回到原应用重试', 'Retry in the original app');
-      nextBody = text('$originalLabel。请在原应用确认实际访问效果。',
-          '$originalLabel. Check access in the original app.');
+      nextBody = text('$originalLabel。若仍提示离线，请检查登录状态、服务提示和应用分流。',
+          '$originalLabel. Still offline? Check sign-in, service messages and which apps use the VPN.');
     } else if (tlsHint != null) {
       nextTitle = originalLabel;
       nextBody = tlsHint;
@@ -2333,9 +2342,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             'Completion was requested, but some connections have not finished cleanup.'),
         'candidate_not_authorized' => text('所选路径不在这个目标的当前许可范围内。请核对规则。',
             'A selected path is not authorized for this target. Check its routing rules.'),
-        'authorization' || 'conflicting_owner' => text(
-            '请先在目标详情确认选线授权，需恰好一条有效授权。',
-            'This target needs one current enhancement authorization. Review its scope from target details first.'),
+        'authorization' => context.t.reroutingPermissionUnavailable,
+        'conflicting_owner' => context.t.reroutingPermissionConflict,
         'source' || 'observation' => text('暂无可用的原线路记录。保持连接，在原应用重试后刷新备选线路。',
             'No current original-path observation is available. Retry the original app while connected, then reload choices.'),
         'rule_rejected' =>

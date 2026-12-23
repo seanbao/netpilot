@@ -22,7 +22,9 @@ import (
 // in the same Go runtime as Mihomo, and is never supplied by a control request.
 // In particular Kotlin/Flutter cannot submit catalog bytes as attestation.
 type nativeRuntimeCatalogReader struct {
-	mu                     sync.Mutex
+	// Only acquisition and replacement need exclusive access. Read-only
+	// ports must support concurrent calls against the same publication.
+	mu                     sync.RWMutex
 	port                   NativePort
 	capture                *appservice.RuntimeCatalogCapture
 	header                 string
@@ -223,8 +225,14 @@ func nativeCatalogJSONKey(name string) bool {
 }
 
 func (r *nativeRuntimeCatalogReader) ReadRuntimeRouteCatalog(ctx context.Context) (appservice.RuntimeCatalogCapture, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	if r.capture == nil {
+		r.mu.RUnlock()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	} else {
+		defer r.mu.RUnlock()
+	}
 	if err := ctx.Err(); err != nil {
 		return appservice.RuntimeCatalogCapture{}, err
 	}
@@ -340,8 +348,8 @@ func validNativeRuleDescriptor(known bool, kind, value string) bool {
 }
 
 func (r *nativeRuntimeCatalogReader) ValidateRuntimeRouteCatalog(ctx context.Context, captureID string, publication appservice.RuntimeCatalogPublication) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.validateLocked(ctx, captureID, publication)
 }
 

@@ -88,6 +88,33 @@ class NetpilotPathDiagnosticsRunnerTest {
     }
 
     @Test
+    fun `startup opt-out prevents the first and all subsequent automatic dials without blocking manual probes`() {
+        val routes = plan(listOf(AndroidRuntimePath("direct"), AndroidRuntimePath("proxy_group", "Proxy")))
+        val runtime = FakeRuntimeAuthority(access(), listOf(runtimeData()), routes)
+        val reporter = RecordingMetricReporter(PathMetricSampleReport(recorded = true))
+        var calls = 0
+        val runner = NetpilotPathDiagnosticsRunner(runtime, {
+            calls++
+            runtime.allowStartup = false
+            PathDelayResult(success = true, latencyMS = 12, statusCode = 204)
+        }, reporter)
+        val automatic = PathProbeRequest(recordSamples = false, maxPaths = 2)
+        runtime.allowStartup = false
+        assertOperation(PathProbeOperation.VpnPrecondition, "VPN is not running") {
+            runner.probePaths(automatic)
+        }
+        assertEquals(0, calls)
+        runtime.allowStartup = true
+        assertOperation(PathProbeOperation.RuntimeAccess, "physical network changed") {
+            runner.probePaths(automatic)
+        }
+        assertEquals(1, calls)
+        assertTrue(reporter.samples.isEmpty())
+        runner.probePaths(PathProbeRequest(recordSamples = true, maxPaths = 1))
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun `a switched network or stopped owner aborts the batch before the next dial and final report`() {
         for (paths in listOf(1, 2)) {
             for (handover in listOf(true, false)) {
@@ -446,6 +473,9 @@ private class FakeRuntimeAuthority(
     val snapshotReads: Int
         get() = snapshotIndex
 
+    var allowStartup = true
+    override fun startupAccess(): PathProbeRuntimeAccess =
+        if (allowStartup) accessValue else accessValue.copy(vpnStatus = "stopped")
     override fun access(): PathProbeRuntimeAccess = accessValue
     var network = CUSTODY_WIFI
     override fun currentNetwork(): AndroidRoutingNetworkContext = network

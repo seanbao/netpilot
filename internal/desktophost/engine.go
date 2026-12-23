@@ -109,6 +109,7 @@ type engine struct {
 	monitor                     desktopMonitor
 	profileHash, configRevision string
 	probeCancel                 context.CancelFunc
+	probeStartup                bool
 	lanEnabled                  bool
 	lanInterface, lanIPv4       string
 	lanLastReason               string

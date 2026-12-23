@@ -4,7 +4,6 @@ import (
 	"net/netip"
 	"reflect"
 	"sync/atomic"
-	"time"
 
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
@@ -13,13 +12,20 @@ import (
 // An actual native flow reserves its terminal slot before relay. The existing
 // worker wake/queue owns these rows; a late Close never allocates routing rights.
 type nativeTemporaryScopedFlow struct {
-	permit    *nativeTemporaryScopedPermit
-	execution *appservice.RuntimeTemporaryTargetScopedExecutionLease
-	native    *tunnel.RouteScopedTCPFlow
-	candidate appservice.RuntimeTemporaryTargetScopedCandidate
-	settled   atomic.Bool
-	use       atomic.Pointer[nativeTemporaryScopedUse]
+	permit  *nativeTemporaryScopedPermit
+	choice  *nativeTemporaryScopedChoice
+	native  *tunnel.RouteScopedTCPFlow
+	settled atomic.Bool
+	use     atomic.Pointer[nativeTemporaryScopedUse]
 }
+
+var temporaryScopedUses = repairTerminals[nativeTemporaryScopedFlow]{
+	slots: make([]atomic.Pointer[nativeTemporaryScopedFlow], MaxScopedEnhancementTCPOutcomeQueue),
+	state: func(row *nativeTemporaryScopedFlow) (*tunnel.RouteScopedTCPFlow, bool) {
+		return row.native, row.settled.Load()
+	},
+}
+
 type nativeTemporaryScopedUse struct {
 	flow   *nativeTemporaryScopedFlow
 	native *tunnel.RouteScopedTCPOutcome
@@ -75,7 +81,7 @@ func (u *nativeTemporaryScopedUse) Execution() *appservice.RuntimeTemporaryTarge
 	if u == nil || u.flow == nil {
 		return nil
 	}
-	return u.flow.execution
+	return u.flow.choice.lease
 }
 func (u *nativeTemporaryScopedUse) Facts() appservice.RuntimeTemporaryTargetScopedUseFacts {
 	if u == nil {
@@ -89,66 +95,48 @@ func (u *nativeTemporaryScopedUse) Facts() appservice.RuntimeTemporaryTargetScop
 // Observation retains the original allocated source after metadata expiry or
 // revoke. It never calls Execution.Current/Grant.Current or renews allocation.
 func (u *nativeTemporaryScopedUse) NativeCurrent() bool {
-	if u == nil || u.flow == nil || u.native == nil || u.flow.settled.Load() || u.flow.permit == nil || u.flow.execution == nil ||
+	if u == nil || u.flow == nil || u.native == nil || u.flow.settled.Load() || u.flow.permit == nil || u.flow.choice == nil || u.flow.choice.lease == nil ||
 		u.flow.native == nil || u.flow.native.TerminalOutcome() != u.native || u.native.EstablishedFlow() != u.flow.native ||
 		!u.flow.permit.prepared.nativeAllocatedSourceCurrent() || !u.native.Current() {
 		return false
 	}
 	f := u.native.Facts()
-	branch := u.flow.permit.prepared.branches[u.flow.candidate.CandidateReference]
+	branch := u.flow.permit.prepared.branches[u.flow.choice.candidate.CandidateReference]
 	return f.Permit == u.flow.permit.facts && f.AttemptID == u.facts.AttemptReference && f.Kind == "transport_closed" &&
 		branch != nil && f.CandidateIdentity == branch.CandidateIdentity() &&
-		reflect.DeepEqual(f.AdapterChain, u.flow.candidate.NativeChain.AdapterChain)
+		reflect.DeepEqual(f.AdapterChain, u.flow.choice.candidate.NativeChain.AdapterChain)
 }
 
 func (*nativeTemporaryScopedPermit) RequiresRouteScopedFirstWriteFence() bool { return true }
 func (p *nativeTemporaryScopedPermit) FixedRouteScopedDestinationIP() netip.Addr {
-	if p == nil || p.execution.Load() == nil {
-		return netip.Addr{}
+	if p != nil {
+		if c := p.choice.Load(); c != nil {
+			return c.address
+		}
 	}
-	r := p.execution.Load().Record()
-	if r == nil || len(r.Source.VerifiedAddresses) != 1 {
-		return netip.Addr{}
-	}
-	address, _ := netip.ParseAddr(r.Source.VerifiedAddresses[0].Address)
-	return address
+	return netip.Addr{}
 }
 func (*nativeTemporaryScopedPermit) RetainRouteScopedTCPPrebusinessOutcomes() bool { return true }
 
+// Only observation admission may retry on later activity of this same
+// socket. No redial, replay, new actor or extension of the original window.
+func (*nativeTemporaryScopedPermit) RetryRouteScopedTCPFlowObservation() bool { return true }
 func (p *nativeTemporaryScopedPermit) AdmitRouteScopedTCPFlow(native *tunnel.RouteScopedTCPFlow) bool {
 	if p == nil || native == nil || !p.Current() || !native.NativeCurrent() {
 		return false
 	}
-	execution := p.execution.Load()
-	if execution == nil {
+	choice := p.choice.Load()
+	if choice == nil {
 		return false
 	}
-	record := execution.Record()
-	if record == nil || record.Source.SelectedCandidate == nil {
-		return false
-	}
-	candidate := *record.Source.SelectedCandidate
+	candidate := choice.candidate
 	branch := p.prepared.branches[candidate.CandidateReference]
 	f := native.Facts()
 	if branch == nil || f.Permit != p.facts || f.CandidateIdentity != branch.CandidateIdentity() ||
-		!reflect.DeepEqual(f.AdapterChain, candidate.NativeChain.AdapterChain) || f.StartedAtUnixMS >= execution.ValidUntilUnixMS() || !scopedTCPOutcomeQueue.mu.TryLock() {
+		!reflect.DeepEqual(f.AdapterChain, candidate.NativeChain.AdapterChain) || f.StartedAtUnixMS >= choice.lease.ValidUntilUnixMS() {
 		return false
 	}
-	defer scopedTCPOutcomeQueue.mu.Unlock()
-	now := time.Now().UnixMilli()
-	if scopedTCPOutcomeQueue.temporary == nil {
-		scopedTCPOutcomeQueue.temporary = make(map[*tunnel.RouteScopedTCPFlow]*nativeTemporaryScopedFlow)
-	}
-	for n, old := range scopedTCPOutcomeQueue.temporary {
-		if old.settled.Load() || n.ClosedAtUnixMS() > 0 && now-n.ClosedAtUnixMS() >= 300_000 {
-			delete(scopedTCPOutcomeQueue.temporary, n)
-		}
-	}
-	if scopedEnhancementOutcomeQueueLengthLocked() >= MaxScopedEnhancementTCPOutcomeQueue {
-		return false
-	}
-	scopedTCPOutcomeQueue.temporary[native] = &nativeTemporaryScopedFlow{permit: p, execution: execution, native: native, candidate: candidate}
-	return true
+	return temporaryScopedUses.reserve(&nativeTemporaryScopedFlow{permit: p, native: native, choice: choice})
 }
 
 // A Close only signals the same existing worker. The terminal raw pointer is
@@ -177,37 +165,23 @@ func DrainRuntimeTemporaryTargetScopedUsesWithStatus(limit int) ([]appservice.Ru
 	if limit <= 0 {
 		return nil, false
 	}
-	if !scopedTCPOutcomeQueue.mu.TryLock() {
+	if !temporaryScopedUses.mu.TryLock() {
 		return nil, true
 	}
-	defer scopedTCPOutcomeQueue.mu.Unlock()
-	rows := make([]appservice.RuntimeTemporaryTargetScopedUseWitness, 0, min(limit, 128))
-	now := time.Now().UnixMilli()
-	for native, flow := range scopedTCPOutcomeQueue.temporary {
-		if flow == nil || flow.settled.Load() {
-			delete(scopedTCPOutcomeQueue.temporary, native)
-			continue
-		}
-		o := native.TerminalOutcome()
-		if o == nil {
-			continue
-		}
-		// The same control worker retries only until original Close+500ms.
-		// A retry cannot rebase Close or issue a replacement event.
-		if now-o.Facts().ObservedAtUnixMS >= 500 {
-			delete(scopedTCPOutcomeQueue.temporary, native)
-			continue
-		}
+	defer temporaryScopedUses.mu.Unlock()
+	limit = min(limit, 128)
+	var rows []appservice.RuntimeTemporaryTargetScopedUseWitness
+	temporaryScopedUses.closed(func(flow *nativeTemporaryScopedFlow, o *tunnel.RouteScopedTCPOutcome) bool {
+		f := o.Facts()
 		use := flow.use.Load()
 		if use == nil {
-			f := o.Facts()
-			record := flow.execution.Record()
+			record := flow.choice
 			if record == nil || f.Kind != "transport_closed" || f.Permit != flow.permit.facts {
-				continue
+				return true
 			}
 			use = &nativeTemporaryScopedUse{flow: flow, native: o, facts: appservice.RuntimeTemporaryTargetScopedUseFacts{SchemaVersion: 1,
-				AttemptReference: f.AttemptID, RecordID: record.RecordID, RecordRevision: record.Revision, RecordSHA256: record.IdentitySHA256,
-				StartedAtUnixMS: f.StartedAtUnixMS, SettledAtUnixMS: f.ObservedAtUnixMS, DialOutcome: "returned_connection", CandidateReference: flow.candidate.CandidateReference,
+				AttemptReference: f.AttemptID, RecordID: record.recordID, RecordRevision: record.revision, RecordSHA256: record.digest,
+				StartedAtUnixMS: f.StartedAtUnixMS, SettledAtUnixMS: f.ObservedAtUnixMS, DialOutcome: "returned_connection", CandidateReference: flow.choice.candidate.CandidateReference,
 				AdapterChain: append([]string(nil), f.AdapterChain...), OriginalDestinationIP: f.Resolution.OriginalDestinationIP, DestinationIP: f.RequestedAddress,
 				DestinationIsFakeIP: f.DestinationIsFakeIP, UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes}}
 			flow.use.CompareAndSwap(nil, use)
@@ -215,10 +189,9 @@ func DrainRuntimeTemporaryTargetScopedUsesWithStatus(limit int) ([]appservice.Ru
 		}
 		// Native/source validation runs outside the queue lock on the control
 		// consumer and Core. Dequeue never rebases receipt times or identities.
-		if len(rows) < min(limit, 128) {
-			rows = append(rows, use)
-		}
-	}
+		rows = append(rows, use)
+		return len(rows) < limit
+	})
 	return rows, false
 }
 
@@ -236,9 +209,9 @@ func AcknowledgeRuntimeTemporaryTargetScopedUses(rows []appservice.RuntimeTempor
 }
 
 func RuntimeTemporaryTargetScopedUsesPending(rows []appservice.RuntimeTemporaryTargetScopedUseWitness) bool {
-	now := time.Now().UnixMilli()
 	for _, row := range rows {
-		if use, ok := row.(*nativeTemporaryScopedUse); ok && use != nil && use.flow != nil && !use.flow.settled.Load() && now-use.facts.SettledAtUnixMS < 500 {
+		if use, ok := row.(*nativeTemporaryScopedUse); ok && use != nil && use.flow != nil &&
+			!use.flow.settled.Load() && use.flow.native.ClosedObservationWithin(repairUseRetention) {
 			return true
 		}
 	}

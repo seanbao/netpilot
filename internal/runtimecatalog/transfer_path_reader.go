@@ -9,8 +9,8 @@ import (
 )
 
 func (r *nativeRuntimeCatalogReader) ReadRuntimeTransferPathRetirements(ctx context.Context, publication appservice.RuntimeCatalogPublication) ([]routing.RouteTransferPathRetirement, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.port.TransferPathRetirements == nil {
 		return nil, nil
 	}

@@ -73,8 +73,9 @@ func TestScopedCacheCloneReviewedJSONTypeGraph(t *testing.T) {
 	sort.Strings(graph)
 	digest := sha256.Sum256([]byte(strings.Join(graph, "\n")))
 	actual := hex.EncodeToString(digest[:])
-	// Completed rounds and their optional closed-bulk sample markers copy by value.
-	const expected = "806e63750cc1c4c7e2933ea78591e1f15803d3fff762eb79924c2a58d39185a6"
+	// runtimeShortExplorationBudget.Rechecks is an optional uint16 debit,
+	// copied by value. A live shortRecheck and its receipts stay out of storage.
+	const expected = "474d868f71d76da80f5c413c49a023ab1989d5e72972bea5df3241fc39b1cee7"
 	if actual != expected {
 		t.Fatalf("stored cache JSON type graph changed: got %s (%d types, %d graph rows); review every new field before updating", actual, len(seen), len(graph))
 	}
@@ -84,6 +85,10 @@ func TestScopedCacheCloneReviewedJSONTypeGraph(t *testing.T) {
 // fields reached by today's normal cohort. It is not an admitted source or a
 // claim that mutually exclusive retirement histories are semantically valid.
 func scopedCacheFullGraphFixture() *runtimeEnhancementTargetCacheState {
+	return fullStoredGraph[*runtimeEnhancementTargetCacheState]()
+}
+
+func fullStoredGraph[T any]() T {
 	var fill func(reflect.Type) reflect.Value
 	fill = func(typ reflect.Type) reflect.Value {
 		v := reflect.New(typ).Elem()
@@ -102,16 +107,16 @@ func scopedCacheFullGraphFixture() *runtimeEnhancementTargetCacheState {
 			v.SetString("reviewed-value")
 		case reflect.Bool:
 			v.SetBool(true)
-		case reflect.Int64:
+		case reflect.Int, reflect.Int64:
 			v.SetInt(17)
-		case reflect.Uint64, reflect.Uint32, reflect.Uint16:
+		case reflect.Uint64, reflect.Uint32, reflect.Uint16, reflect.Uint8:
 			v.SetUint(19)
 		default:
 			panic("unreviewed clone fixture kind: " + typ.String())
 		}
 		return v
 	}
-	return fill(reflect.TypeFor[*runtimeEnhancementTargetCacheState]()).Interface().(*runtimeEnhancementTargetCacheState)
+	return fill(reflect.TypeFor[T]()).Interface().(T)
 }
 
 type scopedCacheFieldPath []int
@@ -211,9 +216,9 @@ func mutateScopedCacheLeaves(v reflect.Value) {
 		}
 	case reflect.String:
 		v.SetString(v.String() + ":changed")
-	case reflect.Int64:
+	case reflect.Int, reflect.Int64:
 		v.SetInt(v.Int() + 1)
-	case reflect.Uint64, reflect.Uint32, reflect.Uint16:
+	case reflect.Uint64, reflect.Uint32, reflect.Uint16, reflect.Uint8:
 		v.SetUint(v.Uint() + 1)
 	case reflect.Bool:
 		v.SetBool(!v.Bool())

@@ -947,6 +947,24 @@ RuntimeObservationView _runtimeObservationView(pb.RuntimeObservation value) {
               _ => RuntimeRouteChangeReason.unknown,
             },
             grantSha256: decision.grantSha256,
+            review: RuntimeRouteReview.read(
+              network: value.network,
+              basis: decision.selectionBasis.name
+                  .replaceFirst('RUNTIME_ROUTE_SELECTION_BASIS_', '')
+                  .toLowerCase(),
+              count: decision.candidateCount,
+              directCandidate: decision.directCandidate,
+              directRaced: decision.directRaced,
+              serverHelloUs: decision.serverHelloUs.toInt(),
+              directMissingIpVersion: decision.directMissingIpVersion,
+              selectionDetail: decision.selectionDetail.name
+                  .replaceFirst('RUNTIME_SELECTION_DETAIL_', '')
+                  .toLowerCase(),
+              priorDeliveryGapMs: decision.priorDeliveryGapMs,
+              tlsRaceSkip: decision.tlsRaceSkip.name
+                  .replaceFirst('RUNTIME_TLS_RACE_SKIP_', '')
+                  .toLowerCase(),
+            ),
           ),
     transfer: transfer == null ||
             transfer.windows.isEmpty ||
@@ -1129,6 +1147,7 @@ UiPreferencesView controlV1UiPreferencesMessageView(
     smartRouting: preferences.smartRouting,
     generation: preferences.generation.toInt(),
     quickSettingsHintAcknowledged: preferences.quickSettingsHintAcknowledged,
+    startupSelfTestDisabled: preferences.startupSelfTestDisabled,
     profileIntroductionSha256: preferences.profileIntroductionSha256,
   );
 }
@@ -2446,6 +2465,7 @@ TunnelArtifactIdentityView _tunnelArtifactIdentity(
       artifact.sourceStateVersion,
     ),
     smartRouting: artifact.hasSmartRouting() ? artifact.smartRouting : null,
+    routingPolicySha256: artifact.routingPolicySha256,
   );
 }
 

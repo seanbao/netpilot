@@ -13,6 +13,7 @@ public  final class PlanRuntimePathsRequest extends
     PlanRuntimePathsRequestOrBuilder {
   private PlanRuntimePathsRequest() {
     host_ = "";
+    additionalHosts_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
   }
   private int bitField0_;
   public static final int SNAPSHOT_FIELD_NUMBER = 1;
@@ -152,6 +153,144 @@ public  final class PlanRuntimePathsRequest extends
    */
   private void clearContext() {  context_ = null;
     bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
+  public static final int ADDITIONAL_HOSTS_FIELD_NUMBER = 4;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> additionalHosts_;
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @return A list containing the additionalHosts.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getAdditionalHostsList() {
+    return additionalHosts_;
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @return The count of additionalHosts.
+   */
+  @java.lang.Override
+  public int getAdditionalHostsCount() {
+    return additionalHosts_.size();
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param index The index of the element to return.
+   * @return The additionalHosts at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getAdditionalHosts(int index) {
+    return additionalHosts_.get(index);
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the additionalHosts at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAdditionalHostsBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        additionalHosts_.get(index));
+  }
+  private void ensureAdditionalHostsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        additionalHosts_;  if (!tmp.isModifiable()) {
+      additionalHosts_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param index The index to set the value at.
+   * @param value The additionalHosts to set.
+   */
+  private void setAdditionalHosts(
+      int index, java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  ensureAdditionalHostsIsMutable();
+    additionalHosts_.set(index, value);
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param value The additionalHosts to add.
+   */
+  private void addAdditionalHosts(
+      java.lang.String value) {
+    java.lang.Class<?> valueClass = value.getClass();
+  ensureAdditionalHostsIsMutable();
+    additionalHosts_.add(value);
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param values The additionalHosts to add.
+   */
+  private void addAllAdditionalHosts(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureAdditionalHostsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, additionalHosts_);
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   */
+  private void clearAdditionalHosts() {
+    additionalHosts_ = com.google.protobuf.GeneratedMessageLite.emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param value The bytes of the additionalHosts to add.
+   */
+  private void addAdditionalHostsBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureAdditionalHostsIsMutable();
+    additionalHosts_.add(value.toStringUtf8());
   }
 
   public static app.netpilot.contract.v1.PlanRuntimePathsRequest parseFrom(
@@ -392,6 +531,143 @@ public  final class PlanRuntimePathsRequest extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @return A list containing the additionalHosts.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getAdditionalHostsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getAdditionalHostsList());
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @return The count of additionalHosts.
+     */
+    @java.lang.Override
+    public int getAdditionalHostsCount() {
+      return instance.getAdditionalHostsCount();
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param index The index of the element to return.
+     * @return The additionalHosts at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getAdditionalHosts(int index) {
+      return instance.getAdditionalHosts(index);
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the additionalHosts at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAdditionalHostsBytes(int index) {
+      return instance.getAdditionalHostsBytes(index);
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param index The index to set the value at.
+     * @param value The additionalHosts to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAdditionalHosts(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setAdditionalHosts(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param value The additionalHosts to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAdditionalHosts(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addAdditionalHosts(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param values The additionalHosts to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllAdditionalHosts(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllAdditionalHosts(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAdditionalHosts() {
+      copyOnWrite();
+      instance.clearAdditionalHosts();
+      return this;
+    }
+    /**
+     * <pre>
+     * Only with an empty host and exact context. Up to 16 distinct nonempty
+     * hosts from one monitor drain share the policy-only read's snapshot.
+     * </pre>
+     *
+     * <code>repeated string additional_hosts = 4;</code>
+     * @param value The bytes of the additionalHosts to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAdditionalHostsBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addAdditionalHostsBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.PlanRuntimePathsRequest)
   }
   @java.lang.Override
@@ -412,10 +688,11 @@ public  final class PlanRuntimePathsRequest extends
             "snapshot_",
             "host_",
             "context_",
+            "additionalHosts_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0001\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u1009\u0000\u0002" +
-              "\u0208\u0003\u1009\u0001";
+              "\u0000\u0004\u0000\u0001\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u1009\u0000\u0002" +
+              "\u0208\u0003\u1009\u0001\u0004\u021a";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

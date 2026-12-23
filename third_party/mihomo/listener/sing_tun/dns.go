@@ -31,6 +31,9 @@ func (h *ListenerHandler) NewConnection(ctx context.Context, conn net.Conn, meta
 	if err := h.startupGate.Wait(ctx); err != nil {
 		return err
 	}
+	if err := h.startupGate.waitForUnderlay(ctx); err != nil {
+		return err
+	}
 	if h.ShouldHijackDns(metadata.Destination.AddrPort()) {
 		log.Debugln("[DNS] hijack tcp:%s", metadata.Destination.String())
 		return resolver.RelayDnsConn(ctx, conn, resolver.DefaultDnsReadTimeout)
@@ -51,7 +54,7 @@ func (h *ListenerHandler) NewPacket(ctx context.Context, key netip.AddrPort, buf
 			RearHeadroom:  network.CalculateRearHeadroom(writer),
 			MTU:           resolver.SafeDnsPacketSize,
 		}
-		go relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer)
+		go h.relayDnsPacket(ctx, buffer, rwOptions, metadata.Destination, nil, &writer)
 		return
 	}
 	h.ListenerHandler.NewPacket(ctx, key, buffer, metadata, init)
@@ -106,16 +109,21 @@ func (h *ListenerHandler) NewPacketConnection(ctx context.Context, conn network.
 				}
 				return err
 			}
-			go relayDnsPacket(ctx, readBuff, rwOptions, dest, &mutex, &writer)
+			go h.relayDnsPacket(ctx, readBuff, rwOptions, dest, &mutex, &writer)
 		}
 		return nil
 	}
 	return h.ListenerHandler.NewPacketConnection(ctx, conn, metadata)
 }
 
-func relayDnsPacket(ctx context.Context, readBuff *buf.Buffer, rwOptions network.ReadWaitOptions, dest M.Socksaddr, mutex *sync.Mutex, writer *network.PacketWriter) {
+func (h *ListenerHandler) relayDnsPacket(ctx context.Context, readBuff *buf.Buffer, rwOptions network.ReadWaitOptions, dest M.Socksaddr, mutex *sync.Mutex, writer *network.PacketWriter) {
 	ctx, cancel := context.WithTimeout(ctx, resolver.DefaultDnsRelayTimeout)
 	defer cancel()
+	// Charge the pause to the existing DNS deadline, never the TUN reader.
+	if err := h.startupGate.waitForUnderlay(ctx); err != nil {
+		readBuff.Release()
+		return
+	}
 	inData := readBuff.Bytes()
 	writeBuff := readBuff
 	writeBuff.Resize(writeBuff.Start(), 0)

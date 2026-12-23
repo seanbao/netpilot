@@ -142,57 +142,69 @@ func (s *Service) applyRuntimeEnhancementTargetCacheMutation(ctx context.Context
 	if !cache.mu.TryLock() {
 		return reject(context.DeadlineExceeded)
 	}
-	previous := cache.view.Load()
-	if previous == nil {
-		previous = &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}}
+	edit, err := cache.stageEdit(req, state.RuntimeScopedTargetCache, restore)
+	if err != nil {
+		cache.mu.Unlock()
+		return reject(err)
 	}
-	next := newRuntimeEnhancementTargetLearningStore(runtimeEnhancementTargetCacheStateFromView(previous)).view.Load()
-	next.observedAt = req.NowUnixMS
-	for key, entry := range previous.entries {
-		// This same-process view already owns the exact immutable record and
-		// private receipts. Raw deserialization must not discard unrelated
-		// response/setup priors, chain fences or spent comparison custody.
-		// Restored saved records below still use the inert raw-history path.
-		next.entries[key] = entry
+	persisted := runtimeEnhancementTargetCacheStateFromView(edit.next)
+	persisted.Saved = edit.saved
+	state.RuntimeScopedTargetCache = persisted
+	invalidateRuntimeEnhancementTargetDeletedProfiles(state)
+	if err := validateRuntimeEnhancementTargetCacheState(state); err != nil {
+		cache.mu.Unlock()
+		return reject(err)
 	}
-	persisted := cloneRuntimeEnhancementTargetCacheState(state.RuntimeScopedTargetCache)
+	result, err := json.Marshal(edit.receipt)
+	if err != nil {
+		cache.mu.Unlock()
+		return reject(err)
+	}
+	store.scopedEnhancementCacheMutation = &runtimeEnhancementTargetCacheMutation{cache: cache, next: edit.next, persisted: persisted, logicalID: validated.request.LogicalID, savedAuth: edit.auth}
+	return result, nil, true
+}
+
+type scopedCacheEdit struct {
+	next    *runtimeEnhancementTargetLearningView
+	saved   *runtimeEnhancementTargetCacheSaved
+	auth    map[string]map[runtimeEnhancementLearningKey]bool
+	receipt RuntimeEnhancementTargetCacheMutationReceipt
+}
+
+// Caller owns cache.mu. Stage a private successor; only a confirmed durable
+// transaction can publish it. An empty clear still installs a barrier.
+func (cache *runtimeEnhancementTargetLearningStore) stageEdit(req RuntimeEnhancementTargetCacheRequest, current *runtimeEnhancementTargetCacheState, restore bool) (scopedCacheEdit, error) {
+	next := cache.view.Load().successor(req.NowUnixMS)
 	var saved *runtimeEnhancementTargetCacheSaved
-	if persisted != nil {
-		saved = persisted.Saved
+	if current != nil && current.Saved != nil {
+		saved = cloneScopedCacheState(&runtimeEnhancementTargetCacheState{Saved: current.Saved}).Saved
 	}
 	savedAuth := cache.savedAuthenticated
 	receipt := RuntimeEnhancementTargetCacheMutationReceipt{ProfileID: req.ProfileID}
 	changedTargets := map[routing.TargetIdentity]bool{}
 	if restore {
 		if saved == nil || saved.ProfileID != req.ProfileID || saved.ID != req.SnapshotID || saved.ValidUntilUnixMS <= req.NowUnixMS {
-			cache.mu.Unlock()
-			return reject(errors.New("scoped cache: saved facts unavailable or expired"))
+			return scopedCacheEdit{}, errors.New("scoped cache: saved facts unavailable or expired")
 		}
 		for _, stored := range saved.Entries {
-			if scopedCacheDiagnosticUntil(stored) <= req.NowUnixMS {
+			if req.Target != nil && stored.Key.Target != *req.Target || scopedCacheDiagnosticUntil(stored) <= req.NowUnixMS {
 				continue
 			}
 			if _, exists := next.entries[stored.Key]; exists {
 				continue // no downgrade of newer post-clear evidence or cooling
 			}
-			entry := runtimeEnhancementTargetLearningEntry{passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
-			if !entry.nativeAuthenticated {
-				entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
-			}
-			encoded, _ := json.Marshal(stored.Key)
-			entry.order = string(encoded)
-			next.entries[stored.Key] = entry
+			next.entries[stored.Key] = stored.restoreEntry(cache.savedAuthenticated[req.SnapshotID][stored.Key])
 			changedTargets[stored.Key.Target] = true
 		}
 		receipt.SnapshotID = req.SnapshotID
 	} else {
 		captured := &runtimeEnhancementTargetCacheSaved{ProfileID: req.ProfileID}
 		auth := map[runtimeEnhancementLearningKey]bool{}
-		for key, entry := range previous.entries {
+		for key, entry := range next.entries {
 			if key.Scope.ProfileID == req.ProfileID && (req.Target == nil || key.Target == *req.Target) {
-				captured.Entries = append(captured.Entries, runtimeEnhancementTargetCacheStoredEntry{PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
+				captured.Entries = append(captured.Entries, cloneScopedCacheEntry(entry.stored(key)))
 				captured.ValidUntilUnixMS = max(captured.ValidUntilUnixMS, scopedCacheDiagnosticUntil(captured.Entries[len(captured.Entries)-1]))
-				auth[key] = entry.nativeAuthenticated
+				auth[key] = entry.nativeAuthenticated && entry.history == nil && entry.rawAdoptions == nil
 				delete(next.entries, key)
 				changedTargets[key.Target] = true
 			}
@@ -211,22 +223,8 @@ func (s *Service) applyRuntimeEnhancementTargetCacheMutation(ctx context.Context
 		}
 	}
 	receipt.AffectedTargets = uint32(len(changedTargets))
-	pruneEnhancementLearningView(next, req.NowUnixMS)
-	persisted = runtimeEnhancementTargetCacheStateFromView(next)
-	persisted.Saved = saved
-	state.RuntimeScopedTargetCache = persisted
-	invalidateRuntimeEnhancementTargetDeletedProfiles(state)
-	if err := validateRuntimeEnhancementTargetCacheState(state); err != nil {
-		cache.mu.Unlock()
-		return reject(err)
-	}
-	result, err := json.Marshal(receipt)
-	if err != nil {
-		cache.mu.Unlock()
-		return reject(err)
-	}
-	store.scopedEnhancementCacheMutation = &runtimeEnhancementTargetCacheMutation{cache: cache, next: next, persisted: persisted, logicalID: validated.request.LogicalID, savedAuth: savedAuth}
-	return result, nil, true
+	pruneEnhancementLearningView(next, req.NowUnixMS, nil)
+	return scopedCacheEdit{next: next, saved: saved, auth: savedAuth, receipt: receipt}, nil
 }
 
 // This runs while Core.mu is still held. Rejected/expired/uninstalled outcomes

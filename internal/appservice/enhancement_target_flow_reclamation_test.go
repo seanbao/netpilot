@@ -743,14 +743,32 @@ func TestScopedTransferTerminalPostPersistTemporaryFenceRetriesSameCarrier(t *te
 		!reflect.DeepEqual(originalFacts, witness.Facts()) {
 		t.Fatal("same original terminal did not reauthenticate/settle exactly once", second, err, events, adoptions)
 	}
-	for _, before := range rawBeforeRetry.Entries {
+	reloaded, err := store.coreState.Load()
+	if err != nil || len(reloaded.state.RuntimeScopedTargetCache.Entries) != len(rawBeforeRetry.Entries) {
+		t.Fatal("durable terminal projection changed", err)
+	}
+	for i, before := range rawBeforeRetry.Entries {
 		if before.Key != key {
 			continue
 		}
-		if !reflect.DeepEqual(before.Snapshot.Records, entry.snapshot.Records) || !reflect.DeepEqual(before.Adoptions, entry.adoptions) ||
+		if !reflect.DeepEqual(before.Snapshot.Records, entry.recordedEvidence().Records) ||
+			!reflect.DeepEqual(before.Snapshot.Records, reloaded.state.RuntimeScopedTargetCache.Entries[i].Snapshot.Records) ||
+			!reflect.DeepEqual(before.Adoptions, entry.adoptions) ||
 			!reflect.DeepEqual(before.Transfer, entry.transfer) {
 			t.Fatal("retry changed exact raw samples/windows/adoption/expiry or refilled trial state")
 		}
+	}
+	live := 0
+	for _, row := range entry.snapshot.Records {
+		for _, event := range row.Events {
+			if event.RequestID != facts.AttemptID || event.AttemptID != facts.AttemptID+":1" {
+				t.Fatal("retry promoted an unwitnessed event")
+			}
+			live++
+		}
+	}
+	if live != 1 {
+		t.Fatal("retry did not authenticate the one exact terminal", live)
 	}
 	settledStream := cloneScopedTransferStream(&flow.private.stream)
 	if repeat, err := learner.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{witness}); err != nil || repeat.Accepted != 0 || repeat.Ignored != 1 ||

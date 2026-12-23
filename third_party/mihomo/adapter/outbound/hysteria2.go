@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
@@ -16,6 +17,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/tuic/common"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 
 	"github.com/metacubex/http"
 	"github.com/metacubex/quic-go"
@@ -32,11 +34,23 @@ const defaultHopInterval = 30
 type Hysteria2 struct {
 	*Base
 
-	option *Hysteria2Option
-	client *hysteria2.Client
-	// The client's session/authentication mutex is shared by TCP and UDP.
-	// Queue outside it so a cancelled allocation can leave immediately.
-	openStream chan struct{}
+	option  *Hysteria2Option
+	options hysteria2.ClientOptions
+	mu      sync.Mutex
+	session *hysteria2Session
+	closed  bool
+}
+
+// TCP streams and UDP associations share one authenticated QUIC session.
+// The gate belongs to this generation so a slow handshake on the old network
+// cannot stall a new one. Hysteria2.mu protects the gate, never network I/O.
+type hysteria2Session struct {
+	generation uint64
+	client     *hysteria2.Client
+	realm      *http.Client
+	cancel     context.CancelFunc
+	opening    chan struct{}
+	cancelOpen context.CancelFunc
 }
 
 type Hysteria2Option struct {
@@ -89,32 +103,172 @@ type Hysteria2RealmOption struct {
 	ALPN           []string `proxy:"alpn,omitempty"`
 }
 
-func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
-	select {
-	case h.openStream <- struct{}{}:
-		defer func() { <-h.openStream }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+func (h *Hysteria2) newSession(generation uint64) (*hysteria2Session, error) {
+	opts := h.options
+	// sing-quic initializes the transport config in place. Never share it
+	// or a Realm HTTP connection pool with a retiring authentication.
+	opts.TLSConfig = opts.TLSConfig.Clone()
+	opts.QUICConfig = opts.QUICConfig.Clone()
+	s := &hysteria2Session{generation: generation}
+	if opts.RealmOptions != nil {
+		ro := *opts.RealmOptions
+		s.realm = &http.Client{Transport: ro.HTTPClient.Transport.(*http.Transport).Clone()}
+		ro.HTTPClient = s.realm
+		opts.RealmOptions = &ro
 	}
-	c, err := h.client.DialConn(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
+	opts.Context, s.cancel = context.WithCancel(context.Background())
+	client, err := hysteria2.NewClient(opts)
+	if err != nil {
+		s.cancel()
+		return nil, err
+	}
+	s.client = client
+	return s, nil
+}
+
+func (s *hysteria2Session) close() error {
+	if s == nil {
+		return nil
+	}
+	if s.realm != nil {
+		s.realm.CloseIdleConnections()
+	}
+	return s.client.CloseWithError(net.ErrClosed)
+}
+
+// Caller holds h.mu. The opener owns final cleanup when authentication is
+// in progress: CloseWithError would otherwise wait on sing-quic's dial lock.
+func (h *Hysteria2) detachLocked() *hysteria2Session {
+	s := h.session
+	h.session = nil
+	if s != nil {
+		s.cancel()
+		if s.opening != nil {
+			s.cancelOpen()
+			close(s.opening)
+			return nil
+		}
+	}
+	return s
+}
+
+// RetireUnderlayBefore also releases an idle tunnel with no tracked streams.
+// A delayed cleanup cannot retire a connection from the new network.
+func (h *Hysteria2) RetireUnderlayBefore(cutoff uint64) {
+	h.mu.Lock()
+	var old *hysteria2Session
+	if h.session != nil && h.session.generation < cutoff {
+		old = h.detachLocked()
+	}
+	h.mu.Unlock()
+	_ = old.close()
+}
+
+func (h *Hysteria2) acquire(ctx context.Context, generation uint64) (*hysteria2Session, context.Context, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		h.mu.Lock()
+		if h.closed {
+			h.mu.Unlock()
+			return nil, nil, net.ErrClosed
+		}
+		if generation != statistic.UnderlayGeneration() {
+			h.mu.Unlock()
+			return nil, nil, statistic.ErrUnderlayChanged
+		}
+		if h.session != nil && h.session.generation != generation {
+			old := h.detachLocked()
+			h.mu.Unlock()
+			_ = old.close()
+			continue
+		}
+		if h.session == nil {
+			var err error
+			h.session, err = h.newSession(generation)
+			if err != nil {
+				h.mu.Unlock()
+				return nil, nil, err
+			}
+		}
+		s := h.session
+		if ready := s.opening; ready != nil {
+			h.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			case <-ready:
+				continue
+			}
+		}
+		openCtx, cancel := context.WithCancel(ctx)
+		s.opening, s.cancelOpen = make(chan struct{}), cancel
+		h.mu.Unlock()
+		return s, openCtx, nil
+	}
+}
+
+func (h *Hysteria2) release(s *hysteria2Session, err error) error {
+	h.mu.Lock()
+	if h.session == s {
+		s.cancelOpen()
+		close(s.opening)
+		s.opening, s.cancelOpen = nil, nil
+		if s.generation == statistic.UnderlayGeneration() {
+			h.mu.Unlock()
+			return err
+		}
+		h.detachLocked()
+	}
+	closed := h.closed
+	h.mu.Unlock()
+	_ = s.close()
+	if closed {
+		return net.ErrClosed
+	}
+	return statistic.ErrUnderlayChanged
+}
+
+func hysteria2Generation(metadata *C.Metadata) uint64 {
+	if metadata.UnderlayGeneration != 0 {
+		return metadata.UnderlayGeneration
+	}
+	return statistic.UnderlayGeneration()
+}
+
+func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
+	s, openCtx, err := h.acquire(ctx, hysteria2Generation(metadata))
 	if err != nil {
 		return nil, err
+	}
+	c, err := s.client.DialConn(openCtx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
+	if err = h.release(s, err); err != nil {
+		if c != nil {
+			_ = c.Close()
+		}
+		return nil, err
+	}
+	if stream, ok := c.(hysteria2ResponseStream); ok && metadata.RouteScopedExecution != nil {
+		c = &scopedHysteria2Conn{hysteria2ResponseStream: stream}
 	}
 	return NewConn(c, h), nil
 }
 
-func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
-	if err = h.ResolveUDP(ctx, metadata); err != nil {
+func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (C.PacketConn, error) {
+	generation := hysteria2Generation(metadata)
+	if err := h.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
-	select {
-	case h.openStream <- struct{}{}:
-		defer func() { <-h.openStream }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	pc, err := h.client.ListenPacket(ctx)
+	s, openCtx, err := h.acquire(ctx, generation)
 	if err != nil {
+		return nil, err
+	}
+	pc, err := s.client.ListenPacket(openCtx)
+	if err = h.release(s, err); err != nil {
+		if pc != nil {
+			_ = pc.Close()
+		}
 		return nil, err
 	}
 	if pc == nil {
@@ -125,10 +279,11 @@ func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadat
 
 // Close implements C.ProxyAdapter
 func (h *Hysteria2) Close() error {
-	if h.client != nil {
-		return h.client.CloseWithError(errors.New("proxy removed"))
-	}
-	return nil
+	h.mu.Lock()
+	h.closed = true
+	old := h.detachLocked()
+	h.mu.Unlock()
+	return old.close()
 }
 
 // ProxyInfo implements C.ProxyAdapter
@@ -141,7 +296,6 @@ func (h *Hysteria2) ProxyInfo() C.ProxyInfo {
 func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	outbound := &Hysteria2{
-		openStream: make(chan struct{}, 1),
 		Base: NewBase(BaseOption{
 			Name:         option.Name,
 			Addr:         addr,
@@ -218,7 +372,6 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 	}
 
 	clientOptions := hysteria2.ClientOptions{
-		Context:            context.TODO(),
 		Logger:             log.SingLogger,
 		SendBPS:            utils.StringToBps(option.Up),
 		ReceiveBPS:         utils.StringToBps(option.Down),
@@ -321,11 +474,11 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 		}
 	}
 
-	client, err := hysteria2.NewClient(clientOptions)
+	outbound.options = clientOptions
+	outbound.session, err = outbound.newSession(statistic.UnderlayGeneration())
 	if err != nil {
 		return nil, err
 	}
-	outbound.client = client
 
 	return outbound, nil
 }

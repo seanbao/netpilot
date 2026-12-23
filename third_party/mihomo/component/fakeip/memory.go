@@ -1,80 +1,72 @@
 package fakeip
 
 import (
+	"container/list"
 	"net/netip"
-
-	"github.com/metacubex/mihomo/common/lru"
 )
 
+// Pool owns synchronization. One recency list makes eviction indivisible
+// across the host and address indexes, including on a reverse-only hit.
 type memoryStore struct {
-	cacheIP   *lru.LruCache[string, netip.Addr]
-	cacheHost *lru.LruCache[netip.Addr, string]
+	size   int
+	order  list.List
+	byHost map[string]*list.Element
+	byIP   map[netip.Addr]*list.Element
 }
-
-// GetByHost implements store.GetByHost
-func (m *memoryStore) GetByHost(host string) (netip.Addr, bool) {
-	if ip, exist := m.cacheIP.Get(host); exist {
-		// ensure ip --> host on head of linked list
-		m.cacheHost.Get(ip)
-		return ip, true
-	}
-
-	return netip.Addr{}, false
-}
-
-// PutByHost implements store.PutByHost
-func (m *memoryStore) PutByHost(host string, ip netip.Addr) {
-	m.cacheIP.Set(host, ip)
-}
-
-// GetByIP implements store.GetByIP
-func (m *memoryStore) GetByIP(ip netip.Addr) (string, bool) {
-	if host, exist := m.cacheHost.Get(ip); exist {
-		// ensure host --> ip on head of linked list
-		m.cacheIP.Get(host)
-		return host, true
-	}
-
-	return "", false
-}
-
-// PutByIP implements store.PutByIP
-func (m *memoryStore) PutByIP(ip netip.Addr, host string) {
-	m.cacheHost.Set(ip, host)
-}
-
-// DelByIP implements store.DelByIP
-func (m *memoryStore) DelByIP(ip netip.Addr) {
-	if host, exist := m.cacheHost.Get(ip); exist {
-		m.cacheIP.Delete(host)
-	}
-	m.cacheHost.Delete(ip)
-}
-
-// Exist implements store.Exist
-func (m *memoryStore) Exist(ip netip.Addr) bool {
-	return m.cacheHost.Exist(ip)
-}
-
-// CloneTo implements store.CloneTo
-// only for memoryStore to memoryStore
-func (m *memoryStore) CloneTo(store store) {
-	if ms, ok := store.(*memoryStore); ok {
-		m.cacheIP.CloneTo(ms.cacheIP)
-		m.cacheHost.CloneTo(ms.cacheHost)
-	}
-}
-
-// FlushFakeIP implements store.FlushFakeIP
-func (m *memoryStore) FlushFakeIP() error {
-	m.cacheIP.Clear()
-	m.cacheHost.Clear()
-	return nil
+type memoryPair struct {
+	host string
+	ip   netip.Addr
 }
 
 func newMemoryStore(size int) *memoryStore {
-	return &memoryStore{
-		cacheIP:   lru.New[string, netip.Addr](lru.WithSize[string, netip.Addr](size)),
-		cacheHost: lru.New[netip.Addr, string](lru.WithSize[netip.Addr, string](size)),
+	return &memoryStore{size: size, byHost: make(map[string]*list.Element), byIP: make(map[netip.Addr]*list.Element)}
+}
+func (m *memoryStore) GetByHost(host string) (netip.Addr, bool) {
+	e := m.byHost[host]
+	if e == nil {
+		return netip.Addr{}, false
 	}
+	m.order.MoveToFront(e)
+	return e.Value.(memoryPair).ip, true
+}
+func (m *memoryStore) GetByIP(ip netip.Addr) (string, bool) {
+	e := m.byIP[ip]
+	if e == nil {
+		return "", false
+	}
+	m.order.MoveToFront(e)
+	return e.Value.(memoryPair).host, true
+}
+func (m *memoryStore) remove(e *list.Element) {
+	if e == nil {
+		return
+	}
+	pair := m.order.Remove(e).(memoryPair)
+	delete(m.byHost, pair.host)
+	delete(m.byIP, pair.ip)
+}
+func (m *memoryStore) Bind(host string, ip netip.Addr) error {
+	m.remove(m.byHost[host])
+	m.remove(m.byIP[ip])
+	if m.size > 0 && m.order.Len() >= m.size {
+		m.remove(m.order.Back())
+	}
+	e := m.order.PushFront(memoryPair{host, ip})
+	m.byHost[host], m.byIP[ip] = e, e
+	return nil
+}
+func (m *memoryStore) Exist(ip netip.Addr) bool { return m.byIP[ip] != nil }
+func (m *memoryStore) CloneTo(dst store) {
+	if next, ok := dst.(*memoryStore); ok {
+		for e := m.order.Back(); e != nil; e = e.Prev() {
+			v := e.Value.(memoryPair)
+			_ = next.Bind(v.host, v.ip)
+		}
+	}
+}
+func (m *memoryStore) FlushFakeIP() error {
+	m.order.Init()
+	m.byHost = make(map[string]*list.Element)
+	m.byIP = make(map[netip.Addr]*list.Element)
+	return nil
 }

@@ -23,7 +23,7 @@ func (m *RouteObservedTargetMatch) DialPreparedScopedDiagnostic(ctx context.Cont
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	actual := m.SettledTCPAttempt()
-	if actual == nil || !actual.NativeCurrent() || !actual.NativeChainCurrent() || actual.match != m {
+	if !m.SettledTCPChainCurrent(actual) {
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	f := actual.Facts()
@@ -35,7 +35,7 @@ func (m *RouteObservedTargetMatch) DialPreparedScopedDiagnostic(ctx context.Cont
 	if !slices.Equal(original.AdapterChain, baseline.AdapterChain) || !slices.Equal(original.Generations, baseline.Generations) || !e.current(ctx) {
 		return nil, C.ErrScopedExecutionRevoked
 	}
-	branch, err := e.candidate.resolve(ctx, false)
+	branch, err := e.candidate.resolve(ctx, validateAdmission)
 	if err != nil || branch.root != e.candidateRoot {
 		return nil, C.ErrScopedExecutionRevoked
 	}
@@ -47,17 +47,17 @@ func (m *RouteObservedTargetMatch) DialPreparedScopedDiagnostic(ctx context.Cont
 	actor := &routeScopedProxy{Proxy: e.root, execution: e, entry: entry, transport: branch.entry, branch: append([]C.Proxy(nil), dialBranch...),
 		target: metadata.RouteTargetIdentity(), port: metadata.DstPort, network: C.TCP, resolution: m.resolution}
 	metadata.RouteScopedExecution = actor
-	if !actor.current(ctx, metadata) || !actual.NativeCurrent() || !actual.NativeChainCurrent() {
+	if !actor.current(ctx, metadata) || !m.SettledTCPChainCurrent(actual) {
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	ctx = C.WithScopedExecutionGuard(ctx, actor)
-	if !actor.touchRoot(ctx, metadata) {
+	if !actor.allocationCurrent(ctx, metadata) || !actor.touchRootAfterAdmission(ctx, metadata) {
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	// Enter the actual configured adapter with the usual scoped traversal guard,
 	// but omit routeScopedProxy's business-flow/outcome wrapper intentionally.
 	conn, err := entry.DialContext(ctx, metadata)
-	if !actor.current(ctx, metadata) || !actual.NativeCurrent() || !actual.NativeChainCurrent() || ctx.Err() != nil {
+	if !actor.current(ctx, metadata) || !m.SettledTCPChainCurrent(actual) || ctx.Err() != nil {
 		if conn != nil {
 			_ = conn.Close()
 		}

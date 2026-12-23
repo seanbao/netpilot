@@ -71,8 +71,8 @@ class ScopedTargetResultPanel extends StatelessWidget {
             : switch (state) {
                 'collecting' when udp => text('正在收集独立 UDP 关联的下载速率',
                     'Collecting download rates from independent UDP associations'),
-                'collecting' => text('仍在收集原路径的传输记录',
-                    'Collecting original-path transfer records'),
+                'collecting' => text('正在测量基准线路的下载速度',
+                    'Measuring download speed on the baseline path'),
                 'trial_issued' => text('曾发放有限试用', 'A finite trial was issued'),
                 'trial_expired' =>
                   text('原试用期限已结束', 'The original trial deadline ended'),
@@ -101,7 +101,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
     String basis(String value) => switch (value) {
           'original_rule_preferred' =>
             text('优先保留原规则', 'Original rule preference'),
-          'short_connection_exploration' => context.t.cacheReason(value),
+          'short_connection_exploration' ||
+          'interaction_history_preferred' ||
+          'post_hello_reply_preferred' =>
+            context.t.cacheReason(value),
           'highest_weighted_score' =>
             text('已有依据的综合排序', 'Evidence-weighted ranking'),
           'only_eligible_path' => text('唯一符合约束的路径', 'Only eligible path'),

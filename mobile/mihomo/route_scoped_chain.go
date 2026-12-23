@@ -190,15 +190,16 @@ func inheritScopedChainGuards(next, previous *ScopedEnhancementExecution) bool {
 		next.facts.ScopeSHA256 != previous.facts.ScopeSHA256 || next.facts.Source != previous.facts.Source || next.owner != previous.owner || next.dns != previous.dns {
 		return true
 	}
-	if !previous.chainMu.TryLock() {
+	if !previous.chainMu.TryRLock() {
 		return false
 	}
-	defer previous.chainMu.Unlock()
-	if next.chainGuards == nil {
-		next.chainGuards = make(map[routing.TargetIdentity]scopedEnhancementRetainedChainGuard)
-	}
+	defer previous.chainMu.RUnlock()
+	now := time.Now().UnixMilli()
 	for target, retained := range previous.chainGuards {
-		if retained.guard != nil && retained.guard.Metadata().ValidUntilUnixMS > time.Now().UnixMilli() {
+		if retained.guard.ValidUntilUnixMS() > now {
+			if next.chainGuards == nil {
+				next.chainGuards = make(map[routing.TargetIdentity]scopedEnhancementRetainedChainGuard, len(previous.chainGuards))
+			}
 			next.chainGuards[target] = retained
 		}
 	}
@@ -207,12 +208,12 @@ func inheritScopedChainGuards(next, previous *ScopedEnhancementExecution) bool {
 
 func (s *ScopedEnhancementExecution) observeScopedChainTransitions(r tunnel.RouteResolution, selections []*tunnel.RouteScopedSelection, now int64) bool {
 	target, err := routeResolutionTarget(r, now)
-	if err != nil || !s.chainMu.TryLock() {
+	if err != nil || !s.chainMu.TryRLock() {
 		return false
 	}
 	retained := s.chainGuards[target.Identity]
 	guard := retained.guard
-	s.chainMu.Unlock()
+	s.chainMu.RUnlock()
 	if guard == nil {
 		return true
 	}

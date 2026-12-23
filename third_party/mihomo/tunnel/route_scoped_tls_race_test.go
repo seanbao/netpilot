@@ -39,9 +39,11 @@ import (
 type helloTestTicket struct {
 	live    atomic.Bool
 	claimed atomic.Bool
+	nonTLS  atomic.Int32
 }
 
-func (p *helloTestTicket) Current() bool { return p.live.Load() }
+func (p *helloTestTicket) Current() bool      { return p.live.Load() }
+func (p *helloTestTicket) NoteNonTLSOpening() { p.nonTLS.Add(1) }
 
 type helloTestPermit struct {
 	scopedTestPermit
@@ -56,19 +58,19 @@ type helloTestPermit struct {
 	wrapCandidate func(C.Conn) C.Conn
 }
 
-func (p *helloTestPermit) ClaimRouteScopedTLSHelloRace(ctx context.Context, t RouteScopedTCPSelectionTicket, candidates []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool) {
+func (p *helloTestPermit) ClaimRouteScopedTLSHelloRace(ctx context.Context, t RouteScopedTCPSelectionTicket, candidates []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool, string) {
 	if p.warm || t != p.ticket || !p.ticket.Current() || len(candidates) < 2 || len(candidates) > len(p.ids) {
-		return 0, nil
+		return 0, nil, ""
 	}
 	for i, c := range candidates {
 		if c.Identity != p.ids[i] || c.Custody == nil || slices.ContainsFunc(candidates[:i], func(other RouteScopedTLSHelloCandidate) bool { return other.Custody == c.Custody }) {
-			return 0, nil
+			return 0, nil, ""
 		}
 	}
 	if !p.ticket.claimed.CompareAndSwap(false, true) {
-		return 0, nil
+		return 0, nil, ""
 	}
-	return p.delay, func(ctx context.Context) bool { return ctx.Err() == nil && p.ticket.Current() }
+	return p.delay, func(ctx context.Context) bool { return ctx.Err() == nil && p.ticket.Current() }, ""
 }
 func (p *helloTestPermit) ObserveRouteScopedTLSHello(r *RouteScopedTLSHelloReceipt) { p.receipts <- r }
 func (p *helloTestPermit) RetainRouteScopedTCPPrebusinessOutcomes() bool            { return false }
@@ -498,6 +500,9 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			response.Body.Close()
 			ingress.client.Close()
 			awaitHelloTest(t, ingress.done)
+			if got := ingress.metadata.RouteTLSRaceSkip; (got == "primary_ready") != v.fastPrimary || ingress.metadata.RoutePlanHedged && got != "" {
+				t.Fatalf("premature or missing skip reason %q, basis %q", got, ingress.metadata.RouteSelectionBasis)
+			}
 			if err != nil || response.StatusCode != 200 || len(data) != len(file) || sha256.Sum256(data) != sha256.Sum256(file) || requests.Load() != 1 {
 				t.Fatal("download integrity/request count", err, len(data), requests.Load())
 			}
@@ -522,6 +527,12 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if r.WinnerIdentity() != p.ids[index] || r.CandidateIdentities() != [2]string{p.ids[0], p.ids[1]} || r.DialDuration() <= 0 || r.AttemptID() == "" ||
 				r.Hedged() != (!v.fastPrimary && !writeFailure) || ingress.metadata.RoutePlanHedged != r.Hedged() || ingress.metadata.RoutePlanWinnerAdapter != fmt.Sprintf("path-%d", index) {
 				t.Fatal("incorrect private winner or hedge attribution", r)
+			}
+			if (v.hrr || v.fastPrimary || writeFailure) && r.UnansweredLead() != 0 {
+				t.Fatal("retry, early failure or serial winner retired a latency", r.UnansweredLead())
+			}
+			if v.name == "TLS13" && r.UnansweredLead() <= 0 {
+				t.Fatal("actual head start missing for a silent peer")
 			}
 			wait, normal := r.TLSHelloWait()
 			if normal == v.hrr || normal && wait <= 0 || !normal && wait != 0 {
@@ -560,6 +571,15 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			flow := <-p.flows
 			f := flow.Facts()
+			participants := p.outcome.Load().TLSHelloParticipation()
+			if (participants != nil) != r.Hedged() || participants != nil && participants != r {
+				t.Fatal("wrong participating sockets", participants)
+			}
+			if v.hrr {
+				if _, timed := participants.TLSHelloWait(); timed {
+					t.Fatal("retry produced a timing")
+				}
+			}
 			report := p.outcome.Load().TLSHelloReceipt()
 			if (report != nil) != (!v.fastPrimary && !writeFailure && !v.hrr) || report != nil && report != r {
 				t.Fatal("unexpected reportable TLS race", report)
@@ -871,6 +891,9 @@ func TestScopedTLSHelloThirdReplacesOnlyClosedTransport(t *testing.T) {
 			resp.Body.Close()
 			awaitHelloTest(t, f.done)
 			r := awaitHelloTest(t, p.receipts)
+			if r.UnansweredLead() != 0 {
+				t.Fatal("replacement was treated as a delayed normal pair")
+			}
 			if resp.StatusCode != http.StatusNoContent || len(resp.TLS.VerifiedChains) == 0 || requests.Load() != 1 ||
 				peak.Load() != 2 || live.Load() != 0 || len(p.flows) != 1 || !r.Hedged() || r.WinnerIdentity() != p.ids[2] ||
 				r.CandidateIdentities() != [2]string{p.ids[1-tc.failed], p.ids[2]} || f.metadata.RoutePlanWinnerAdapter != "path-2" {
@@ -997,6 +1020,18 @@ func TestScopedTLSHelloRaceSerialWire(t *testing.T) {
 			}
 			if p.ticket.claimed.Load() == (v.noHedge || v.warm) {
 				t.Fatal("fixture did not exercise intended wire/authority gate")
+			}
+			want := map[string]string{
+				"plaintext_post": "non_tls", "hedge_false": "disabled",
+				"trailing_byte": "trailing_data", "trailing_ccs": "trailing_data",
+				"incomplete": "incomplete", "strong_L1": "",
+			}
+			why, ok := want[v.name]
+			if !ok {
+				why = "unsupported_hello"
+			}
+			if f.metadata.RouteTLSRaceSkip != why || p.ticket.nonTLS.Load() > 1 || (p.ticket.nonTLS.Load() == 1) != (why == "non_tls") {
+				t.Fatalf("TCP selection evidence skip=%q want=%q opening=%d basis=%q", f.metadata.RouteTLSRaceSkip, why, p.ticket.nonTLS.Load(), f.metadata.RouteSelectionBasis)
 			}
 		})
 	}

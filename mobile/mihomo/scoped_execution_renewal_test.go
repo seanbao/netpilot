@@ -8,12 +8,152 @@ import (
 	"net/netip"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
 	"github.com/seanbao/netpilot/internal/routing"
 )
+
+func TestScopedRenewalHandoffsBelongToOneInstallation(t *testing.T) {
+	a := &ScopedEnhancementExecutionCollection{private: &scopedEnhancementExecutionCollection{}}
+	b := &ScopedEnhancementExecutionCollection{private: &scopedEnhancementExecutionCollection{}}
+	first := &ScopedEnhancementExecution{installation: a.private}
+	second := &ScopedEnhancementExecution{installation: a.private}
+	if a.PendingTCPHandoffs() != nil || new(ScopedEnhancementExecution).BeginRouteScopedTCPHandoff() != nil {
+		t.Fatal("unexpected setup without any active collection attempts")
+	}
+	finishFirst := first.BeginRouteScopedTCPHandoff()
+	wait := a.PendingTCPHandoffs()
+	finishSecond := second.BeginRouteScopedTCPHandoff()
+	if wait == nil || wait != a.PendingTCPHandoffs() || b.PendingTCPHandoffs() != nil {
+		t.Fatal("handoff signals escaped the original installation")
+	}
+	finishFirst()
+	select {
+	case <-wait:
+		t.Fatal("second connection was still being established")
+	default:
+	}
+	finishSecond()
+	select {
+	case <-wait:
+	default:
+		t.Fatal("last handoff did not wake the worker")
+	}
+	finishNext := first.BeginRouteScopedTCPHandoff()
+	if next := a.PendingTCPHandoffs(); next == nil || next == wait {
+		t.Fatal("next batch inherited a previous wakeup")
+	}
+	finishNext()
+	if a.PendingTCPHandoffs() != nil {
+		t.Fatal("empty batch retained a waiter")
+	}
+}
+
+func TestScopedRenewalWakesOnlyTheOriginalCohort(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		before := observedRoutes.renewalNotified.Load()
+		c := &ScopedEnhancementExecutionCollection{private: &scopedEnhancementExecutionCollection{}}
+		finish := c.PauseTCPSelectionsForRenewal()
+		active := c.private.renewing.Load()
+		if active == nil {
+			t.Fatal("missing renewal notification")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), tunnel.MaxRouteScopedValidationDuration)
+		defer cancel()
+		const readers = 32
+		done := make(chan struct{}, readers)
+		for range readers {
+			go func() {
+				active.wait(ctx)
+				done <- struct{}{}
+			}()
+		}
+		synctest.Wait()
+		time.Sleep(3 * time.Millisecond)
+		if len(done) != 0 {
+			t.Fatal("waiters left before the publication")
+		}
+		finish()
+		synctest.Wait()
+		if len(done) != readers || c.private.renewing.Load() != nil || observedRoutes.renewalNotified.Load()-before != readers {
+			t.Fatal("publication did not release all readers")
+		}
+		next := c.PauseTCPSelectionsForRenewal()
+		defer next()
+		current := c.private.renewing.Load()
+		finish()
+		if current == nil || current == active || c.private.renewing.Load() != current {
+			t.Fatal("an old completion released the next cohort")
+		}
+		select {
+		case <-current.done:
+			t.Fatal("the new cohort reused a notification")
+		default:
+		}
+	})
+}
+
+func TestScopedRenewalWaitPreservesTheOriginalDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		timedOut := observedRoutes.renewalTimeout.Load()
+		canceled := observedRoutes.renewalCanceled.Load()
+		gate := &scopedTCPRenewal{done: make(chan struct{})}
+		start := time.Now()
+		gate.wait(context.Background())
+		if !time.Now().Equal(start) {
+			t.Fatal("an unbounded call waited for maintenance")
+		}
+		for _, remaining := range []time.Duration{200, 25, 5, 0} {
+			window := remaining * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), window)
+			start = time.Now()
+			gate.wait(ctx)
+			cancel()
+			if elapsed := time.Since(start); elapsed != min(window, tunnel.MaxRouteScopedValidationDuration)/5 {
+				t.Fatalf("remaining %s, waited %s", window, elapsed)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), tunnel.MaxRouteScopedValidationDuration)
+		defer cancel()
+		start = time.Now()
+		time.AfterFunc(time.Millisecond, cancel)
+		gate.wait(ctx)
+		if time.Since(start) != time.Millisecond || ctx.Err() != context.Canceled {
+			t.Fatal("pending renewal ignored cancellation")
+		}
+		if observedRoutes.renewalTimeout.Load()-timedOut != 3 || observedRoutes.renewalCanceled.Load()-canceled != 1 {
+			t.Fatal("wait outcomes counted outside the matching deadline")
+		}
+	})
+}
+
+func TestScopedRenewalOnlyPausesNewTCPSelectionOnOutgoingHolder(t *testing.T) {
+	c := &ScopedEnhancementExecutionCollection{private: &scopedEnhancementExecutionCollection{}}
+	selected := &ScopedEnhancementExecution{installation: c.private}
+	other := &ScopedEnhancementExecution{installation: &scopedEnhancementExecutionCollection{}}
+	paused := func(s *ScopedEnhancementExecution, network string) bool {
+		return s.SelectContext(t.Context(), tunnel.RouteResolution{Network: network}).DiagnosticReason == "scoped_renewal_in_progress"
+	}
+	end := selected.BeginRouteScopedTCPHandoff()
+	idle := c.PendingTCPHandoffs()
+	resume := c.PauseTCPSelectionsForRenewal()
+	if !paused(selected, "tcp") || paused(selected, "udp") || paused(other, "tcp") {
+		t.Fatal("maintenance crossed the outgoing TCP admission boundary")
+	}
+	select {
+	case <-idle:
+		t.Fatal("maintenance retired an existing setup")
+	default:
+	}
+	end()
+	resume()
+	if paused(selected, "tcp") {
+		t.Fatal("a failed refresh would leave the prior holder paused")
+	}
+}
 
 func scopedRenewalSource(s *routeNativeInspectionSession) appservice.RuntimeEnhancementExecutionSourceReference {
 	h := s.header

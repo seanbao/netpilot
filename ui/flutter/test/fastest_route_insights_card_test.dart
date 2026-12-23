@@ -179,6 +179,62 @@ class _Cache extends Fake implements EnhancementTargetCacheClientPort {
 void main() {
   setUpAll(loadProductTestFonts);
 
+  for (final lang in [AppLanguage.zh, AppLanguage.en]) {
+    testWidgets(
+        'A retained history never claims to include all session decisions (${lang.name})',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(355, 740);
+      addTearDown(tester.view.reset);
+      final zh = lang == AppLanguage.zh;
+      final records = <FastestRouteObservation>[
+        for (var i = 0; i < 10; i++)
+          FastestRouteObservation(
+              target: TargetIdentityView(
+                  kind: 'domain',
+                  value: 'site-$i.example',
+                  protocol: 'tcp',
+                  port: 443,
+                  family: 'any'),
+              kind: FastestRouteObservationKind.authorized,
+              at: 0,
+              attempt: 'test-$i',
+              original: 'Proxy',
+              direct: true),
+      ];
+      await tester.pumpWidget(AppStringsScope(
+          language: lang,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: zh ? ThemeData.light() : ThemeData.dark(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(1.25)),
+                child: child!),
+            home: Scaffold(
+                body: FastestRouteInsightsCard(
+              observations: records,
+              reroutes: 22,
+              linkOnly: true,
+            )),
+          )));
+      final link = find.text(zh ? '最近 8 条选路记录 ›' : 'View 8 recent decisions ›');
+      expect(link, findsOneWidget);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text(zh ? '本次累计改选 22 条连接' : '22 reroutes this session'),
+          findsOneWidget);
+      expect(find.text(zh ? '仅显示最近 8 条' : 'Showing the latest 8 decisions'),
+          findsOneWidget);
+      expect(find.text('site-0.example:443'), findsOneWidget);
+      expect(find.text('site-8.example:443'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(link.hitTestable(), findsOneWidget);
+    });
+  }
+
   testWidgets(
       'Home keeps shortcuts compact above full-width routing insights '
       'when folding or resizing a window', (tester) async {
@@ -564,7 +620,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(cache.continuationsRead, 1);
     expect(find.text('race-1.example:443'), findsNothing);
-    final link = find.text('View all 8 decisions ›');
+    final link = find.text('View 8 recent decisions ›');
     await tester.ensureVisible(link);
     await tester.tap(link);
     await tester.pumpAndSettle();

@@ -31,9 +31,6 @@ type runtimeScopedFlowReplayKey struct {
 	Key       runtimeEnhancementLearningKey
 	AttemptID string
 }
-type runtimeScopedFlowTombstone struct {
-	StartedUnixNS, ValidUntilUnixMS int64
-}
 type runtimeScopedTransferFlow struct {
 	shortRetry            *runtimeShortExplorationRetry
 	automaticGroupCurrent func(context.Context) bool
@@ -121,22 +118,35 @@ func (t *RuntimeEnhancementTransferTrial) Metadata() RuntimeEnhancementTransferT
 }
 
 func scopedFlowWitnessCurrent(w RuntimeEnhancementTargetFlowAdmissionWitness) (ok bool) {
+	return scopedFlowWitnessCurrentWithContext(context.Background(), w)
+}
+
+func scopedFlowWitnessCurrentWithContext(ctx context.Context, w RuntimeEnhancementTargetFlowAdmissionWitness) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
-	return w != nil && w.NativeCurrent()
+	return w != nil && scopedNativeCurrentWithContext(ctx, w)
 }
 
 func (f *RuntimeEnhancementTargetFlow) Current() bool {
-	if f == nil || f.private == nil || f.private.retired.Load() {
+	return f.CurrentWithContext(context.Background())
+}
+
+// Only the asynchronous learner supplies a bounded source-check budget.
+// This validates the original observation, never another allocation.
+func (f *RuntimeEnhancementTargetFlow) CurrentWithContext(ctx context.Context) bool {
+	if ctx == nil || ctx.Err() != nil || f == nil || f.private == nil || f.private.retired.Load() {
 		return false
 	}
 	p := f.private
-	if !scopedFlowWitnessCurrent(p.native) || !p.lease.ObservationCurrent() {
+	if !scopedFlowWitnessCurrentWithContext(ctx, p.native) || !p.lease.ObservationCurrentWithContext(ctx) {
 		return false
 	}
+	// Sample the existing view before the clock. A simultaneous forward
+	// publication must not appear to be a clock rollback. Re-read after
+	// sampling solely for clear and eviction barriers, which must win.
 	view := p.learner.cache.view.Load()
 	now := p.learner.clock().UnixMilli()
 	deadline := p.positiveUntil
@@ -146,7 +156,66 @@ func (f *RuntimeEnhancementTargetFlow) Current() bool {
 	if now < p.facts.StartedAtUnixMS || now >= deadline {
 		return false
 	}
-	return (view == nil || now >= view.observedAt) && selectionViewAllowsIssued(p.learner.cache.view.Load(), p.key, p.facts.StartedAtUnixMS)
+	return (view == nil || now >= view.observedAt) && p.replayBarrier() == RuntimeTerminalUnconfirmed && ctx.Err() == nil && !p.retired.Load()
+}
+
+// RuntimeTerminalRejection describes only irreversible barriers to retrying a
+// previously unacknowledged Close. Zero means unknown, not permission or ACK.
+type RuntimeTerminalRejection uint8
+
+const (
+	RuntimeTerminalUnconfirmed RuntimeTerminalRejection = iota
+	RuntimeTerminalCleared
+	RuntimeTerminalEvicted
+	RuntimeTerminalRevoked
+	RuntimeTerminalWindowElapsed
+)
+
+// TerminalRejection must not use !Current(): a contended source can recover.
+// Check only permanent retirement, replay barriers and the original immutable
+// observation horizon. No new admission, timer, registry or writer is needed.
+func (f *RuntimeEnhancementTargetFlow) TerminalRejection() RuntimeTerminalRejection {
+	if f == nil || f.private == nil || f.TerminalSettled() {
+		return RuntimeTerminalUnconfirmed
+	}
+	p := f.private
+	if p.lease != nil && p.lease.private != nil && p.lease.private.observationRetired.Load() {
+		return RuntimeTerminalRevoked
+	}
+	if p.learner == nil || p.learner.cache == nil || p.facts.StartedAtUnixMS <= 0 {
+		return RuntimeTerminalUnconfirmed
+	}
+	if reason := p.replayBarrier(); reason != RuntimeTerminalUnconfirmed {
+		return reason
+	}
+	if until := max(p.positiveUntil, scopedFlowTrialDeadline(f)); until > 0 && p.learner.clock != nil && p.learner.clock().UnixMilli() >= until {
+		return RuntimeTerminalWindowElapsed
+	}
+	return RuntimeTerminalUnconfirmed
+}
+
+func (p *runtimeScopedTransferFlow) replayBarrier() RuntimeTerminalRejection {
+	if view := p.learner.cache.view.Load(); view != nil {
+		if runtimeEnhancementTargetCleared(view, p.key, p.facts.StartedAtUnixMS) {
+			return RuntimeTerminalCleared
+		}
+		if !view.allowsAfterEviction(p.key, p.facts.StartedAtUnixMS, p) {
+			return RuntimeTerminalEvicted
+		}
+	}
+	return RuntimeTerminalUnconfirmed
+}
+
+// ClosedOutsideLearningWindow is a one-way rejection for a terminal that
+// could never pass observeScopedTransfer. Use the immutable original DNS /
+// trial fence and the actual Close time, never the later dequeue clock.
+// False conveys no admission, settlement or permission to learn.
+func (f *RuntimeEnhancementTargetFlow) ClosedOutsideLearningWindow(closedAtUnixMS int64) bool {
+	if f == nil || f.private == nil || closedAtUnixMS <= 0 {
+		return false
+	}
+	until := max(f.private.positiveUntil, scopedFlowTrialDeadline(f))
+	return until > 0 && closedAtUnixMS >= until
 }
 
 // TerminalSettled reports only the successful durable terminal acknowledgment
@@ -264,47 +333,52 @@ func (l *RuntimeEnhancementTargetLearner) AdmitEstablishedFlow(w RuntimeEnhancem
 			return nil, ErrRuntimeEnhancementTargetLearning
 		}
 	}
-	if !p.cache.flowsMu.TryLock() {
+	// Source callbacks may inspect a group or call back into Core. Run them
+	// before the short replay check so unrelated flows never wait on them.
+	if !scopedFlowWitnessCurrent(w) || !lease.Current() {
+		return nil, ErrRuntimeEnhancementTargetLearning
+	}
+	deadline := max(until, scopedFlowTrialDeadline(flow))
+	replayKey := runtimeScopedFlowReplayKey{Key: key, AttemptID: facts.AttemptID}
+	checked := p.clock().UnixMilli()
+	cache := p.cache
+	if checked < now || checked >= deadline || !selectionViewAllowsIssued(cache.view.Load(), key, facts.StartedAtUnixMS) {
+		return nil, ErrRuntimeEnhancementTargetLearning
+	}
+	if !cache.flowsMu.TryLock() {
 		return nil, context.DeadlineExceeded
 	}
-	defer p.cache.flowsMu.Unlock()
-	pruneScopedFlowTombstones(p.cache, now)
-	if facts.StartedUnixNS <= p.cache.flowAdmissionFloor {
+	defer cache.flowsMu.Unlock()
+	pruneScopedFlowTombstones(cache, checked)
+	if facts.StartedUnixNS <= cache.flowAdmissionFloor {
 		return nil, ErrRuntimeEnhancementTargetLearning
 	}
-	replayKey := runtimeScopedFlowReplayKey{Key: key, AttemptID: facts.AttemptID}
-	if _, retired := p.cache.flowTombstones[replayKey]; retired {
+	if _, retired := cache.flowTombstones[replayKey]; retired {
 		return nil, ErrRuntimeEnhancementTargetLearning
 	}
-	for existing := range p.cache.flows {
-		if existing.private.retired.Load() || now >= max(existing.private.positiveUntil, scopedFlowTrialDeadline(existing)) {
-			delete(p.cache.flows, existing)
-			continue
+	if cache.nextFlowExpiry != 0 && checked >= cache.nextFlowExpiry {
+		cache.nextFlowExpiry = 0
+		for k, existing := range cache.flows {
+			expires := max(existing.private.positiveUntil, scopedFlowTrialDeadline(existing))
+			if existing.private.retired.Load() || checked >= expires {
+				delete(cache.flows, k)
+			} else if cache.nextFlowExpiry == 0 || expires < cache.nextFlowExpiry {
+				cache.nextFlowExpiry = expires
+			}
 		}
-		if existing.private.key == key && existing.private.facts.AttemptID == facts.AttemptID {
-			return nil, ErrRuntimeEnhancementTargetLearning
-		}
 	}
-	if len(p.cache.flows) >= maxRuntimeTargetTransferStreams || !scopedFlowWitnessCurrent(w) || !lease.Current() {
+	if len(cache.flows) >= maxRuntimeTargetTransferStreams || cache.flows[replayKey] != nil ||
+		!selectionViewAllowsIssued(cache.view.Load(), key, facts.StartedAtUnixMS) {
 		return nil, ErrRuntimeEnhancementTargetLearning
 	}
-	if p.cache.flows == nil {
-		p.cache.flows = map[*RuntimeEnhancementTargetFlow]bool{}
+	if cache.flows == nil {
+		cache.flows = make(map[runtimeScopedFlowReplayKey]*RuntimeEnhancementTargetFlow)
 	}
-	p.cache.flows[flow] = true
+	cache.flows[replayKey] = flow
+	if cache.nextFlowExpiry == 0 || deadline < cache.nextFlowExpiry {
+		cache.nextFlowExpiry = deadline
+	}
 	return flow, nil
-}
-
-// Tombstones are process-local anti-replay fences, never serialized facts or
-// trial credit. Their original deadlines are immutable. When the bounded
-// ledger fills, a monotonic admission floor replaces its oldest prefix; live
-// already-admitted handles remain valid and retain their pending observations.
-func pruneScopedFlowTombstones(cache *runtimeEnhancementTargetLearningStore, now int64) {
-	for key, tombstone := range cache.flowTombstones {
-		if now >= tombstone.ValidUntilUnixMS || tombstone.StartedUnixNS <= cache.flowAdmissionFloor {
-			delete(cache.flowTombstones, key)
-		}
-	}
 }
 
 func retireDurableScopedTransferFlow(cache *runtimeEnhancementTargetLearningStore, flow *RuntimeEnhancementTargetFlow, now int64) {
@@ -312,26 +386,17 @@ func retireDurableScopedTransferFlow(cache *runtimeEnhancementTargetLearningStor
 	defer cache.flowsMu.Unlock()
 	pruneScopedFlowTombstones(cache, now)
 	p := flow.private
-	if cache.flowTombstones == nil {
-		cache.flowTombstones = make(map[runtimeScopedFlowReplayKey]runtimeScopedFlowTombstone)
-	}
 	key := runtimeScopedFlowReplayKey{Key: p.key, AttemptID: p.facts.AttemptID}
 	deadline := max(p.positiveUntil, scopedFlowTrialDeadline(flow))
 	if now < deadline && p.facts.StartedUnixNS > cache.flowAdmissionFloor {
-		cache.flowTombstones[key] = runtimeScopedFlowTombstone{StartedUnixNS: p.facts.StartedUnixNS, ValidUntilUnixMS: deadline}
-	}
-	if len(cache.flowTombstones) > maxRuntimeTargetTransferStreams {
-		oldest := int64(math.MaxInt64)
-		for _, tombstone := range cache.flowTombstones {
-			oldest = min(oldest, tombstone.StartedUnixNS)
-		}
-		cache.flowAdmissionFloor = max(cache.flowAdmissionFloor, oldest)
-		pruneScopedFlowTombstones(cache, now)
+		cache.retainFlowTombstone(key, p.facts.StartedUnixNS, deadline)
 	}
 	// Publish retirement under the same admission lock as the tombstone: a
 	// concurrent re-admission cannot slip between release and replay custody.
 	p.retired.Store(true)
-	delete(cache.flows, flow)
+	if cache.flows[key] == flow {
+		delete(cache.flows, key)
+	}
 }
 
 func scopedFlowTrialDeadline(f *RuntimeEnhancementTargetFlow) int64 {
@@ -426,7 +491,7 @@ func suspendScopedTransferWithdrawals(previous, next *runtimeEnhancementTargetLe
 // a legacy winner event. Its target/chain/source comes solely from the handle.
 func observeScopedTransfer(f *runtimeScopedTransferFlow, stream *runtimeTargetTransferStream, facts RuntimeEnhancementTargetOutcome, now int64) bool {
 	if facts.Flow == nil || facts.Flow.private != f || facts.AttemptID != f.facts.AttemptID || facts.CandidateIdentity != f.facts.CandidateIdentity ||
-		facts.Trial != f.trial || !reflect.DeepEqual(facts.Query, f.facts.Query) || !reflect.DeepEqual(facts.Selection, f.facts.Selection) || !sameScopedNativeChainCustodyOrNil(facts.NativeChain, f.facts.NativeChain) || !slices.Equal(facts.AdapterChain, f.facts.AdapterChain) ||
+		facts.Trial != f.trial || !sameScopedSelectionQuery(facts.Query, f.facts.Query) || !sameSelectionFacts(facts.Selection, f.facts.Selection) || !sameScopedNativeChainCustodyOrNil(facts.NativeChain, f.facts.NativeChain) || !slices.Equal(facts.AdapterChain, f.facts.AdapterChain) ||
 		facts.OriginAddress != f.facts.OriginAddress || facts.RequestedAddress != f.facts.RequestedAddress || facts.DestinationIsFakeIP != f.facts.DestinationIsFakeIP || len(facts.Windows) == 0 || len(facts.Windows) > model.MaxRuntimeTransferWindows {
 		return false
 	}
@@ -552,7 +617,17 @@ func (p *runtimeEnhancementTargetLearner) projectScopedTransferWithContext(ctx c
 		}
 	}
 	if result.TransferComparison == nil && result.TransferTrialPreference == nil {
-		result.TransferCollectionPreference = runtimeTransferCollectionPreference(value, item.Binding, now)
+		initial := scopedInitialBaseline(&item)
+		result.TransferCollectionPreference = runtimeTransferCollectionFrom(value, item.Binding, now, initial)
+		// Keep the same baseline through collection and issuance. Rank
+		// still checks health and current authority on each connection.
+		if pref := result.TransferCollectionPreference; pref != nil && item.Trial == nil && item.Baseline == nil {
+			if e.shortCollectionDeadline(now) > now {
+				result.TransferCollectionPreference = nil
+			} else {
+				pref.Baseline = initial
+			}
+		}
 		if e.transfer.DialStoppedAtUnixMS != 0 && item.Baseline != nil && now < item.ValidUntilUnixMS && runtimeTransferBaselineSampleCount(item, *item.Baseline, now) > 0 {
 			match, err := routing.RoutePlanTargetMatchKey(item.Binding.TargetIdentity)
 			if err == nil {
@@ -571,12 +646,103 @@ func (p *runtimeEnhancementTargetLearner) projectScopedTransferWithContext(ctx c
 	}
 }
 
-func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome, now int64, stream *runtimeTargetTransferStream, witness RuntimeEnhancementTargetOutcomeWitness) (runtimeEnhancementTargetLearningEntry, bool) {
+// A busy download can finish before the third full throughput window. Racing
+// a new TLS handshake immediately afterwards can move the next segment to
+// a fast-handshaking, slow-transferring relay. Give the active chain a short
+// collection preference without substituting an incomplete transfer for a
+// qualified measurement.
+type scopedBulkActivity struct {
+	candidate, attempt string
+	chain              RuntimeEnhancementTargetNativeChainMetadata
+	at, until          int64
+}
+
+func recentScopedBulk(stream *runtimeTargetTransferStream, facts RuntimeEnhancementTargetOutcome, now, until int64, chain runtimeScopedNativeChainCapture, qualified bool) *scopedBulkActivity {
+	const holdMS = 10_000
+	if facts.CloseFailed || facts.Trial != nil || chain.custody == nil || stream.Last == nil || stream.Last.Transfer == nil ||
+		stream.Progress.MissingWindows || stream.Progress.UploadBytes <= 0 || stream.Progress.DownloadBytes < 4<<20 ||
+		stream.Progress.UploadBytes >= stream.Progress.DownloadBytes || facts.ObservedAtUnixMS > now {
+		return nil
+	}
+	windows := stream.Last.Transfer.Windows
+	if len(windows) == 0 {
+		return nil
+	}
+	last := windows[len(windows)-1]
+	if last.ObservedUnixNS/1_000_000 > now {
+		return nil
+	}
+	// A partial EOF must not extend (or erase) the last complete pair.
+	if last.Terminal && last.ElapsedNS < int64(time.Second) {
+		windows = windows[:len(windows)-1]
+	}
+	if len(windows) == 0 {
+		return nil
+	}
+	at := windows[len(windows)-1].ObservedUnixNS / 1_000_000
+	until = min(until, at+holdMS)
+	if until <= now || !busyDownloadPair(windows) && !shortDownloadActivity(stream.Progress, facts, last, qualified) {
+		return nil
+	}
+	return &scopedBulkActivity{candidate: facts.CandidateIdentity, attempt: facts.AttemptID, chain: chain.metadata, at: at, until: until}
+}
+
+// For fast bodies, the native reader can witness two actual byte crossings
+// even though slow start and a partial EOF straddle the 1 s window boundaries.
+// A clean EOF alone, a late close or one buffered burst cannot prove activity.
+func shortDownloadActivity(p runtimeTargetTransferProgress, facts RuntimeEnhancementTargetOutcome, last model.RuntimeTransferWindow, qualified bool) bool {
+	// Crossing the normal three-second boundary does not imply three
+	// qualifying windows. Beyond that boundary require a full native
+	// second of progress or qualifying windows from this very stream.
+	active := facts.ClosedBulkProgress || facts.ClosedDownloadActivity && (qualified || p.ElapsedNS <= defaultTransferMinElapsedNS)
+	return active && facts.Kind == "transport_closed" && p.IdleWindows == 0 &&
+		p.Terminal && last.Terminal && p.ElapsedNS <= closedBulkMaxElapsedNS &&
+		last.DownloadEndBytes > last.DownloadStartBytes &&
+		uint64(last.DownloadEndBytes) == facts.DownloadBytes && uint64(last.UploadEndBytes) == facts.UploadBytes &&
+		p.DownloadBytes == last.DownloadEndBytes && p.UploadBytes == last.UploadEndBytes
+}
+
+func busyDownloadPair(windows []model.RuntimeTransferWindow) bool {
+	if len(windows) < 2 {
+		return false
+	}
+	prev, last := windows[len(windows)-2], windows[len(windows)-1]
+	if prev.Terminal || prev.Sequence+1 != last.Sequence || prev.ObservedUnixNS != last.StartedUnixNS ||
+		prev.DownloadEndBytes != last.DownloadStartBytes || prev.UploadEndBytes != last.UploadStartBytes ||
+		last.DownloadEndBytes-prev.DownloadStartBytes < 4<<20 {
+		return false
+	}
+	for _, w := range windows[len(windows)-2:] {
+		down := w.DownloadEndBytes - w.DownloadStartBytes
+		if w.ElapsedNS < int64(time.Second) || w.ElapsedNS > 2*int64(time.Second) ||
+			down < 1<<20 || w.UploadEndBytes-w.UploadStartBytes >= down {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate the original flow only once, at the reduction boundary. A
+// second one-shot Current here could discard the bounded native check as
+// soon as another reader arrived. The producer and pre/post-commit
+// ownership checks are independent and still required.
+func (p *runtimeEnhancementTargetLearner) transferOutcome(checks *learningSourceChecks, e runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome, now int64, stream *runtimeTargetTransferStream, witness RuntimeEnhancementTargetOutcomeWitness) (runtimeEnhancementTargetLearningEntry, bool) {
 	f := facts.Flow
-	if f == nil || f.private == nil || f.private.learner.cache != p.cache || !f.Current() || !observeScopedTransfer(f.private, stream, facts, now) {
+	if f == nil || f.private == nil || f.private.learner != p || !checks.check(f.CurrentWithContext) || !observeScopedTransfer(f.private, stream, facts, now) {
 		return e, false
 	}
+	// A local upload FIN advances the authenticated window cursor only.
+	// It is neither additional delivery nor a terminal. Any provisional
+	// comparison is independently verified in scopedResponseStartTiming.
+	if facts.Kind == "transport_progress" {
+		if w, ok := witness.(interface{ PostHelloWaitWindow() bool }); ok && w.PostHelloWaitWindow() {
+			return e, true
+		}
+	}
 	flow := f.private
+	if a := e.bulkActivity; a != nil && (now >= a.until || facts.CloseFailed && a.attempt == facts.AttemptID) {
+		e.bulkActivity = nil
+	}
 	if flow.automaticGroupCurrent != nil {
 		e.automaticGroupCurrent = flow.automaticGroupCurrent
 	}
@@ -607,6 +773,12 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 		}
 	}
 	last := facts.Windows[len(facts.Windows)-1]
+	e.observeShortAttempt(witness, facts)
+	// The verified stream and any spent observation still advance. A TLS
+	// rejection cannot prove a good response, a timeout or a bad path.
+	if facts.TLSReplyExcluded {
+		return e, true
+	}
 	// Established observations retain their original flow/DNS window. A later
 	// window or EOF cannot restart it; the expired allocation permit is not the
 	// lifetime of already authenticated passive bytes.
@@ -622,24 +794,52 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 			}
 		}
 		outcome, code, confidence := scopedBidirectionalOutcome(uint64(last.UploadEndBytes), uint64(last.DownloadEndBytes), timedOut)
+		// The authenticated stream cursor and the bounded availability
+		// history are independent. A slow EOF may arrive behind a newer
+		// burst on this path. Never rewrite its time or replace newer facts.
+		superseded := false
 		event := routing.TargetObservation{Key: routing.TargetEvidenceKey{Target: flow.key.Target, Path: flow.stream.Admission.Path, Level: routing.TargetEvidenceBidirectional}, Target: flow.facts.Query.Target,
 			Scope: e.snapshot.Scope, ScopeEpoch: e.snapshot.ScopeEpoch, PlanGeneration: flow.learner.generation, PlanIdentitySHA256: flow.lease.private.binding.RecordSHA256,
 			RequestID: flow.facts.AttemptID, AttemptID: flow.facts.AttemptID + ":" + strconv.FormatInt(last.Sequence, 10), ArtifactSHA256: flow.lease.private.binding.Publication.ArtifactSHA256,
 			Source: routing.TargetEvidencePassive, Outcome: outcome, FailureCode: code, ConfidenceBPS: confidence, StartedAtUnixMS: flow.facts.StartedAtUnixMS, ObservedAtUnixMS: last.ObservedUnixNS / 1_000_000, ValidUntilUnixMS: healthUntil}
 		if retainScopedBodyHealth(e.snapshot, event, now) {
-			updated, err := routing.AdmitColdTargetEvidence(routing.ColdTargetEvidenceInput{Previous: e.snapshot, Scope: e.snapshot.Scope, ScopeEpoch: e.snapshot.ScopeEpoch, Target: flow.key.Target,
-				SourcePlanIdentitySHA256: event.PlanIdentitySHA256, SourcePlanGeneration: event.PlanGeneration, MinimumPlanGeneration: 1, NowUnixMS: now, Events: []routing.TargetObservation{event}})
-			if err != nil {
+			switch err := e.admitObservation(flow.key.Target, event, now); err {
+			case nil:
+			case routing.ErrTargetEvidenceSuperseded:
+				// This single optional event was already compacted. Keep the
+				// original terminal transaction and its final source checks.
+				superseded = true
+				learningCounts.compactedHealth.Add(1)
+			default:
 				return e, false
 			}
-			e.snapshot = updated
+		}
+		if !superseded {
+			if last.DownloadEndBytes > 0 {
+				e = e.observeQuietReply(facts, witness, nativeChain, healthUntil, now)
+			} else if timedOut {
+				e = e.endQuietRun(facts.CandidateIdentity, facts.ObservedAtUnixMS)
+			} else if last.Terminal && last.UploadEndBytes > 0 {
+				e = p.observeQuietClose(e, flow, facts, witness, nativeChain, healthUntil, now)
+			}
 		}
 	}
 	sample, ok := qualifyRuntimeTransferSample(stream)
 	if !ok && facts.ClosedBulkProgress {
 		sample, ok = qualifyScopedClosedBulk(stream, facts)
 	}
+	// A lost final receipt can leave a diagnostic-only cohort behind.
+	// Even a fully qualified stream cannot restore its authority. Retain
+	// only the fresh activity of this live carrier on a successful retry;
+	// never derive the hint from stored samples or issue another trial.
+	if !ok || e.transfer != nil && !e.transferAuthenticated {
+		if activity := recentScopedBulk(stream, facts, now, flow.positiveUntil, nativeChain, ok); activity != nil &&
+			(e.bulkActivity == nil || activity.at > e.bulkActivity.at) {
+			e.bulkActivity = activity
+		}
+	}
 	if !ok {
+		e.observeCollectionMiss(flow, facts, stream, healthUntil, now)
 		return p.advanceScopedTransferExploration(e, flow.lease, now, flow.facts.Query.Target.DNSValidUntilUnixMS), true
 	}
 	e = rememberSpeedPriorSample(e, flow, sample, now)
@@ -720,7 +920,22 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 		}
 		return e, true
 	}
+	// Ordinary observations of this same exit cannot count toward the
+	// three trial streams or occupy their bounded slots. Retain evidence of
+	// mismatched identities, and never evict a marked trial observation.
+	if flow.trial != nil && item.Trial != nil && sample.Path == item.Trial.Candidate &&
+		sample.TrialIdentitySHA256 == item.Trial.IdentitySHA256 && runtimeTransferPathIdentityConsistent(item, sample.Path) {
+		item.Samples = slices.DeleteFunc(item.Samples, func(s runtimeTransferSample) bool {
+			return s.Path == sample.Path && s.TrialIdentitySHA256 == "" && sameRuntimeTransferPathIdentity(s, sample)
+		})
+	}
 	replace, keep := runtimeTransferSampleSlot(item, sample, flow.facts.StartedUnixNS)
+	if item.Trial == nil && item.Baseline == nil && replace < 0 &&
+		(keep || slices.ContainsFunc(item.Samples, func(s runtimeTransferSample) bool {
+			return s.StreamSHA256 == sample.StreamSHA256
+		})) {
+		e.observeCollectionDemand(sample)
+	}
 	if keep {
 		if replace >= 0 {
 			// The old full cohort and trial are immutable. A fresh qualified
@@ -760,7 +975,7 @@ func (p *runtimeEnhancementTargetLearner) issueScopedTransferTrial(e runtimeEnha
 // the previous native allowance has drained and its unique round is archived.
 func (p *runtimeEnhancementTargetLearner) allocateScopedTransferTrial(e runtimeEnhancementTargetLearningEntry, lease *RuntimeEnhancementExecutionLease, now, dnsUntil int64) runtimeEnhancementTargetLearningEntry {
 	item := e.transfer.Decision
-	baseline := item.Binding.OriginalPath
+	baseline := scopedInitialBaseline(&item)
 	if item.Baseline != nil {
 		baseline = *item.Baseline
 	}
@@ -783,7 +998,7 @@ func (p *runtimeEnhancementTargetLearner) allocateScopedTransferTrial(e runtimeE
 		return e
 	}
 	health := runtimeEnhancementTargetRankHealth(routing.PathHealthSnapshot{ContextID: p.network.OpaqueID}, e.snapshot, item.Binding.TargetIdentity, now)
-	ranker, err := routing.PrepareScopedNativeRank(p.profile, p.generation, p.collection.Planning().Behavior, e.candidates)
+	ranker, err := p.candidateRanker(e.candidates, false)
 	if err != nil {
 		return e
 	}
@@ -807,7 +1022,7 @@ func (p *runtimeEnhancementTargetLearner) allocateScopedTransferTrial(e runtimeE
 	if err != nil || ranked.Plan.Primary != baseline {
 		return e
 	}
-	for _, candidate := range ranked.Plan.OrderedCandidates {
+	for _, candidate := range scopedInitialChallengers(&item, baseline, ranked.Plan.OrderedCandidates) {
 		if candidate == baseline || scopedTransferCandidateAlreadyTried(e.transfer, candidate) {
 			continue
 		}

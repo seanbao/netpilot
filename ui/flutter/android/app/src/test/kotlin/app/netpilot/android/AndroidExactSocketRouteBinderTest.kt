@@ -2,6 +2,8 @@ package app.netpilot.android
 
 import java.io.FileDescriptor
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
@@ -10,6 +12,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidExactSocketRouteBinderTest {
+    @Test
+    fun independentSocketsCanBindTogetherWhileDetachAndRevocationDrainEveryDescriptor() {
+        val gate = AndroidAppliedRouteLeaseGate<Any, SocketNetwork>()
+        val owner = Any()
+        val network = SocketNetwork("wifi")
+        val lease = gate.publishCommitted(owner, committed(network, revision = 1, handle = 101))
+        val count = 8
+        val entered = CountDownLatch(count)
+        val release = CountDownLatch(1)
+        val closing = CountDownLatch(2)
+        val closed = AtomicInteger()
+        val binder = AndroidExactSocketRouteBinder(
+            leaseGate = gate,
+            protectSocket = { true },
+            duplicateSocket = { RecordingDuplicate(FileDescriptor()) { closed.incrementAndGet() } },
+            bindSocket = { route, _ ->
+                check(route === network)
+                entered.countDown()
+                check(release.await(6, TimeUnit.SECONDS))
+            },
+        )
+        val pool = Executors.newFixedThreadPool(count + 2)
+        val bridge = AndroidMihomoPlatformBridge
+        bridge.attach(owner, binder.protectorForOwner(owner))
+        try {
+            val calls = (1..count).map { fd -> pool.submit<Boolean> { bridge.protectSocket(fd) } }
+            assertTrue("independent binds serialized", entered.await(2, TimeUnit.SECONDS))
+            assertEquals(count.toLong(), binder.exactSocketRouteTelemetrySnapshot().inFlightCount)
+            val retire = pool.submit<Boolean> {
+                closing.countDown()
+                gate.invalidate(lease)
+            }
+            val detach = pool.submit {
+                closing.countDown()
+                bridge.detach(owner)
+            }
+            assertTrue(closing.await(2, TimeUnit.SECONDS))
+            assertFalse(retire.isDone)
+            assertFalse(detach.isDone)
+            release.countDown()
+            assertTrue(retire.get(3, TimeUnit.SECONDS))
+            detach.get(3, TimeUnit.SECONDS)
+            assertTrue(calls.all { it.get(3, TimeUnit.SECONDS) })
+            assertEquals(count, closed.get())
+            assertEquals(count.toLong(), binder.exactSocketRouteTelemetrySnapshot().successCount)
+            assertEquals(0L, binder.exactSocketRouteTelemetrySnapshot().inFlightCount)
+            assertFalse(bridge.protectSocket(15))
+            assertFalse(binder.protectAndBind(lease, 16))
+        } finally {
+            release.countDown()
+            bridge.detach(owner)
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(3, TimeUnit.SECONDS))
+        }
+    }
+
     @Test
     fun exactLeaseProtectsThenDuplicatesBindsAndClosesOnlyDuplicate() {
         val gate = AndroidAppliedRouteLeaseGate<Any, SocketNetwork>()

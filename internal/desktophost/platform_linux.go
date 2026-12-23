@@ -23,6 +23,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const ingressAddressInUse = unix.EADDRINUSE
+
 func platformFeatures() []string { return nil }
 func platformVersion() string {
 	var name unix.Utsname

@@ -69,6 +69,13 @@ func TestShortExplorationTerminalRetryIsIdempotent(t *testing.T) {
 				f.clock.Store(facts.ObservedAtUnixMS)
 				witness := &responseStartTestWitness{enhancementLearningTestWitness: &enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}, valid: true,
 					timing: RuntimeEnhancementResponseStartTiming{AttemptID: id, CandidateIdentity: candidate, StartedAtUnixMS: now, FinishedAtUnixMS: now + 39, Elapsed: 39 * time.Millisecond}}
+				if explore {
+					offer := f.entry(t).shortOffer
+					if offer == nil || offer.candidate != candidate || offer.claimedAt.Load() <= 0 {
+						t.Fatal("missing original claimed ticket")
+					}
+					witness.ticket = shortAttemptReceipt{offer: offer}.TargetTCPSelectionTicket()
+				}
 				if fail < 0 {
 					previous := store.versionLocked()
 					calls := 0
@@ -99,8 +106,8 @@ func TestShortExplorationTerminalRetryIsIdempotent(t *testing.T) {
 					e := f.entry(t)
 					retry := flow.private.shortRetry
 					if explore {
-						if retry != nil {
-							t.Fatal("already claimed challenger gained an offer")
+						if retry != nil || e.shortAttempt.offer == witness.ticket.private.shortOffer && e.shortAttempt.terminal {
+							t.Fatal("withdrawn challenger gained an offer or published a terminal")
 						}
 					} else {
 						if retry == nil || retry.budget != e.shortBudget || retry.offer.claimedAt.Load() != 0 {

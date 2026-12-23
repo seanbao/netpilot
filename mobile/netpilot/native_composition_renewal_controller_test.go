@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/seanbao/netpilot/internal/appservice"
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
@@ -302,4 +303,154 @@ func TestNativeCompositionScopedRenewalCallbackRefreshesOnceKeepsBothHoldersAndS
 		t.Fatal("Stop allowed stale renewal to refresh or reinstall normal F1")
 	}
 	t.Log("actual Core/refresher/native callbacks: one inspection shared by normal+temporary+persistent cohorts, immutable saved records, no I/O during renewal, full future body beyond original lease, Stop rejects stale callback; host TUN fixture, not Android")
+}
+
+// Android clears the native actor on network loss. Its catalog may
+// survive long enough to validate a new snapshot, but not the first dial.
+// Keep the real clock and all authority checks throughout this transition.
+func TestNativeCompositionReentryReplacesShortCaptureBeforeFirstDial(t *testing.T) {
+	checkShortAdmission(t, true)
+}
+
+// Model a missed scheduled renewal without changing the network, expiring
+// consent, or retrying the timer. An independent host build must replace an
+// owner which is still installed but cannot cover a new socket's deadline.
+func TestNativeCompositionRefreshAfterMissedRenewal(t *testing.T) {
+	checkShortAdmission(t, false)
+}
+
+func checkShortAdmission(t *testing.T, reentry bool) {
+	t.Helper()
+	ports := productionScopedEnhancements.ports
+	ports.wake, ports.renewals = nil, nil
+	c := &scopedEnhancementController{ports: ports}
+	var calls atomic.Int32
+	f := newCompositionChainFixtureWithController(t, c, renewalCompositionReader(&calls))
+	before := c.ownedCore.Binding()
+	deadline := time.UnixMilli(before.ValidUntilUnixMS)
+	owner := c.owned
+	initial := calls.Load()
+	previousCounts := map[string]int64{}
+	appservice.AppendLearningCounts(previousCounts)
+	if reentry {
+		native.ClearRoutePlanSnapshot()
+		if owner.Installed() {
+			t.Fatal("network change failed to retire previous holder")
+		}
+	} else {
+		config, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh := f.buildSnapshot(t, "same-network-still-usable", config.StateVersion)
+		if fresh.GetExecute().GetBuildRoutePlanSnapshot() == nil || fresh.GetError() != nil ||
+			!owner.Installed() || c.owned != owner || calls.Load() != initial {
+			t.Fatal("fresh holder was inspected again or replaced", fresh.GetError(), calls.Load()-initial)
+		}
+	}
+	if d := time.Until(deadline.Add(-3800 * time.Millisecond)); d > 0 {
+		time.Sleep(d)
+	}
+	if reentry {
+		advanceCompositionNetwork(t, f)
+	} else if !owner.Installed() || !owner.Current() {
+		t.Fatal("test did not retain a live short holder")
+	}
+	config, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants, err := f.service.ReadEnhancementGrants(t.Context(), f.profile)
+	if err != nil || len(grants.Slots) == 0 {
+		t.Fatal("missing original authorization", err)
+	}
+	old := time.Until(deadline)
+	if old <= 0 || old >= native.ScopedSetupWindow {
+		t.Fatal("did not reach the intended old deadline", old)
+	}
+	reply := f.buildSnapshot(t, "network-reacquire-snapshot", config.StateVersion)
+	if reply.GetExecute().GetBuildRoutePlanSnapshot() == nil || reply.GetError() != nil {
+		t.Fatal(reply.GetError())
+	}
+	if c.owned == nil || c.owned == owner || !c.owned.Installed() {
+		t.Fatal("missing successor with a full setup window")
+	}
+	b := c.ownedCore.Binding()
+	t.Log("prior left", old, "now left", time.Until(time.UnixMilli(b.ValidUntilUnixMS)), "capture replaced", b.CaptureID != before.CaptureID, "new reads", calls.Load()-initial)
+	snapshot := reply.GetExecute().GetBuildRoutePlanSnapshot()
+	if _, err := native.InstallRoutePlanSnapshotForOwnerJSON(string(snapshot.GetCanonicalSnapshotJson()), f.owner); err != nil {
+		t.Fatal(err)
+	}
+	body, m, err := f.exchange(t)
+	if err != nil || m == nil || m.RouteScopedExecution == nil || sha256.Sum256(body) != sha256.Sum256(f.body) {
+		t.Fatal("first visit outside requested routing scope")
+	}
+	if time.Until(time.UnixMilli(b.ValidUntilUnixMS)) <= native.ScopedSetupWindow || b.CaptureID == before.CaptureID || b.CatalogCaptureID != before.CatalogCaptureID ||
+		b.Publication != before.Publication || b.CollectionRevision != before.CollectionRevision ||
+		b.ValidUntilUnixMS <= before.ValidUntilUnixMS || owner.Installed() {
+		t.Fatal("bad credential handoff")
+	}
+	after, err := f.service.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A newly observed network can advance the evidence generation.
+	if !after.StateVersion.Covers(config.StateVersion) || after.StateVersion != b.SourceStateVersion ||
+		after.ConfigurationRevision != config.ConfigurationRevision ||
+		!reflect.DeepEqual(after.Profile, config.Profile) ||
+		!reflect.DeepEqual(after.SelectorOverrides, config.SelectorOverrides) ||
+		!reflect.DeepEqual(after.RuntimePolicy, config.RuntimePolicy) ||
+		!reflect.DeepEqual(after.RoutingPolicy, config.RoutingPolicy) ||
+		!reflect.DeepEqual(after.RuleOverlays, config.RuleOverlays) {
+		t.Fatal("user inputs changed")
+	}
+	saved, err := f.service.ReadEnhancementGrants(t.Context(), f.profile)
+	if err != nil || saved.SourceStateVersion != after.StateVersion {
+		t.Fatal("missing committed grants", err)
+	}
+	grants.SourceStateVersion = after.StateVersion
+	if !reflect.DeepEqual(saved, grants) {
+		t.Fatal("changed grant or slot")
+	}
+	currentCounts := map[string]int64{}
+	appservice.AppendLearningCounts(currentCounts)
+	if currentCounts["scopedAdmissionRefreshed"] != previousCounts["scopedAdmissionRefreshed"]+1 {
+		t.Fatal("missing early recapture count")
+	}
+	if calls.Load()-initial != 1 || f.applicationRequests.Load() != 1 {
+		t.Fatal("expected exactly one recapture and one user request", calls.Load()-initial, f.applicationRequests.Load())
+	}
+}
+
+func advanceCompositionNetwork(t *testing.T, f *compositionChainFixture) {
+	t.Helper()
+	f.network.AndroidNetworkGeneration++
+	f.network.Revision++
+	f.network.DNSEpoch++
+	f.network.RouteEpoch++
+	if err := native.ClearDNSCaptureContext(f.owner); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := native.DNSCaptureStatusJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		Runtime string `json:"runtime_token"`
+		DNS     string `json:"system_dns_publication_token"`
+	}
+	if err = json.Unmarshal([]byte(raw), &state); err != nil {
+		t.Fatal(err)
+	}
+	source := resolver.DNSObservationSource{OwnerEpoch: f.owner, ArtifactSHA256: f.artifact,
+		AndroidNetworkGeneration: f.network.AndroidNetworkGeneration, NetworkGeneration: f.network.Revision, DNSEpoch: f.network.DNSEpoch,
+		NetworkContextID: fmt.Sprintf("dns-network-v1:%d:%d", f.network.AndroidNetworkGeneration, f.network.Revision)}
+	source.DNSContextID = fmt.Sprintf("%s:dns:%d", source.NetworkContextID, f.network.DNSEpoch)
+	encoded, err := json.Marshal(map[string]any{"expected_system_dns_publication_token": state.DNS, "expected_runtime_token": state.Runtime, "source": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = native.InstallDNSCaptureContextJSON(string(encoded)); err != nil {
+		t.Fatal(err)
+	}
 }

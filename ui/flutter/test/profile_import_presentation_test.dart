@@ -11,6 +11,57 @@ void main() {
     expect(presentation.technicalWarningCount, 0);
   });
 
+  test(
+      'a parsed direct MATCH needs no proxy, but unknown warnings stay visible',
+      () {
+    ProfileImportPresentation inspect(String policy, {bool extra = false}) =>
+        profileImportPresentation(
+            _profile(nodes: const [], proxyGroups: const [], rules: [
+          RouteRuleView(
+              raw: 'MATCH,DIRECT', kind: 'MATCH', target: '', policy: policy)
+        ], warnings: [
+          'no proxies found',
+          'no proxy-groups found',
+          if (extra) 'unknown capability',
+        ]));
+    final direct = inspect('DIRECT');
+    expect(direct.directMatchOnly, isTrue);
+    expect(direct.readiness, ProfileImportReadiness.ready);
+    expect(direct.technicalWarningCount, 2);
+    for (final uncertain in [
+      inspect(''),
+      inspect('Proxy'),
+      inspect('DIRECT', extra: true)
+    ]) {
+      expect(uncertain.directMatchOnly, isFalse);
+      expect(uncertain.readiness, ProfileImportReadiness.attention);
+    }
+  });
+
+  test(
+      'DNS references need review without blocking VPN or inventing missing groups',
+      () {
+    final presentation = profileImportPresentation(_profile(
+      nodes: const [],
+      proxyGroups: const [],
+      rules: [
+        RouteRuleView(
+            raw: 'MATCH,DIRECT', kind: 'MATCH', target: '', policy: 'DIRECT'),
+      ],
+      warnings: const [
+        'no proxies found',
+        'no proxy-groups found',
+        'dns-outbound-reference',
+      ],
+    ));
+    expect(presentation.directMatchOnly, isTrue);
+    expect(presentation.readiness, ProfileImportReadiness.attention);
+    expect(presentation.issues, [ProfileImportIssue.dnsOutboundReference]);
+    expect(presentation.compatibilityWarningCount, 0);
+    expect(presentation.knownTechnicalWarnings,
+        contains('dns-outbound-reference'));
+  });
+
   test('missing structured sections become user-facing attention items', () {
     final presentation = profileImportPresentation(
       _profile(

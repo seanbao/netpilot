@@ -183,7 +183,11 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
       {bool expanded = false}) {
     final zh = context.t.isZh;
     String text(String chinese, String english) => zh ? chinese : english;
-    final style = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
+    final style = theme.textTheme;
+    final muted = theme.brightness == Brightness.dark
+        ? theme.colorScheme.onSurfaceVariant
+        : NetPilotTheme.graphMuted;
     final inspect = widget.onInspectTarget;
     final clear = widget.onClearTargetMemory;
     final actionStyle = TextButton.styleFrom(
@@ -206,8 +210,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                       Text(targetEndpoint(win.target), style: style.titleSmall),
                       if (win.at > 0 && win.at <= 8640000000000000)
                         Text(formatUnixTimestampMinute(win.at ~/ 1000),
-                            style: style.bodySmall
-                                ?.copyWith(color: NetPilotTheme.graphMuted)),
+                            style: style.bodySmall?.copyWith(color: muted)),
                     ]),
               )
             else
@@ -226,8 +229,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                         style: style.labelLarge),
                   ]),
             Text(_summary(win, text),
-                style:
-                    style.bodySmall?.copyWith(color: NetPilotTheme.graphMuted)),
+                style: style.bodySmall?.copyWith(color: muted)),
             Wrap(spacing: 4, children: [
               if (inspect != null)
                 TextButton.icon(
@@ -262,6 +264,8 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
   Widget _history(BuildContext context, List<FastestRouteObservation> rows,
           bool live) =>
       LayoutBuilder(builder: (context, box) {
+        final theme = Theme.of(context);
+        final dark = theme.brightness == Brightness.dark;
         final columns = rows.length > 1 &&
             box.maxWidth >= 620 * MediaQuery.textScalerOf(context).scale(1);
         return Wrap(spacing: 12, runSpacing: 10, children: [
@@ -270,11 +274,17 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
               width: columns ? (box.maxWidth - 12) / 2 : box.maxWidth,
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
               decoration: BoxDecoration(
-                color: live ? const Color(0xfff8f7ff) : const Color(0xfff6f9ff),
+                color: dark
+                    ? theme.colorScheme.surfaceContainerHigh
+                    : live
+                        ? const Color(0xfff8f7ff)
+                        : const Color(0xfff6f9ff),
                 border: Border.all(
-                    color: live
-                        ? const Color(0xffe7e2ff)
-                        : NetPilotTheme.graphBorder),
+                    color: dark
+                        ? theme.colorScheme.outlineVariant
+                        : live
+                            ? const Color(0xffe7e2ff)
+                            : NetPilotTheme.graphBorder),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: _row(context, row, expanded: true),
@@ -322,9 +332,36 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                             closeLabel: zh ? '关闭选路记录' : 'Close route history',
                           ),
                           if (count != null)
-                            Text(zh
-                                ? 'NetPilot 已为 $count 条连接改选线路${count > rows.length ? '，最近 ${rows.length} 条如下' : ''}'
-                                : 'Verified reroutes this session: $count'),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  zh
+                                      ? '本次累计改选 $count 条连接'
+                                      : count == 1
+                                          ? '1 reroute this session'
+                                          : '$count reroutes this session',
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                if (rows.isNotEmpty && count > rows.length)
+                                  Text(
+                                    zh
+                                        ? '仅显示最近 ${rows.length} 条'
+                                        : rows.length == 1
+                                            ? 'Showing the latest decision'
+                                            : 'Showing the latest ${rows.length} decisions',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant),
+                                  ),
+                              ],
+                            ),
                           if (mounted && widget.trials > 0)
                             Text(zh
                                 ? '获准试用 ${widget.trials} 条'
@@ -357,7 +394,11 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
     final link = TextButton(
       key: const Key('routing-wins-view-all'),
       onPressed: _showAll,
-      child: Text(zh ? '查看全部 $count 条记录 ›' : 'View all $count decisions ›'),
+      child: Text(zh
+          ? '最近 $count 条选路记录 ›'
+          : count == 1
+              ? 'View latest decision ›'
+              : 'View $count recent decisions ›'),
     );
     if (widget.activityEntry) {
       final reroutes = widget.reroutes!;

@@ -68,13 +68,15 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         val physicalEpoch: AndroidVpnPhysicalEpoch,
         val monitorGeneration: Long,
         val revision: Long,
+        val context: AndroidRoutingNetworkContext?,
         val retired: Boolean = false,
         val suspended: Boolean = false,
     )
 
     private val lock = Any()
-    private var owner: Owner? = null
-    private var context: AndroidRoutingNetworkContext? = null
+    // Publish the committed tuple and suspension flag as one immutable
+    // snapshot so frequent native-source checks need no listener lock.
+    @Volatile private var owner: Owner? = null
     private class Subscription(val onChange: () -> Unit) {
         val closed = AtomicBoolean(false)
     }
@@ -98,7 +100,7 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         val listeners = synchronized(lock) {
             val current = owner ?: return
             if (current.physicalEpoch != epoch || current.monitorGeneration != generation ||
-                current.retired || context == null || (revision != null && current.revision != revision)) return
+                current.retired || current.context == null || (revision != null && current.revision != revision)) return
             val suspended = revision == null
             if (current.suspended == suspended) return
             owner = current.copy(suspended = suspended)
@@ -111,9 +113,8 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         val listeners = synchronized(lock) {
             val current = owner ?: return
             if (current.physicalEpoch != epoch || current.monitorGeneration != generation || current.retired) return
-            owner = current.copy(retired = true)
-            val wasAvailable = context != null && !current.suspended
-            context = null
+            owner = current.copy(retired = true, context = null)
+            val wasAvailable = current.context != null && !current.suspended
             if (!wasAvailable) return
             subscriptions.toList()
         }
@@ -129,9 +130,8 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
                 !previous.retired && update.ownerGeneration == previous.monitorGeneration &&
                 source.physicalEpoch == previous.physicalEpoch && update.revision > previous.revision
             if (!newerOwner) return
-            val previousContext = if (previous?.suspended == true) null else context
-            owner = Owner(source.physicalEpoch, update.ownerGeneration, update.revision)
-            context = when (update) {
+            val previousContext = previous?.takeUnless { it.suspended }?.context
+            val context = when (update) {
                 is AndroidPhysicalNetworkReady<*> -> if (update.ipv4Available || update.ipv6Available) {
                     AndroidRoutingNetworkContext(
                         androidNetworkGeneration = update.ownerGeneration,
@@ -149,6 +149,7 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
                 }
                 is AndroidPhysicalNetworkInvalidated -> null
             }
+            owner = Owner(source.physicalEpoch, update.ownerGeneration, update.revision, context)
             if (context == previousContext) emptyList() else subscriptions.toList()
         }
         // No authority lock is held across controller or native calls. Callbacks read the
@@ -163,12 +164,11 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
     }
 
-    fun snapshot(): AndroidRoutingNetworkContext? = synchronized(lock) { if (owner?.suspended == true) null else context }
+    fun snapshot(): AndroidRoutingNetworkContext? = owner?.takeUnless { it.suspended }?.context
 
     internal fun resetForTest() {
         synchronized(lock) {
             owner = null
-            context = null
             subscriptions.forEach { it.closed.set(true) }
             subscriptions.clear()
         }

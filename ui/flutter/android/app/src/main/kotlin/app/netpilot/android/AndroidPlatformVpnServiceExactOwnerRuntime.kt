@@ -17,12 +17,7 @@ internal data class AndroidPlatformVpnServiceResourceEvidence(
     val runtimeMonitorActive: Boolean,
     val tunOpen: Boolean,
     val networkMonitorRunning: Boolean,
-    /**
-     * True only when one network-monitor snapshot has a valid generation, a confirmed callback
-     * registration, and a successful established-VPN underlay plus DNS publication. Once that
-     * handoff succeeds, an absent current network is intentionally tolerated through a temporary
-     * connectivity loss.
-     */
+    /** True only with a current route and DNS publication for this settled TUN. */
     val networkReady: Boolean,
     /** Mihomo system-stack owner must remain routed through the TUN; upstream FDs use protect(). */
     val selfExcludedFromVpn: Boolean = false,
@@ -32,7 +27,12 @@ internal data class AndroidPlatformVpnServiceResourceEvidence(
     val pendingTunGeneration: Long? = null,
     /** Exact generation retained by an unfinished descriptor-close receipt. */
     val closingTunGeneration: Long? = null,
+    /** The exact registered attachment survived loss of its route after TUN commit. */
+    val networkHandoffPending: Boolean = false,
 ) {
+    val networkRegistrationConfirmed: Boolean
+        get() = networkReady xor networkHandoffPending
+
     /**
      * Returns the one complete owner, or null only for a completely empty runtime.
      *
@@ -40,12 +40,20 @@ internal data class AndroidPlatformVpnServiceResourceEvidence(
      * descriptor remembered by Kotlin while its TUN or embedded-engine service is absent is no stronger
      * than an open TUN whose applied artifact cannot be proved; both are outcome uncertainty.
      */
-    fun requireCompleteOwner(): AndroidTunnelArtifactOwner? {
+    fun requireCompleteOwner(): AndroidTunnelArtifactOwner? = requireOwner(allowHandoff = false)
+
+    /** For observing and releasing an established owner, never for authorizing traffic. */
+    fun requireRetainedOwner(): AndroidTunnelArtifactOwner? = requireOwner(allowHandoff = true)
+
+    private fun requireOwner(allowHandoff: Boolean): AndroidTunnelArtifactOwner? {
         check(resourceRevision >= 0 && resourceRevision % 2L == 0L) {
             "VpnService resource evidence does not have a stable even revision"
         }
         check(!networkReady || networkMonitorRunning) {
             "VpnService network readiness exists without a running monitor"
+        }
+        check(!networkHandoffPending || (networkMonitorRunning && !networkReady)) {
+            "VpnService network handoff requires an attached monitor without a ready route"
         }
         check(!tunOpen || !selfExcludedFromVpn) {
             "Mihomo system-stack owner UID is excluded from its active VPN"
@@ -70,7 +78,9 @@ internal data class AndroidPlatformVpnServiceResourceEvidence(
             return null
         }
         check(activeFlags.all { it }) { "VpnService runtime resources are only partially active" }
-        check(networkReady) { "VpnService default-network monitor is not ready for its owner" }
+        check(networkReady || (allowHandoff && networkHandoffPending)) {
+            "VpnService default-network monitor is not ready for its owner"
+        }
         check(
             tunGeneration != null &&
                 tunGeneration > 0L &&
@@ -252,7 +262,7 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
     private var poisonReason: String? = null
 
     fun snapshotOwner(): AndroidTunnelArtifactOwner? = synchronized(lock) {
-        requireObservableLocked()
+        requireObservableEvidenceLocked().declaredOwner
     }
 
     fun confirmsOwner(ref: AndroidTunnelSessionRef): Boolean = runCatching {
@@ -358,8 +368,8 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
         recoveryOperation: ((String) -> Unit)?,
     ): AndroidPlatformVpnServiceNativeRuntimeOutcome {
         val admission = synchronized(lock) {
-            val current = try {
-                requireObservableLocked()
+            val evidence = try {
+                requireObservableEvidenceLocked()
             } catch (failure: Throwable) {
                 return@synchronized Begin.Finished(
                     uncertainLocked(
@@ -367,6 +377,7 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
                     ),
                 )
             }
+            val current = evidence.declaredOwner
             val recoverFromEmpty =
                 current == null &&
                     expectedBefore != null &&
@@ -380,6 +391,11 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
                     uncertainLocked(
                         "durable native owner changed before the requested replacement",
                     ),
+                )
+            }
+            if (evidence.networkHandoffPending) {
+                return@synchronized Begin.Finished(
+                    rejectedLocked("waiting for the current VPN network handoff"),
                 )
             }
             val config = try {
@@ -454,7 +470,7 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
     ): AndroidPlatformVpnServiceNativeRuntimeOutcome {
         val admission = synchronized(lock) {
             val current = try {
-                requireObservableLocked()
+                requireObservableEvidenceLocked().declaredOwner
             } catch (failure: Throwable) {
                 return@synchronized Begin.Finished(
                     uncertainLocked(
@@ -552,16 +568,17 @@ internal class AndroidPlatformVpnServiceExactOwnerRuntime(
         return null
     }
 
-    private fun requireObservableLocked(): AndroidTunnelArtifactOwner? {
+    private fun requireObservableEvidenceLocked(): AndroidPlatformVpnServiceResourceEvidence {
         check(poisonReason == null) { poisonReason ?: "durable native runtime is poisoned" }
         if (activeOperationToken != null) {
             throw AndroidPlatformVpnServiceNativeOperationInFlightException()
         }
-        val physical = resources.snapshot().requireCompleteOwner()
+        val evidence = resources.snapshot()
+        val physical = evidence.requireRetainedOwner()
         check(physical == expectedOwner) {
             "durable native runtime metadata differs from physical resources"
         }
-        return physical
+        return evidence
     }
 
     /**

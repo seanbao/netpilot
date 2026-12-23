@@ -13,17 +13,36 @@ import (
 var errRouteScopedTCPAttemptBudget = errors.New("scoped TCP internal pre-business attempt budget exhausted")
 var errRouteScopedTCPReturnedConnection = errors.New("scoped TCP adapter already returned a connection; retry forbidden")
 
-type routeScopedTCPAttemptParentKey struct{}
-
-func scopedInternalAttemptBudget(ctx context.Context) bool {
-	parent, _ := ctx.Value(routeScopedTCPAttemptParentKey{}).(context.Context)
-	return parent != nil && parent.Err() == nil && ctx.Err() == context.DeadlineExceeded && context.Cause(ctx) == errRouteScopedTCPAttemptBudget
+// A socket deadline can fire before the Go timer publishes ctx.Err().
+// Only an earlier, privately bounded dial can expire independently of
+// the caller. Neither expiry nor a timeout grants a fallback by itself.
+func (a *scopedTCPLeafAttempt) budgetExpired(ctx context.Context, err error) bool {
+	if a.parent == nil || a.parent.Err() != nil || errors.Is(err, C.ErrTransferPathChanged) ||
+		errors.Is(err, C.ErrScopedExecutionRevoked) || errors.Is(err, errRouteScopedTCPReturnedConnection) {
+		return false
+	}
+	end, bounded := a.parent.Deadline()
+	dial, limited := ctx.Deadline()
+	now := time.Now()
+	if !bounded || !limited || !dial.Before(end) || now.Before(dial) || !now.Before(end) {
+		return false
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause == errRouteScopedTCPAttemptBudget
+	}
+	// In the gap before the callback, require the transport's timeout.
+	switch routeAttemptFailureKind(err) {
+	case "deadline", "timeout", "dns_timeout":
+		return true
+	}
+	return false
 }
 
 const (
 	MaxRouteScopedTCPAttempts   = 3
 	RouteScopedTCPAttemptBudget = 2 * time.Second
 	RouteScopedTCPOverallBudget = 6 * time.Second
+	scopedTLSOpeningDelay       = 10 * time.Millisecond
 )
 
 // Implemented by the trusted composition's private holder of Core's opaque
@@ -239,17 +258,25 @@ type RouteScopedTLSHelloCandidate struct {
 // Only the holder of the actual grant can consume the Core ticket for this
 // ordered prefix. The returned closure borrows each caller's budget.
 type scopedTLSRaceIssuer interface {
-	ClaimRouteScopedTLSHelloRace(context.Context, RouteScopedTCPSelectionTicket, []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool)
+	ClaimRouteScopedTLSHelloRace(context.Context, RouteScopedTCPSelectionTicket, []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool, string)
 }
 
-func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) *scopedTLSRace {
-	if primary == nil || primary.network != C.TCP || primary.trialCandidate != nil || primary.selectionTicket == nil ||
-		!primary.execution.facts.Hedge || len(primary.fallbacks) == 0 || primary.observationCustody == nil || !tlsRaceLeafSupported(primary) {
-		return nil
+func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) (*scopedTLSRace, string) {
+	switch {
+	case primary == nil || primary.execution == nil || primary.network != C.TCP || primary.selectionTicket == nil || primary.observationCustody == nil:
+		return nil, ""
+	case primary.trialCandidate != nil || primary.trial != nil:
+		return nil, "transfer_active"
+	case !primary.execution.facts.Hedge:
+		return nil, "disabled"
+	case len(primary.fallbacks) == 0:
+		return nil, "no_standby"
+	case !tlsRaceLeafSupported(primary):
+		return nil, "unsupported_path"
 	}
 	issuer, ok := primary.execution.permit.(scopedTLSRaceIssuer)
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	actors := []*routeScopedProxy{primary}
 	for _, next := range primary.fallbacks {
@@ -266,31 +293,43 @@ func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) *sc
 		actors = append(actors, next)
 	}
 	if len(actors) < 2 {
-		return nil
+		return nil, "no_standby"
 	}
 	candidates := make([]RouteScopedTLSHelloCandidate, len(actors))
 	for i, a := range actors {
 		candidates[i] = RouteScopedTLSHelloCandidate{a.execution.candidateIdentity, a.observationCustody}
 	}
-	delay, current := issuer.ClaimRouteScopedTLSHelloRace(ctx, primary.selectionTicket, candidates)
-	if current == nil || delay < 50*time.Millisecond || delay > 2*time.Second {
-		return nil
+	delay, current, why := issuer.ClaimRouteScopedTLSHelloRace(ctx, primary.selectionTicket, candidates)
+	// Core can reserve a 10 ms offset for a cold, scoped direction comparison.
+	// No other sub-50 ms value or non-scoped policy is admitted here.
+	if current == nil || delay != scopedTLSOpeningDelay && delay < 50*time.Millisecond || delay > 2*time.Second {
+		return nil, why
 	}
-	return &scopedTLSRace{actors: actors, stagger: delay, current: current}
+	return &scopedTLSRace{actors: actors, stagger: delay, current: current}, ""
 }
 
 // Group traversal stays on its guarded native path. Only a reviewed concrete
 // transport can supply a cancellable independent stream for this transaction.
 func tlsRaceLeafSupported(p *routeScopedProxy) bool {
-	if len(p.branch) == 0 || p.trial != nil {
+	return p.trial == nil && tlsRaceBranchSupported(p.branch)
+}
+
+// SupportsScopedTLSHelloRace is a planning hint for an already-qualified
+// branch. Claim still checks the live actors, grant, order and shared ticket.
+func (c *RouteScopedNativeChainCustody) SupportsScopedTLSHelloRace() bool {
+	return c != nil && tlsRaceBranchSupported(c.branch)
+}
+
+func tlsRaceBranchSupported(branch []C.Proxy) bool {
+	if len(branch) == 0 {
 		return false
 	}
-	for _, hop := range p.branch[:len(p.branch)-1] {
+	for _, hop := range branch[:len(branch)-1] {
 		if !scopedSmallGroup(hop) {
 			return false
 		}
 	}
-	leaf := p.branch[len(p.branch)-1]
+	leaf := branch[len(branch)-1]
 	const pkg = "github.com/metacubex/mihomo/adapter/outbound"
 	actual := leaf.Adapter()
 	reviewed, ok := actual.(interface{ SupportsScopedTLSHelloRace() bool })

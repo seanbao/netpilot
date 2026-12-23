@@ -1089,8 +1089,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               if (preview.restoredRepairInputCount > 0) ...[
                 const SizedBox(height: 12),
                 Text(_t(
-                    '同时恢复 ${preview.restoredRepairInputCount} 条访问修复配置。恢复后请到规则页重新对照线路并确认，才能生效。',
-                    'Restore ${preview.restoredRepairInputCount} access repair inputs. In Rules, compare current routes and review them before enabling.')),
+                    '同时恢复 ${preview.restoredRepairInputCount} 条访问修复。请到「配置 → 覆盖规则」核对并确认线路后再启用。',
+                    'Restore ${preview.restoredRepairInputCount} access repair inputs. Review the routes in Setup → Rule overrides before enabling them.')),
               ],
               if (preview.warnings.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -1104,18 +1104,18 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                               'Review the current routing policy.'),
                           'current_enhancement_grants_require_review'
                               when command.kind == ProfileUpdateKindView.yaml =>
-                            _t('更新后，范围已变化的增强授权将暂停。请在规则页重新审阅并确认。',
-                                'The update pauses routing permissions whose scope changed. Review them again in Rules.'),
+                            _t('更新后，范围已变化的换线授权将暂停。请到「配置 → 智能选路」重新确认。',
+                                'The update pauses rerouting permissions whose scope changed. Review them in Setup → Smart routing.'),
                           'current_enhancement_grants_require_review' => _t(
-                              '恢复会暂停此配置已生效的增强授权。请在规则页重新审阅并确认。',
-                              'Restoring pauses active enhancement permissions for this configuration. Review and confirm them again in Rules.'),
+                              '恢复后，这份配置的换线授权会暂停。请到「配置 → 智能选路」重新确认。',
+                              'Restoring pauses active rerouting permissions for this profile. Review them in Setup → Smart routing.'),
                           'restored_enhancement_inputs_require_review' => _t(
                               command.profileId != null
-                                  ? '恢复的增强记录需要重新审阅。若要审阅相同范围，先在规则页明确结束此配置的待审阅状态，再重新选择、预览并确认。'
-                                  : '历史增强来源仅作为待审阅记录保留。若要审阅相同范围，先到规则页明确结束此配置的待审阅状态，再从当前配置重新选择、预览并确认；撤销历史会保留，来源配置的授权不受影响。恢复备份不会自动授权。',
+                                  ? '恢复的换线授权仅供审阅。要重新启用，请到「智能选路 → 换线授权」点「结束待审阅」，再选择原范围，预览并确认。'
+                                  : '恢复备份不会自动授权。原换线授权仅供审阅。请在新配置的「换线授权」中点「结束待审阅」，再选择范围，预览并确认。撤销历史会保留，来源配置的授权不受影响。',
                               command.profileId != null
-                                  ? 'Restored enhancement records require review. To review the same scope, first end its pending review in Rules, then select, preview and confirm it again.'
-                                  : 'Historical enhancement records are retained for review. To review the same scope, first explicitly end its local pending review in Rules, then select, preview and confirm from the current configuration. Revocation history is retained and source-configuration permissions are unaffected. Restoring a backup does not grant permission.'),
+                                  ? 'Restored rerouting permissions are for review only. In Smart routing → Rerouting permissions, select End pending review. Then select the scope, preview and confirm.'
+                                  : 'Restoring a backup does not grant permission. Previous rerouting permissions are for review only. In the new profile, open Rerouting permissions and select End pending review. Then select a scope, preview and confirm. Revocation history and permissions in the source profile stay unchanged.'),
                           _ => warning,
                         }))
               ],
@@ -1187,7 +1187,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           ],
           if (requiresGrantReview) ...[
             const SizedBox(height: 8),
-            Text(_t('增强授权需要重新审阅', 'Routing permissions require review'),
+            Text(_t('请重新确认换线授权', 'Review rerouting permissions'),
                 style:
                     theme.labelLarge?.copyWith(color: NetPilotTheme.caution)),
           ]

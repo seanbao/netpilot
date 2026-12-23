@@ -4,7 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 
 internal object AndroidPlatformStateSqliteSchema {
-    const val DATABASE_VERSION = 13
+    const val DATABASE_VERSION = 14
+    const val STARTUP_SELF_TEST_DATABASE_VERSION = 14
     const val QUICK_SETTINGS_DATABASE_VERSION = 11
     const val PROFILE_INTRODUCTION_DATABASE_VERSION = 13
     private const val HOST_GC_WITNESS_TABLE = "host_history_gc_witnesses"
@@ -70,6 +71,7 @@ internal object AndroidPlatformStateSqliteSchema {
             "generation",
             "quick_settings_hint_acknowledged",
             PROFILE_INTRODUCTION_SHA256_COLUMN,
+            STARTUP_SELF_TEST_DISABLED_COLUMN,
         ),
         "routing_policy_handoff" to setOf(
             "singleton",
@@ -346,7 +348,10 @@ internal object AndroidPlatformStateSqliteSchema {
     )
     private val v11Tables = tables - HOST_GC_WITNESS_TABLE
     private val v11Triggers = triggers - HOST_GC_WITNESS_TRIGGERS
-    private val v12ExpectedColumns = expectedColumns.mapValues { (table, columns) ->
+    private val v13ExpectedColumns = expectedColumns.mapValues { (table, columns) ->
+        if (table == "platform_preferences") columns - STARTUP_SELF_TEST_DISABLED_COLUMN else columns
+    }
+    private val v12ExpectedColumns = v13ExpectedColumns.mapValues { (table, columns) ->
         if (table == "platform_preferences") columns - PROFILE_INTRODUCTION_SHA256_COLUMN else columns
     }
     private val v11ExpectedColumns = v12ExpectedColumns.filterKeys { it in v11Tables }
@@ -939,8 +944,19 @@ internal object AndroidPlatformStateSqliteSchema {
         validateV12(db, legacyV12CanonicalSQL(canonicalSchemaSQL))
         db.execSQL("ALTER TABLE platform_preferences ADD COLUMN $PROFILE_INTRODUCTION_SHA256_DEFINITION")
         db.version = PROFILE_INTRODUCTION_DATABASE_VERSION
+        validateV13(db, canonicalSchemaSQL)
+    }
+
+    fun migrateV13ToV14(db: SQLiteDatabase, canonicalSchemaSQL: String) {
+        requireMigrationTransaction(db, "v13 to v14")
+        validateV13(db, canonicalSchemaSQL)
+        db.execSQL("ALTER TABLE platform_preferences ADD COLUMN $STARTUP_SELF_TEST_DISABLED_DEFINITION")
+        db.version = STARTUP_SELF_TEST_DATABASE_VERSION
         validate(db, canonicalSchemaSQL)
     }
+
+    internal fun legacyV13CanonicalSQLForTest(canonicalSchemaSQL: String): String =
+        legacyV13CanonicalSQL(canonicalSchemaSQL)
 
     internal fun legacyV12CanonicalSQLForTest(canonicalSchemaSQL: String): String =
         legacyV12CanonicalSQL(canonicalSchemaSQL)
@@ -1452,6 +1468,10 @@ internal object AndroidPlatformStateSqliteSchema {
         validateCardinality(db)
     }
 
+    private fun validateV13(db: SQLiteDatabase, canonicalSchemaSQL: String) =
+        validateCurrentInventory(db, legacyV13CanonicalSQL(canonicalSchemaSQL),
+            PROFILE_INTRODUCTION_DATABASE_VERSION, v13ExpectedColumns)
+
     private fun validateV12(db: SQLiteDatabase, legacySchemaSQL: String) =
         validateCurrentInventory(db, legacySchemaSQL, V12_DATABASE_VERSION, v12ExpectedColumns)
 
@@ -1729,12 +1749,18 @@ internal object AndroidPlatformStateSqliteSchema {
         return "$objects\n$CANONICAL_HOST_CARDINALITY_SEED_SQL;"
     }
 
-    private fun legacyV12CanonicalSQL(canonicalSchemaSQL: String): String {
+    private fun legacyV12CanonicalSQL(canonicalSchemaSQL: String): String =
+        withoutPreference(legacyV13CanonicalSQL(canonicalSchemaSQL), PROFILE_INTRODUCTION_SHA256_DEFINITION)
+
+    private fun legacyV13CanonicalSQL(canonicalSchemaSQL: String): String =
+        withoutPreference(canonicalSchemaSQL, STARTUP_SELF_TEST_DISABLED_DEFINITION)
+
+    private fun withoutPreference(canonicalSchemaSQL: String, column: String): String {
         val definitions = canonicalDefinitions(canonicalSchemaSQL)
         val preferences = definitions.getValue("platform_preferences").sql
-        val fragment = canonicalSQL(", $PROFILE_INTRODUCTION_SHA256_DEFINITION")
+        val fragment = canonicalSQL(", $column")
         if (Regex(Regex.escape(fragment)).findAll(preferences).count() != 1) {
-            schemaFailure("platform-state canonical profile introduction column is invalid")
+            schemaFailure("platform-state canonical preference column is invalid")
         }
         val objects = definitions.entries.joinToString("\n") { (name, definition) ->
             val sql = if (name == "platform_preferences") {
@@ -2047,6 +2073,10 @@ internal object AndroidPlatformStateSqliteSchema {
     private const val V12_DATABASE_VERSION = 12
     private const val QUICK_SETTINGS_HINT_ACKNOWLEDGED_COLUMN =
         "quick_settings_hint_acknowledged"
+    private const val STARTUP_SELF_TEST_DISABLED_COLUMN = "startup_self_test_disabled"
+    private const val STARTUP_SELF_TEST_DISABLED_DEFINITION =
+        "$STARTUP_SELF_TEST_DISABLED_COLUMN INTEGER NOT NULL DEFAULT 0 " +
+            "CHECK ($STARTUP_SELF_TEST_DISABLED_COLUMN IN (0, 1))"
     private const val PROFILE_INTRODUCTION_SHA256_COLUMN = "profile_introduction_sha256"
     private const val PROFILE_INTRODUCTION_SHA256_DEFINITION =
         "$PROFILE_INTRODUCTION_SHA256_COLUMN TEXT NOT NULL DEFAULT '' " +

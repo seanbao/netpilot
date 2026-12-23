@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestScopedTemporarySamePriorityGroupRuleCannotChooseOneRecord(t *testing.T) {
+func TestScopedTemporaryRuleOwnsMatchOverGroup(t *testing.T) {
 	svc, req, port, reader := temporaryScopedFixture(t, nil)
 	yes, no := true, false
 	review, err := svc.PreviewEnhancementRuleGrant(context.Background(), EnhancementRuleGrantReviewRequest{ProfileID: req.ProfileID,
@@ -24,13 +24,20 @@ func TestScopedTemporarySamePriorityGroupRuleCannotChooseOneRecord(t *testing.T)
 		t.Fatal(confirmed, err)
 	}
 	req.Scoped.ExpectedStateVersion = svc.stateStore().versionLocked()
+	lower := *req.Scoped
 	if _, err := svc.ResolveRuntimeScopedTemporaryTargetRouteContext(context.Background(), req, port); err == nil {
-		t.Fatal("caller bypassed actual GROUP/RULE overlap by selecting GROUP")
+		t.Fatal("caller bypassed the matching rule by selecting its group")
 	}
 	req.Scoped.GrantRecordID, req.Scoped.GrantRecordRevision = confirmed.EnhancementGrant.RecordID, confirmed.EnhancementGrant.Revision
 	req.Scoped.GrantRecordSHA256, req.Scoped.GrantSlotRevision = confirmed.EnhancementGrant.RecordSHA256, confirmed.EnhancementGrant.SlotRevision
+	result, err := svc.ResolveRuntimeScopedTemporaryTargetRouteContext(context.Background(), req, port)
+	if err != nil || result.Scoped == nil || result.Scoped.Grant.Scope.Kind != "rule" || result.Scoped.Grant.RecordID != confirmed.EnhancementGrant.RecordID {
+		t.Fatal("matching rule was not the unique owner", err)
+	}
+	delete(svc.stateStore().enhancementGrantCommitted, confirmed.EnhancementGrant.RecordID)
+	req.Scoped = &lower
 	if _, err := svc.ResolveRuntimeScopedTemporaryTargetRouteContext(context.Background(), req, port); err == nil {
-		t.Fatal("caller bypassed actual GROUP/RULE overlap by selecting RULE")
+		t.Fatal("missing rule anchor enabled the broader group")
 	}
 }
 

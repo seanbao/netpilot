@@ -102,3 +102,200 @@ func TestTrustedEnhancementChoicesFailedRefreshRetiresOldChild(t *testing.T) {
 		t.Fatal("old validation acquired replacement metadata after failed refresh", err)
 	}
 }
+
+func TestEnhancementConcurrentExpiredChoicesShareExactRefresh(t *testing.T) {
+	for _, disposition := range []string{"success", "failed", "cancelled", "different_parent"} {
+		t.Run(disposition, func(t *testing.T) {
+			f := newEnhancementReaderFixture(t)
+			old, err := f.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.expired = true
+			stageEnhancementRefresh(f, strings.Repeat("2", 32), 31_000)
+			if disposition == "failed" {
+				f.r.port.InspectionBegin = func(string) (string, error) { f.begins++; return "", appservice.ErrRuntimeCatalogSource }
+			}
+			// Every caller has inspected the exact expired publication before
+			// any one can issue. No stale expiry may refresh a second child.
+			const n = 12
+			arrived, release := make(chan struct{}, n), make(chan struct{})
+			done := make(chan error, n)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			for range n {
+				go func() {
+					fresh, err := f.r.readEnhancementChoicesCapture(ctx, old.CatalogCaptureID, old.Publication, func() time.Time {
+						arrived <- struct{}{}
+						select {
+						case <-release:
+						case <-ctx.Done():
+						}
+						return time.UnixMilli(old.ValidUntilUnixMS)
+					})
+					if err == nil && (fresh.CaptureID != strings.Repeat("2", 32) || fresh.IssuedAtUnixMS != old.IssuedAtUnixMS+31000) {
+						err = errors.New("read a different publication")
+					}
+					done <- err
+				}()
+			}
+			for range n {
+				select {
+				case <-arrived:
+				case <-ctx.Done():
+					t.Fatal("failed to observe original expiry concurrently")
+				}
+			}
+			if disposition == "cancelled" {
+				cancel()
+			}
+			if disposition == "different_parent" {
+				*f.owner += " "
+			}
+			close(release)
+			for range n {
+				err := <-done
+				switch disposition {
+				case "success":
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "cancelled":
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal("cancel lost", err)
+					}
+				default:
+					if !errors.Is(err, appservice.ErrRuntimeCatalogSource) {
+						t.Fatal("invalid source authorized", err)
+					}
+				}
+			}
+			want := 2
+			if disposition == "cancelled" || disposition == "different_parent" {
+				want = 1
+			}
+			if f.begins != want {
+				t.Fatalf("%d new acquisitions", f.begins-1)
+			}
+		})
+	}
+}
+
+func TestEnhancementSetupReserveIsLimitedToNewAdmission(t *testing.T) {
+	const lead = 9 * time.Second
+	for _, test := range []struct {
+		name      string
+		remaining time.Duration
+		replace   bool
+	}{{"fresh", lead + time.Millisecond, false}, {"due", lead, true}, {"too_short", 3500 * time.Millisecond, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newEnhancementReaderFixture(t)
+			old, err := f.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.UnixMilli(old.ValidUntilUnixMS).Add(-test.remaining)
+			current := func() time.Time { return now }
+			stageEnhancementRefresh(f, strings.Repeat("2", 32), now.UnixMilli()-old.IssuedAtUnixMS)
+			unchanged, err := f.r.readEnhancementChoicesCapture(t.Context(), old.CatalogCaptureID, old.Publication, current)
+			if err != nil || !reflect.DeepEqual(old, unchanged) || f.begins != 1 {
+				t.Fatal("choice read replaced a live child", err)
+			}
+			read := func() (appservice.RuntimeEnhancementCapture, bool, error) {
+				return f.r.readEnhancementAdmissionCapture(t.Context(), old.CatalogCaptureID, old.Publication, lead, current)
+			}
+			got, early, err := read()
+			if err != nil || early != test.replace || (got.CaptureID != old.CaptureID) != test.replace || got.CatalogCaptureID != old.CatalogCaptureID || got.Publication != old.Publication || now.Add(lead).UnixMilli() >= got.ValidUntilUnixMS {
+				t.Fatal("wrong activation metadata", early, err)
+			}
+			n := f.begins
+			again, early, err := read()
+			if early || err != nil || !reflect.DeepEqual(got, again) || n != f.begins || n > 2 {
+				t.Fatal("warm read refreshed unnecessarily", n, f.begins, err)
+			}
+		})
+	}
+}
+
+func TestEnhancementSetupReserveRejectsInvalidOwnerClockAndCancelledRead(t *testing.T) {
+	for _, kind := range []string{"catalog", "clock", "cancel", "acquisition"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newEnhancementReaderFixture(t)
+			old, err := f.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			now := time.UnixMilli(old.ValidUntilUnixMS - 2000)
+			stageEnhancementRefresh(f, strings.Repeat("2", 32), now.UnixMilli()-old.IssuedAtUnixMS)
+			switch kind {
+			case "catalog":
+				*f.owner += " "
+			case "clock":
+				now = time.UnixMilli(old.IssuedAtUnixMS - 1)
+			case "cancel":
+				cancel()
+			case "acquisition":
+				f.r.port.InspectionBegin = func(string) (string, error) { f.begins++; return "", appservice.ErrRuntimeCatalogSource }
+			}
+			capture, early, err := f.r.readEnhancementAdmissionCapture(ctx, old.CatalogCaptureID, old.Publication, 9*time.Second, func() time.Time { return now })
+			if err == nil || early || capture.CaptureID != "" {
+				t.Fatal("admission revived an invalid source", kind, err)
+			}
+			if kind == "acquisition" {
+				if f.begins != 2 || f.r.enhancementCapture != nil {
+					t.Fatal("failed recapture retried or left the old child usable")
+				}
+			} else if f.begins != 1 {
+				t.Fatal("acquired under a different owner or time", kind)
+			}
+		})
+	}
+}
+
+func TestEnhancementSetupParallelReadersRefreshOneShortCapture(t *testing.T) {
+	f := newEnhancementReaderFixture(t)
+	old, err := f.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(old.ValidUntilUnixMS - 3500)
+	stageEnhancementRefresh(f, strings.Repeat("2", 32), now.UnixMilli()-old.IssuedAtUnixMS)
+	const n = 32
+	ready, release, done := make(chan struct{}, n), make(chan struct{}), make(chan error, n)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for range n {
+		go func() {
+			got, replaced, err := f.r.readEnhancementAdmissionCapture(ctx, old.CatalogCaptureID, old.Publication, 9*time.Second, func() time.Time {
+				ready <- struct{}{}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return now
+			})
+			if err == nil && (!replaced || got.CaptureID != strings.Repeat("2", 32) || got.IssuedAtUnixMS != now.UnixMilli()) {
+				err = errors.New("concurrent admission used unrelated metadata")
+			}
+			done <- err
+		}()
+	}
+	for range n {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	close(release)
+	for range n {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.begins != 2 {
+		t.Fatal("same capture refreshed multiple times", f.begins)
+	}
+}

@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitType;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SingleActivator;
 
 import 'android_launch_handoff.dart';
 import 'daily_use_models.dart' show SubscriptionQuotaView;
@@ -49,6 +50,21 @@ enum PlatformHapticEffect {
         lightImpact => HapticFeedback.lightImpact(),
         mediumImpact => HapticFeedback.mediumImpact(),
       };
+}
+
+/// Shared shortcuts for the desktop window and the expanded route map.
+/// Keep modifier interpretation at the same boundary as Ctrl+1…4.
+abstract final class DesktopNavigationShortcuts {
+  static const back = [
+    SingleActivator(LogicalKeyboardKey.escape),
+    SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true),
+  ];
+  static const previous = SingleActivator(LogicalKeyboardKey.pageUp);
+  static const next = SingleActivator(LogicalKeyboardKey.pageDown);
+
+  static bool isBack(KeyEvent event) =>
+      event is KeyDownEvent &&
+      back.any((key) => key.accepts(event, HardwareKeyboard.instance));
 }
 
 /// Reads the platform modifier state once for a desktop workspace key press.

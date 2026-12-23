@@ -123,14 +123,14 @@ func TestTrustedExecutionSourceContentionAndCancellationDoNotWaitOrConsumeRead(t
 	before := time.Now()
 	err := f.r.ValidateRuntimeEnhancementExecutionSource(context.Background(), ref)
 	f.r.mu.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(before) >= time.Second || calls != 0 {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) || time.Since(before) >= time.Second || calls != 0 {
 		t.Fatal("contended execution waited/acquired transport", err, calls)
 	}
 	ordinary, finishOrdinary := context.WithTimeout(context.Background(), time.Second)
 	f.r.mu.Lock()
 	err = f.r.ValidateRuntimeEnhancementExecutionSource(ordinary, ref)
 	f.r.mu.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || ordinary.Err() != nil || calls != 0 {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) || ordinary.Err() != nil || calls != 0 {
 		t.Fatal("a deadline alone enabled waiting without the explicit caller intent", err, calls)
 	}
 	finishOrdinary()
@@ -226,5 +226,118 @@ func TestTrustedExecutionSourceNeverFallsBackOnCurrentFailureOrRetainedUnknown(t
 	}
 	if err := f.r.ValidateRuntimeEnhancementExecutionSource(ctx, original); !errors.Is(err, context.Canceled) {
 		t.Fatal("retained source ignored late cancellation", err)
+	}
+}
+
+func TestExecutionSourceConcurrentReadsStillFenceReplacement(t *testing.T) {
+	f, ref := executionSourceFixture(t)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	f.r.port.ExecutionSourceValidate = func(ctx context.Context, actual appservice.RuntimeEnhancementExecutionSourceReference) error {
+		if actual != ref {
+			return appservice.ErrRuntimeCatalogSource
+		}
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	result := make(chan error, 2)
+	for range 2 {
+		go func() { result <- f.r.ValidateRuntimeEnhancementExecutionSource(ctx, ref) }()
+		select {
+		case <-entered:
+		case err := <-result:
+			t.Fatal("non-mutating validation serialized or skipped", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if f.r.mu.TryLock() {
+		f.r.mu.Unlock()
+		t.Fatal("capture writer crossed a live native read")
+	}
+	unblock()
+	for range 2 {
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.r.mu.Lock()
+	f.r.enhancementCapture.CaptureID += "-replaced"
+	f.r.mu.Unlock()
+	if err := f.r.ValidateRuntimeEnhancementExecutionSource(ctx, ref); !errors.Is(err, appservice.ErrRuntimeCatalogSource) {
+		t.Fatal("source accepted after replacement", err)
+	}
+}
+
+func TestCatalogReadsDoNotExcludeSamePublicationExecution(t *testing.T) {
+	for _, name := range []string{"parent", "child", "choices", "validate-parent", "validate-child", "binding"} {
+		t.Run(name, func(t *testing.T) {
+			f, ref := executionSourceFixture(t)
+			child := cloneEnhancementCapture(*f.r.enhancementCapture)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			start, release := make(chan struct{}), make(chan struct{})
+			f.r.port.ExecutionSourceValidate = func(ctx context.Context, actual appservice.RuntimeEnhancementExecutionSourceReference) error {
+				if actual != ref {
+					return appservice.ErrRuntimeCatalogSource
+				}
+				close(start)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			verified := make(chan error, 1)
+			go func() { verified <- f.r.ValidateRuntimeEnhancementExecutionSource(ctx, ref) }()
+			select {
+			case <-start:
+			case <-ctx.Done():
+				t.Fatal("reader did not enter")
+			}
+			done := make(chan error, 1)
+			go func() {
+				var err error
+				switch name {
+				case "parent":
+					_, err = f.r.ReadRuntimeRouteCatalog(ctx)
+				case "child":
+					_, err = f.read()
+				case "choices":
+					_, err = f.r.ReadRuntimeEnhancementChoicesCapture(ctx, ref.CatalogCaptureID, ref.Publication)
+				case "validate-parent":
+					err = f.r.ValidateRuntimeRouteCatalog(ctx, ref.CatalogCaptureID, ref.Publication)
+				case "validate-child":
+					err = f.r.ValidateRuntimeEnhancementCapture(ctx, ref.CaptureID, ref.CatalogCaptureID, ref.Publication)
+				case "binding":
+					err = f.r.ValidateRuntimeEnhancementCaptureBinding(ctx, child)
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				close(release)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(200 * time.Millisecond):
+				close(release)
+				<-done
+				t.Error("non-mutating request queued for exclusive access to the identical publication")
+			}
+			if err := <-verified; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -8,8 +8,8 @@ import (
 // Called only by the trusted in-process Core catalog reader. This bounded
 // control-lane inspection neither dials nor changes the original rules.
 func ReadRuntimePersistentRepairBinding(captureID, profileID, configurationRevision string) (string, error) {
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	session := currentRouteAuthorityRead
 	if session == nil || session.header.CaptureID != captureID || !session.currentLocked() {
 		return "", errRouteAuthorityReadStale
@@ -28,8 +28,8 @@ func ReadRuntimePersistentRepairBinding(captureID, profileID, configurationRevis
 // Full definitions are read once for a new Core issuance, independently from
 // the lightweight content check used before a cached plan can be returned.
 func ReadRuntimePersistentRepairInspectionJSON(captureID, profileID, configurationRevision string) (string, error) {
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	session := currentRouteAuthorityRead
 	if session == nil || session.header.CaptureID != captureID || !session.currentLocked() {
 		return "", errRouteAuthorityReadStale

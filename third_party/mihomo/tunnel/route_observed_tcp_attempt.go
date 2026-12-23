@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -148,10 +147,15 @@ func (a *RouteObservedTCPAttempt) NativeChainMetadata() RouteScopedNativeChainMe
 func (a *RouteObservedTCPAttempt) NativeChainCurrent() bool {
 	if a == nil || !a.settled.Load() || a.traceUnavailable.Load() || len(a.trace) == 0 || a.trace[0].proxy != a.root ||
 		a.trace[len(a.trace)-1].group != nil || len(a.edges) != len(a.trace)-1 || !a.NativeSourceCurrent() ||
-		a.facts.ReturnedConnection && !slices.Equal(a.facts.AdapterChain, a.NativeChainMetadata().AdapterChain) {
+		a.facts.ReturnedConnection && len(a.facts.AdapterChain) != len(a.trace) {
 		return false
 	}
-	for _, retained := range a.trace {
+	// The immutable receipt is leaf first. Compare the retained trace
+	// directly without constructing public metadata or copying generations.
+	for i, retained := range a.trace {
+		if a.facts.ReturnedConnection && a.facts.AdapterChain[len(a.trace)-1-i] != retained.node.Name {
+			return false
+		}
 		if retained.proxy.Adapter() != retained.adapter || routeNativeGroupAnchor(retained.adapter) != retained.anchor {
 			return false
 		}
@@ -163,7 +167,7 @@ func (a *RouteObservedTCPAttempt) NativeChainCurrent() bool {
 			if !scopedSmallGroup(retained.proxy) {
 				return false
 			}
-			current, err := retained.adapter.(C.RouteNativeGroupInspector).RouteNativeGroupInspection()
+			current, err := retained.adapter.(C.RouteNativeGroupInspector).ReinspectRouteNativeGroup(retained.group)
 			if err != nil || !sameObservedGroupSource(current, *retained.group) {
 				return false
 			}
@@ -245,7 +249,7 @@ func (a *RouteObservedTCPAttempt) NativeSourceCurrent() (current bool) {
 		if !scopedSmallGroup(a.root) {
 			return false
 		}
-		current, err := a.adapter.(C.RouteNativeGroupInspector).RouteNativeGroupInspection()
+		current, err := a.adapter.(C.RouteNativeGroupInspector).ReinspectRouteNativeGroup(a.group)
 		if err != nil || !sameObservedGroupSource(current, *a.group) {
 			return false
 		}
@@ -254,12 +258,31 @@ func (a *RouteObservedTCPAttempt) NativeSourceCurrent() (current bool) {
 }
 
 func (a *RouteObservedTCPAttempt) NativeCurrent() bool {
-	return a != nil && a.match != nil && a.match.settledTCP.Load() == a && a.match.NativeCurrent() && a.NativeSourceCurrent()
+	return a != nil && a.match.liveAttempt(a) && a.NativeSourceCurrent() && a.match.liveAttempt(a)
+}
+
+// SettledTCPChainCurrent joins the exact observation and terminal attempt,
+// including the live 30s window. NativeChainCurrent already reads the actual
+// root, rule and every edge. Re-reading them separately here would traverse
+// the same native objects several times for a single authorization check.
+func (m *RouteObservedTargetMatch) SettledTCPChainCurrent(a *RouteObservedTCPAttempt) bool {
+	return m.liveAttempt(a) && a.NativeChainCurrent() && m.liveAttempt(a)
+}
+
+func (m *RouteObservedTargetMatch) liveAttempt(a *RouteObservedTCPAttempt) bool {
+	return m != nil && a != nil && a.match == m && m.settledTCP.Load() == a && m.observationLive()
+}
+
+func (m *RouteObservedTargetMatch) observationLive() bool {
+	if m == nil || m.retired.Load() {
+		return false
+	}
+	now := time.Now()
+	return now.UnixMilli() >= m.observed.UnixMilli() && now.Before(m.observed.Add(30*time.Second))
 }
 
 func (m *RouteObservedTargetMatch) NativeCurrent() bool {
-	return m != nil && !m.retired.Load() && time.Now().UnixMilli() >= m.observed.UnixMilli() &&
-		time.Now().Before(m.observed.Add(30*time.Second)) && m.nativeSourceCurrent()
+	return m.observationLive() && m.nativeSourceCurrent()
 }
 
 func (m *RouteObservedTargetMatch) nativeSourceCurrent() bool {

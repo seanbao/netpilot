@@ -52,7 +52,7 @@ func TestScopedSelectionDiagnosticUsesOriginalNonretiringBusyFence(t *testing.T)
 	ordinaryStarted := time.Now()
 	plain := session.Current()
 	reason := ""
-	diagnostic := session.currentWithReason(nil, &reason)
+	diagnostic := session.currentWithReason(&reason)
 	ordinaryElapsed := time.Since(ordinaryStarted)
 	ordinaryRetired, ordinaryAfter := session.retired.Load(), session.lastUnixMS.Load()
 	// A selector owns one existing validation budget, rather than changing the

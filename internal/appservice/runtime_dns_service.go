@@ -26,12 +26,16 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 		events[i] = entry.Event
 	}
 	store := s.stateStore()
-	store.mu.Lock()
+	if err := store.mu.lockContext(ctx); err != nil {
+		return RuntimeDNSReportResult{}, err
+	}
 	defer store.mu.Unlock()
 	if req.NowUnixMS < store.runtimeDNSClockUnixMS {
 		return RuntimeDNSReportResult{}, dnsevidence.ErrClock
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ReportScope.ProfileID, req.NowUnixMS)
+	// This is a historical report. Its receipt needs the committed revision,
+	// not an assembled copy of every live connection, metric and route.
+	_, config, err := committedConfigBaseLocked(store, req.ReportScope.ProfileID)
 	if err != nil {
 		return RuntimeDNSReportResult{}, err
 	}
@@ -53,7 +57,7 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 		return RuntimeDNSReportResult{}, err
 	}
 	store.runtimeDNSClockUnixMS = req.NowUnixMS
-	result := RuntimeDNSReportResult{SourceStateVersion: config.StateVersion, ConfigurationRevision: config.ConfigurationRevision, AcceptedCount: applied.Accepted, DuplicateCount: applied.Duplicate, IgnoredCount: applied.Ignored, RejectedCount: applied.Rejected, Receipts: make([]RuntimeDNSEventReceipt, 0, len(req.Entries))}
+	result := RuntimeDNSReportResult{SourceStateVersion: store.versionLocked(), ConfigurationRevision: config.configurationRevision, AcceptedCount: applied.Accepted, DuplicateCount: applied.Duplicate, IgnoredCount: applied.Ignored, RejectedCount: applied.Rejected, Receipts: make([]RuntimeDNSEventReceipt, 0, len(req.Entries))}
 	for i, receipt := range applied.Receipts {
 		result.Receipts = append(result.Receipts, RuntimeDNSEventReceipt{Sequence: req.Entries[i].Sequence, OperationID: receipt.OperationID, Stage: receipt.Stage, Disposition: receipt.Disposition, ReasonCode: receipt.Reason})
 	}
@@ -99,7 +103,27 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 			previous.Buffers = previous.Buffers[:runtimeDNSBufferLimit]
 		}
 	}
-	if err := store.mutateAndSaveLocked(func() { store.state.RuntimeDNSEvidence = &previous }); err != nil {
+	// Apply detached the changed records. Only this partition is replaced.
+	// As for ordinary and scoped observations, use the original state as
+	// the rollback image without cloning profiles or reconciling unrelated
+	// grants. Keep the same synchronous SQLite boundary for every receipt.
+	if err := ctx.Err(); err != nil {
+		return RuntimeDNSReportResult{}, err
+	}
+	if err := store.ensureWritableLocked(); err != nil {
+		return RuntimeDNSReportResult{}, err
+	}
+	if store.coreState == nil {
+		validation := stateFile{Profiles: store.state.Profiles, RuntimeDNSEvidence: &previous}
+		if err := validateRuntimeDNSEvidenceState(&validation); err != nil {
+			return RuntimeDNSReportResult{}, err
+		}
+	}
+	evidence := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
+	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidence)
+	before := store.state
+	store.state.RuntimeDNSEvidence = &previous
+	if err := store.commitRuntimeEvidenceLocked(before); err != nil {
 		return RuntimeDNSReportResult{}, err
 	}
 	result.SourceStateVersion = store.versionLocked()

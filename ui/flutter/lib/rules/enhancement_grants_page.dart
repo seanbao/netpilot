@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, setEquals;
 import 'package:flutter/material.dart';
 import 'package:fixnum/fixnum.dart';
 import '../app/netpilot_theme.dart';
@@ -54,6 +55,7 @@ const _knownGrantTechnicalFieldPaths = <String>{
   'preview_enhancement_grant.review.clock',
   'preview_enhancement_grant.review.configuration',
   'preview_enhancement_grant.review.group_binding',
+  'preview_enhancement_grant.review.background_scope',
   'preview_enhancement_grant.review.imported_pending',
   'preview_enhancement_grant.review.lease.capture_binding_validation_declined',
   'preview_enhancement_grant.review.lease.capture_validation_declined',
@@ -440,6 +442,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   bool get _directOrigin =>
       !_hasOriginalGroup &&
       _originalRule?.adapterKind.toLowerCase() == 'direct';
+  bool get _directMatch {
+    final rule = _originalRule;
+    return _selectedTarget == null &&
+        _selectedRule != null &&
+        rule != null &&
+        rule.ruleSpace == 'main' &&
+        rule.kind.toUpperCase() == 'MATCH' &&
+        rule.value.isEmpty &&
+        rule.originalAdapter == 'DIRECT';
+  }
+
   bool get _allowsTls =>
       (_selectedTarget == null || _selectedTarget!.target.protocol == 'tcp') &&
       !(_originalRule?.kind.toUpperCase() == 'NETWORK' &&
@@ -454,20 +467,49 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         groups.sourceStateVersion != _choices?.sourceStateVersion) {
       return const [];
     }
-    return groups.groups.where(_eligibleProxyBackup);
+    return groups.groups
+        .where(_directMatch ? _eligibleMatchBackup : _eligibleProxyBackup);
   }
 
   pb.EnhancementGrantGroupChoice? get _quickBackup {
     final candidates = _eligibleBackups;
+    if (_directMatch) {
+      // The catalog order is not a user preference. Never expand a
+      // multi-group or unconfirmed draft into an implicit backup choice.
+      final selected = _otherGroups.singleOrNull;
+      if (selected != null) {
+        return candidates.where((g) => g.name == selected).singleOrNull;
+      }
+      return _otherGroups.isEmpty && _draftOtherGroups.isEmpty
+          ? candidates.singleOrNull
+          : null;
+    }
     return _preferredGroup(candidates) ?? candidates.firstOrNull;
   }
 
   bool get _fastestAvailable =>
-      _hasScope && (!_directOrigin || _quickBackup != null);
+      _hasScope && (!_directOrigin || _eligibleBackups.isNotEmpty);
   bool get _missingDirectBackup =>
       _directOrigin &&
       _directToProxy &&
       !_eligibleBackups.any((g) => _otherGroups.contains(g.name));
+
+  bool get _backgroundScope =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      _hasScope &&
+      _allowsTls &&
+      (_selectedTarget == null || _selectedTarget!.target.kind == 'domain') &&
+      (_selectedGroup != null ||
+          (_originalRule?.kind.toUpperCase() == 'MATCH' &&
+              _originalRule?.ruleSpace == 'main' &&
+              (_hasOriginalGroup || _directOrigin)));
+
+  bool get _backgroundPair =>
+      _backgroundScope &&
+      (_directOrigin
+          ? _directToProxy && !_missingDirectBackup && _otherGroups.length == 1
+          : _proxyToDirect);
 
   pb.EnhancementGrantPermissionIntent get _permissionIntent =>
       pb.EnhancementGrantPermissionIntent(
@@ -475,21 +517,24 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           directToProxy: _directToProxy && !_missingDirectBackup,
           proxyToDirect: _proxyToDirect,
           otherGroupNames: _otherGroups.toList()..sort(),
-          activeProbe: _activeProbe,
+          activeProbe: _activeProbe && _backgroundPair,
+          backgroundHandshake: _activeProbe && _backgroundPair ? true : null,
           hedge: _hedge);
 
   bool get _fastestAllowsRace {
     if (!_hasScope || !_allowsTls) return false;
-    if (_directOrigin) return _quickBackup != null;
+    if (_directOrigin) return _eligibleBackups.isNotEmpty;
     final group = _selectedGroup ?? _originalRule?.originalAdapter;
     final original = _groups?.groups.where((g) => g.name == group).singleOrNull;
     return !_hasOriginalGroup || original?.effectiveMemberCount != 0;
   }
 
-  pb.EnhancementGrantPermissionIntent? _presetIntent(_GrantPreset preset) {
+  pb.EnhancementGrantPermissionIntent? _presetIntent(_GrantPreset preset,
+      {pb.EnhancementGrantGroupChoice? chosen}) {
     final fastest = preset == _GrantPreset.fastest;
     if (fastest && !_fastestAvailable) return null;
-    final backup = fastest ? _quickBackup : null;
+    final backup = fastest ? (chosen ?? _quickBackup) : null;
+    if (fastest && _directOrigin && backup == null) return null;
     return pb.EnhancementGrantPermissionIntent(
       withinOriginalGroup: _hasOriginalGroup,
       directToProxy: backup != null,
@@ -1061,7 +1106,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       if (widget.ordinaryTraffic) {
         _ordinaryCatalogRead = false;
         _desired = null;
-        _directToProxy = _proxyToDirect = false;
+        _directToProxy = _proxyToDirect = _hedge = false;
         _otherGroups.clear();
       }
       // A failed source refresh must not leave the previous review actionable.
@@ -1134,7 +1179,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       : pb.EnhancementGrantChoiceKind
                           .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
               offset: offset ?? 0,
-              limit: 32,
+              limit: _pageSize,
               target: _targets && widget.initialTarget != null
                   ? enhancementCacheTarget(widget.initialTarget!)
                   : null,
@@ -1350,12 +1395,47 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   void _changePermission(VoidCallback change) {
     setState(() {
       change();
+      if (!_backgroundPair) _activeProbe = false;
       _retireEditedReview();
     });
     _scheduleDeadline();
   }
 
-  void _selectPreset(_GrantPreset preset, {bool preview = false}) {
+  Future<void> _chooseBackup({required bool preview}) async {
+    final options = _eligibleBackups.toList(growable: false);
+    final names = {
+      for (final row in options) row.name: row.effectiveMemberCount
+    };
+    if (options.isEmpty || names.length != options.length) return;
+    final revision = _draftRevision;
+    final epoch = _readEpoch;
+    final authority = _authorityRevision;
+    final groups = _groups;
+    final choice = await _pickOrdinaryBackup(context,
+        groups: names.keys.toList(growable: false),
+        selected: _quickBackup?.name,
+        memberCounts: names);
+    if (!mounted ||
+        !_current ||
+        _busy ||
+        choice?.group == null ||
+        _draftRevision != revision ||
+        _readEpoch != epoch ||
+        authority != _authorityRevision ||
+        !_sourceCurrent ||
+        _snapshotStale ||
+        !identical(_groups, groups) ||
+        !_directMatch) {
+      return;
+    }
+    final picked =
+        _eligibleBackups.where((g) => g.name == choice!.group).singleOrNull;
+    if (picked == null || !options.contains(picked)) return;
+    _selectPreset(_GrantPreset.fastest, preview: preview, chosen: picked);
+  }
+
+  void _selectPreset(_GrantPreset preset,
+      {bool preview = false, pb.EnhancementGrantGroupChoice? chosen}) {
     if (_busy || !_mayRead || !_current) return;
     if (preset == _GrantPreset.custom) {
       setState(() => _editingBoundaries = true);
@@ -1381,7 +1461,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _invalidateSnapshot();
       if (!_reviewNeedsRefresh) return;
     }
-    final intent = _presetIntent(preset);
+    if (preset == _GrantPreset.fastest &&
+        _directMatch &&
+        chosen == null &&
+        (_quickBackup == null || !preview && _eligibleBackups.length > 1)) {
+      unawaited(_chooseBackup(preview: preview));
+      return;
+    }
+    final intent = _presetIntent(preset, chosen: chosen);
     if (intent == null) return;
     setState(() {
       if (_permissionIntent != intent || _draftOtherGroups.isNotEmpty) {
@@ -1395,7 +1482,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _draftOtherGroups.clear();
       _proxyToDirect = intent.proxyToDirect;
       _directToProxy = intent.directToProxy;
-      _activeProbe = intent.activeProbe;
+      _activeProbe = intent.activeProbe && intent.backgroundHandshake;
       _hedge = intent.hedge;
     });
     _scheduleDeadline();
@@ -1415,6 +1502,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _draftOtherGroups.clear();
     }
     _clearScopeDraft();
+    // A different target or rule always needs a fresh, visible choice.
+    _activeProbe = false;
     _selectedGroup = group;
     _selectedRule = rule;
     _selectedTarget = target;
@@ -1433,6 +1522,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _directToProxy = false;
     }
     if (!_allowsTls) _hedge = false;
+    if (!_backgroundPair) _activeProbe = false;
   }
 
   void _retireEditedReview() {
@@ -1469,8 +1559,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   }
 
   pb.ReadEnhancementGrantChoicesResponse? _knownSelectedBinding(
-      pb.PreviewEnhancementGrantRequest draft) {
-    final choices = _choices;
+          pb.PreviewEnhancementGrantRequest draft) =>
+      _selectionProof(draft, _choices, _groups);
+
+  pb.ReadEnhancementGrantChoicesResponse? _selectionProof(
+      pb.PreviewEnhancementGrantRequest draft,
+      pb.ReadEnhancementGrantChoicesResponse? choices,
+      pb.ReadEnhancementGrantChoicesResponse? groups) {
     if (choices == null) return null;
     final proof = pb.ReadEnhancementGrantChoicesResponse(kind: choices.kind);
     if (draft.hasGroup()) {
@@ -1497,7 +1592,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     // Names alone cannot attest an explicitly selected other group's dynamic
     // descriptor. Keep each already-read descriptor in the same frozen proof.
     for (final name in draft.permissions.otherGroupNames) {
-      final rows = _groups?.groups.where((row) => row.name == name).toList();
+      final rows = groups?.groups.where((row) => row.name == name).toList();
       if (rows == null || rows.length != 1) return null;
       proof.groups.add(rows.single.deepCopy());
     }
@@ -1608,9 +1703,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         // Never retry Confirm, unknown transport outcomes or unchanged state.
         if (error.code != common.ErrorCode.ERROR_CODE_CONFLICT ||
             error.origin != common.ErrorOrigin.ERROR_ORIGIN_CORE ||
-            // Other-group dynamic descriptors are not rebound implicitly.
-            // Keep the selected permissions/draft and require explicit refresh.
-            request.permissions.otherGroupNames.isNotEmpty) {
+            bindingAtSend == null ||
+            (request.permissions.otherGroupNames.isNotEmpty &&
+                _otherGroupCatalog == null)) {
           rethrow;
         }
         if (_draftRevision != draftRevision ||
@@ -1664,7 +1759,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             expectedOwnerEpoch: owner.ownerEpoch,
             kind: c.kind,
             offset: offset,
-            limit: 32,
+            limit: _pageSize,
             target: targetKind && widget.initialTarget != null
                 ? enhancementCacheTarget(widget.initialTarget!)
                 : null,
@@ -1690,51 +1785,61 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             bindingAtSend != _knownSelectedBinding(request)) {
           return;
         }
-        bool sameSelection() {
-          if (request.hasGroup()) {
-            final old = c.groups
-                .where((v) => v.name == request.group.groupName)
-                .toList();
-            final next = fresh.groups
-                .where((v) => v.name == request.group.groupName)
-                .toList();
-            return old.length == 1 &&
-                next.length == 1 &&
-                old.single == next.single;
-          }
-          if (request.hasRule()) {
-            final old = c.rules
-                .where((v) => v.bindingOrdinal == request.rule.bindingOrdinal)
-                .toList();
-            final next = fresh.rules
-                .where((v) => v.bindingOrdinal == request.rule.bindingOrdinal)
-                .toList();
-            return old.length == 1 &&
-                next.length == 1 &&
-                old.single == next.single;
-          }
-          final old = c.targets
-              .where((v) =>
-                  v.observationRef == request.target.observationRef &&
-                  v.target == request.target.target)
-              .toList();
-          final next = fresh.targets
-              .where((v) =>
-                  v.observationRef == request.target.observationRef &&
-                  v.target == request.target.target)
-              .toList();
-          return old.length == 1 &&
-              next.length == 1 &&
-              old.single == next.single &&
-              old.single.validUntilUnixMs.toInt() > _nowMs;
+        // A telemetry generation may change while the picker is open.
+        // Re-read the original rule and the exact selected backup descriptors
+        // at the SAME new generation before the sole read-only retry. Never
+        // infer that a name, code or group count is proof of identity.
+        final needsGroups = request.permissions.otherGroupNames.isNotEmpty;
+        final refreshedGroups = needsGroups
+            ? await _loadGrantGroups(
+                refreshRequest,
+                fresh,
+                _dailyRules,
+                () =>
+                    currentPreview() &&
+                    _sourceCurrent &&
+                    _draftRevision == draftRevision)
+            : request.hasGroup()
+                ? fresh
+                : null;
+        if (!currentPreview() ||
+            _draftRevision != draftRevision ||
+            _choices == null ||
+            !_sameDraftInputs(request, _previewDraft(_choices!)) ||
+            bindingAtSend != _knownSelectedBinding(request)) {
+          return;
         }
-
+        if (needsGroups &&
+            (refreshedGroups == null ||
+                refreshedGroups.kind !=
+                    pb.EnhancementGrantChoiceKind
+                        .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP ||
+                refreshedGroups.profileId != fresh.profileId ||
+                refreshedGroups.sourceStateVersion !=
+                    fresh.sourceStateVersion ||
+                refreshedGroups.configurationRevision !=
+                    fresh.configurationRevision ||
+                refreshedGroups.catalogIdentitySha256 !=
+                    fresh.catalogIdentitySha256)) {
+          rethrow;
+        }
+        final sameBinding =
+            _selectionProof(request, fresh, refreshedGroups) == bindingAtSend;
+        // A changed group must remain visibly pending for explicit review.
+        if (needsGroups && !sameBinding) rethrow;
         if (!_sourceCurrent ||
             _snapshotStale ||
             _deadlineElapsed ||
             _authorityRevision != originalAuthorityRevision ||
+            fresh.profileId != c.profileId ||
+            fresh.kind != c.kind ||
+            fresh.configurationRevision != c.configurationRevision ||
+            fresh.sourceStateVersion != refreshRequest.expectedStateVersion ||
             fresh.catalogIdentitySha256 != c.catalogIdentitySha256 ||
-            !sameSelection()) {
+            !sameBinding ||
+            (request.hasTarget() &&
+                bindingAtSend.targets.single.validUntilUnixMs.toInt() <=
+                    _nowMs)) {
           _invalidateSnapshot();
           return;
         }
@@ -1745,6 +1850,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         final refreshed = fresh.deepCopy()..freeze();
         setState(() {
           _choices = refreshed;
+          if (refreshedGroups != null) {
+            _groups = refreshedGroups.deepCopy()..freeze();
+          }
           _tunnel = source.tunnel;
           _lastSourceReadUnixMs = sourceReadUnixMs;
         });
@@ -1765,11 +1873,20 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           reviewedBinding != _knownSelectedBinding(reviewedRequest)) {
         return;
       }
+      if (review.permissions.backgroundHandshake !=
+              reviewedRequest.permissions.backgroundHandshake ||
+          review.permissions.activeProbe !=
+              reviewedRequest.permissions.activeProbe) {
+        _invalidateSnapshot();
+        return;
+      }
       if (widget.ordinaryTraffic) {
         final rule = _ordinaryChoice(_choices);
         if (rule == null ||
             !review.scope.hasRule() ||
             !ordinaryBindingMatches(review.scope.rule, rule) ||
+            !review.permissions.hasHedge() ||
+            review.permissions.hedge != reviewedRequest.permissions.hedge ||
             review.collectionRevision != _desired?.collectionRevision) {
           _invalidateSnapshot();
           return;
@@ -1905,6 +2022,20 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 final pendingSnapshot = widget.operations.snapshot;
                 final until = _grantClock(review.validUntilUnixMs.toInt());
                 final readAtText = _grantClock(displayed.readAtUnixMs);
+                final viewport = MediaQuery.sizeOf(context);
+                final shortScreen = viewport.height <= 480;
+                final session = widget.connectionControlsBuilder?.call(context,
+                    localOperationInProgress: _busy, compact: true);
+                final inlineSession =
+                    session != null && shortScreen && viewport.width >= 560;
+                final close = IconButton(
+                  key: const Key('grant-review-close'),
+                  tooltip: s('返回编辑', 'Return to editing'),
+                  onPressed: !_busy || refreshing
+                      ? () => Navigator.pop(sheetContext)
+                      : null,
+                  icon: const Icon(Icons.close),
+                );
                 return PopScope(
                     canPop: !_busy || refreshing,
                     onPopInvokedWithResult: (popped, _) {
@@ -1921,26 +2052,25 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       }
                     },
                     child: SizedBox(
-                        height: MediaQuery.sizeOf(context).height * .88,
+                        height: viewport.height * (shortScreen ? .98 : .88),
                         child: Column(children: [
-                          if (widget.connectionControlsBuilder
-                              case final controls?)
-                            controls(context,
-                                localOperationInProgress: _busy, compact: true),
+                          if (session != null && !inlineSession) session,
                           ExperienceSheetHeader(
                             icon: Icons.verified_user_outlined,
                             title: Text(
-                              s('审阅并保存授权', 'Review and save permission'),
+                              shortScreen
+                                  ? s('授权预览', 'Review')
+                                  : s('审阅并保存授权', 'Review and save permission'),
                               key: const Key('grant-review-sheet'),
                             ),
-                            trailing: IconButton(
-                              key: const Key('grant-review-close'),
-                              tooltip: s('返回编辑', 'Return to editing'),
-                              onPressed: !_busy || refreshing
-                                  ? () => Navigator.pop(sheetContext)
-                                  : null,
-                              icon: const Icon(Icons.close),
-                            ),
+                            trailing: inlineSession
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                        SizedBox(width: 320, child: session),
+                                        close,
+                                      ])
+                                : close,
                           ),
                           Expanded(
                               child: SingleChildScrollView(
@@ -2074,8 +2204,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                       ? () =>
                                                           _confirmReview(review)
                                                       : null,
-                                                  child: Text(s('确认并保存授权',
-                                                      'Confirm and save permission')))),
+                                                  child: Text(
+                                                      review.permissions
+                                                              .backgroundHandshake
+                                                          ? s('保存并允许后台比较',
+                                                              'Allow checks and save')
+                                                          : s('确认并保存授权',
+                                                              'Confirm and save permission'),
+                                                      textAlign:
+                                                          TextAlign.center))),
                                         if (_outcomeSucceeded &&
                                             !_busy &&
                                             !_pending)
@@ -2277,6 +2414,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final unchanged =
         s('本次未保存或更改授权。', 'This did not save or change permission.');
     if (error is NetPilotControlV1Exception) {
+      if (preview &&
+          error.fieldViolations.containsKey(
+              'preview_enhancement_grant.review.background_scope')) {
+        return s('后台比较只适用于默认规则 MATCH。请选择这条规则或关闭后台比较后重试。',
+            'Background comparison requires the default MATCH rule. Choose that rule or turn off background comparison and try again.');
+      }
       final guidance = switch (error.code) {
         common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION => s(
             '当前连接的规则来源尚未确认。请确认已连接此配置，再刷新并重新选择范围。',
@@ -2761,7 +2904,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     );
   }
 
-  Widget _savedSlot(pb.EnhancementGrantSlot slot, {required bool enabled}) {
+  String _groupAfterRevoke(String name) => context.appLanguage == AppLanguage.zh
+      ? '撤销这条规则后，「$name」的组授权仍保留，新连接仍可能自动选路。'
+      : 'The “$name” group permission will remain. New connections may still use smart routing after you revoke this rule.';
+
+  Widget _savedSlot(pb.EnhancementGrantSlot slot,
+      {required bool enabled, bool groupRemains = false}) {
     final zh = context.t.isZh;
     String s(String cn, String en) => zh ? cn : en;
     final (state, tone) = switch (slot.desiredState) {
@@ -2777,12 +2925,23 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     };
     final scope = slot.record.scope;
     final permissions = slot.record.permissions;
+    final matchBackup = reviewedMatchBackup(scope, permissions);
     final permissionFlags = [
       (s('原组内', 'Within original group'), permissions.withinOriginalGroup),
-      (s('跨组', 'Across groups'), permissions.otherGroups.isNotEmpty),
+      (
+        matchBackup == null
+            ? s('跨组', 'Across groups')
+            : s('备用组内优选', 'Backup group selection'),
+        permissions.otherGroups.isNotEmpty
+      ),
       (s('直连→代理', 'Direct → proxy'), permissions.directToProxy),
       (s('代理→直连', 'Proxy → direct'), permissions.proxyToDirect),
-      (s('主动探测', 'Active probes'), permissions.activeProbe),
+      (
+        permissions.activeProbe && !permissions.backgroundHandshake
+            ? s('旧探测许可未启用', 'Legacy probe permission is inactive')
+            : s('后台比较线路', 'Background comparison'),
+        permissions.backgroundHandshake
+      ),
       (s('并发回退', 'Hedging'), permissions.hedge),
     ];
     final theme = Theme.of(context);
@@ -2861,7 +3020,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               for (final (label, allowed) in permissionFlags)
                 Text(
                     '$label · ${allowed ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-              if (permissions.otherGroups.isNotEmpty)
+              if (matchBackup != null)
+                Text(s('直连与「$matchBackup」的所有可用节点',
+                    'DIRECT and all eligible nodes in $matchBackup'))
+              else if (permissions.otherGroups.isNotEmpty)
                 Text(permissions.otherGroups
                     .map((group) => group.name)
                     .join(', ')),
@@ -2879,6 +3041,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _contextCallout(Text(s(
                 '本机待审阅记录不会执行。审阅相同范围前，先明确结束此配置的待审阅状态，再从当前配置重新选择并预览。保留撤销历史，来源配置的授权不受影响。',
                 'This local pending-review record does not execute. Before reviewing the same scope, explicitly end its pending review for this configuration, then select and preview from the current configuration. Revocation history is retained; source-configuration permissions are unaffected.'))),
+          if (groupRemains)
+            Text(_groupAfterRevoke(scope.rule.originalAdapter),
+                key: ValueKey(('grant-group-remains', slot.record.recordId)),
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant, height: 1.5)),
           if (slot.desiredState != 'revoked')
             Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -2965,13 +3132,19 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               key: const Key('grant-active-probe'),
-              value: _activeProbe,
-              onChanged: enabled
+              value: _activeProbe && _backgroundPair,
+              onChanged: enabled && _backgroundPair
                   ? (v) => _changePermission(() => _activeProbe = v ?? false)
                   : null,
-              title: Text(s('允许主动探测', 'Allow active probing')),
-              subtitle: Text(s('当前版本保存这项许可。自动选路通过实际连接学习。',
-                  'This version saves this permission. Automatic routing learns from actual connections.'))),
+              title: Text(s('后台比较线路', 'Compare paths in the background')),
+              subtitle: Text(!_backgroundScope
+                  ? s('仅支持 Android 上命中默认规则 MATCH 的 TLS 连接。',
+                      'Only for TLS connections using the default MATCH rule on Android.')
+                  : !_backgroundPair
+                      ? s('先允许在直连与代理之间切换。',
+                          'Allow switching between DIRECT and a proxy first.')
+                      : s('仅比较响应慢的 MATCH 目标，可能查询 DNS。目标可见直连 IP。',
+                          'Only for repeated delays on MATCH. May query DNS and expose your direct IP.'))),
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               key: const Key('grant-hedge'),
@@ -3003,8 +3176,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ExpansionTile(
               key: const PageStorageKey<String>('grant-other-groups'),
               title: Text(s('单独允许使用其他组', 'Separately allow other groups')),
-              subtitle: Text(s('不勾选就不允许跨组；组列表不是权限',
-                  'Unchecked groups are not permitted; a group list is not permission')),
+              subtitle: Text(_directMatch
+                  ? s('选一个备用组并允许直连转代理，即可比较该组所有可用节点。选多个组时仅尝试各组当前出口。',
+                      'Allow DIRECT to use a proxy and select one group to compare all eligible nodes. With multiple groups, only their current exits are used.')
+                  : s('仅允许使用勾选的组。', 'Only checked groups are allowed.')),
               children: [
                 for (final group
                     in _groups?.groups ?? <pb.EnhancementGrantGroupChoice>[])
@@ -3090,11 +3265,73 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           ? s('先选一条规则', 'Choose a rule first.')
           : s('先选一个策略组', 'Choose a proxy group first.');
     }
-    if (!_hasPermission) return s('至少允许一项行为', 'Allow at least one action.');
+    if (!_hasPermission) {
+      if (_desired?.slots.any((slot) => slot.desiredState == 'active') ==
+          true) {
+        return s('如需新增或修改授权，请选择允许的操作。',
+            'Choose actions to add or edit a permission.');
+      }
+      return s('至少允许一项行为', 'Allow at least one action.');
+    }
     if (_missingDirectBackup) {
       return s('请选择可用的备用代理组', 'Choose an eligible backup proxy group.');
     }
     return null;
+  }
+
+  static const _pageSize = 32;
+
+  // MATCH is commonly at the end of the actual rule list. Jump only to
+  // a page. Its contents still come from Core and require explicit selection.
+  Widget _rulePageControls(
+      pb.ReadEnhancementGrantChoicesResponse choices, bool enabled) {
+    final count = choices.totalChoices;
+    final offset = _choicePageOffset(choices);
+    if (count <= _pageSize ||
+        choices.rules.isEmpty ||
+        offset < 0 ||
+        offset >= count) {
+      return const SizedBox.shrink();
+    }
+    final zh = context.t.isZh;
+    final last = (count - 1) ~/ _pageSize * _pageSize;
+    final end = offset + choices.rules.length;
+    final labels = MaterialLocalizations.of(context);
+    Widget jump(IconData icon, String tooltip, String key, int position) =>
+        IconButton(
+            key: Key('grant-rule-$key'),
+            tooltip: tooltip,
+            icon: Icon(icon, size: 20),
+            onPressed: enabled &&
+                    position >= 0 &&
+                    position < count &&
+                    position != offset
+                ? () => _load(offset: position)
+                : null);
+    return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Expanded(
+              child: Text(
+                  zh
+                      ? '规则 ${offset + 1}–$end / $count'
+                      : 'Rules ${offset + 1}–$end of $count',
+                  style: Theme.of(context).textTheme.bodyMedium)),
+          if (offset > _pageSize)
+            jump(Icons.first_page_rounded, labels.firstPageTooltip, 'first', 0),
+          if (offset > 0)
+            jump(Icons.chevron_left_rounded, labels.previousPageTooltip,
+                'previous', offset - _pageSize),
+          if (end < last)
+            jump(Icons.chevron_right_rounded, labels.nextPageTooltip, 'next',
+                end),
+          if (offset < last)
+            TextButton.icon(
+                key: const Key('grant-rule-last'),
+                onPressed: enabled ? () => _load(offset: last) : null,
+                icon: const Icon(Icons.last_page_rounded, size: 20),
+                label: Text(zh ? '末页' : 'Last page')),
+        ]));
   }
 
   Widget _emptyScope(IconData icon, String message) {
@@ -3124,6 +3361,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final savedSlots = exactTarget == null
         ? allSlots
         : allSlots.where(_isExactSavedSlot).toList();
+    final savedScopes = {
+      for (final slot in savedSlots)
+        if (slot.desiredState == 'active') slot.record.scope.whichScope(),
+    };
+    final rulesWithGroup =
+        savedScopes.contains(pb.EnhancementGrantScope_Scope.group) &&
+                savedScopes.contains(pb.EnhancementGrantScope_Scope.rule)
+            ? rulesWithSavedGroup(_desired!, _nowMs)
+            : const <String>{};
     final targetChoices = _targetChoices(_choices).toList();
     final enabled = !_busy && _mayRead && widget.isCurrent();
     final mutationEnabled = enabled && _mayReview;
@@ -3248,6 +3494,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                   ? () => setState(() => _showGroupChoices = true)
                   : null,
             )),
+      if (exactTarget == null && _rules && _choices != null)
+        _rulePageControls(_choices!, enabled),
       if (exactTarget == null && _rules)
         RadioGroup<int>(
             groupValue: _selectedRule,
@@ -3332,7 +3580,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           hasOriginalGroup: _hasOriginalGroup,
           fastestAvailable: _fastestAvailable,
           directOrigin: _directOrigin,
+          directMatch: _directMatch,
           backup: _quickBackup?.name,
+          memberCount: _quickBackup?.effectiveMemberCount,
           allowsRace: _fastestAllowsRace,
           onSelect: _selectPreset,
         ),
@@ -3431,13 +3681,46 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                             ],
                           ),
                         )
-                      else ...[_contextOverview(exactTarget), savedHeading],
+                      else ...[
+                        _contextOverview(exactTarget),
+                        savedHeading,
+                        if (savedScopes.length > 1)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.layers_outlined,
+                                    size: 18,
+                                    color: NetPilotTheme.selectedRoute),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                    child: Text(
+                                  savedScopes.contains(
+                                          pb.EnhancementGrantScope_Scope.target)
+                                      ? s('同时命中时，目标优先，其次是规则和策略组。权限不叠加。',
+                                          'Target first, then rule, then group. Permissions do not combine.')
+                                      : s('同时命中时，规则优先于策略组，权限不叠加。',
+                                          'A matching rule takes priority over its group. Permissions do not combine.'),
+                                  key: const Key('grant-scope-priority'),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                      height: 1.5,
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant),
+                                )),
+                              ],
+                            ),
+                          ),
+                      ],
                     ]),
                 if (!compactHistory) ...[
                   for (final slot in savedSlots)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: _savedSlot(slot, enabled: mutationEnabled),
+                      child: _savedSlot(slot,
+                          enabled: mutationEnabled,
+                          groupRemains:
+                              rulesWithGroup.contains(slot.record.recordId)),
                     ),
                   if (manageAll != null) manageAll,
                 ],

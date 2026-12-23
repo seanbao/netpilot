@@ -19,6 +19,98 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets(
+      'offline startup timeout explains recovery and clears on the next status',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var diagnostics = 0;
+    for (final (size, scale, language) in const [
+      (Size(360, 538), 1.0, AppLanguage.zh),
+      (Size(814, 694), 1.0, AppLanguage.en),
+      (Size(1120, 472), 1.0, AppLanguage.zh),
+      (Size(320, 534), 1.6, AppLanguage.en),
+    ]) {
+      tester.view.physicalSize = size;
+      final t = AppStrings(language);
+      final status = networkStartFailureFixture();
+      await tester.pumpWidget(_app(
+          _home(
+              connectionInHeader: true,
+              status: status,
+              onOpenDiagnostics: () => diagnostics++),
+          language: language,
+          textScale: scale));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Android'), findsOneWidget);
+      final advice = tester.widget<Text>(find.textContaining('Android')).data!;
+      expect(advice.contains('\n'), size.width < 620 || scale > 1.3);
+      expect(find.textContaining('private host detail'), findsNothing);
+      expect(find.text('导入其他配置'), findsNothing);
+      final diagnostic = find.widgetWithText(TextButton, t.diagnostics);
+      await tester.ensureVisible(diagnostic);
+      await tester.pumpAndSettle();
+      await tester.tap(diagnostic);
+      expect(tester.takeException(), isNull);
+    }
+    expect(diagnostics, 4);
+    for (final page in [
+      _home(
+          connectionInHeader: true,
+          status: networkStartFailureFixture(),
+          startInProgress: true),
+      _home(
+          connectionInHeader: true,
+          status: networkStartFailureFixture(),
+          statusReadUnconfirmed: true),
+      _home(connectionInHeader: true),
+    ]) {
+      await tester.pumpWidget(_app(page));
+      await tester.pumpAndSettle();
+      expect(find.text('等待网络超时'), findsNothing);
+      expect(find.textContaining('private host detail'), findsNothing);
+    }
+    expect(find.text('VPN 未连接'), findsOneWidget);
+  });
+
+  testWidgets('unavailable providers do not prompt for VPN permission again',
+      (tester) async {
+    await tester.pumpWidget(_app(_home(
+        connectionInHeader: true,
+        introduceProfile: true,
+        status: networkStartFailureFixture(
+            metadata: const {'vpn_start_config': 'PROVIDERS_UNAVAILABLE'}))));
+    await tester.pumpAndSettle();
+    expect(find.text('配置资源未就绪'), findsOneWidget);
+    expect(find.textContaining('规则集或节点列表'), findsOneWidget);
+    expect(find.textContaining('系统的 VPN 连接请求'), findsNothing);
+    expect(find.textContaining('private host detail'), findsNothing);
+    expect(find.text('等待网络超时'), findsNothing);
+    final failed = networkStartFailureFixture(
+        metadata: const {'vpn_start_config': 'PROVIDERS_UNAVAILABLE'});
+    final original = failed.lifecycle.artifactApply.targetCoreStateVersion!;
+    await tester.pumpWidget(_app(_home(
+        connectionInHeader: true,
+        introduceProfile: true,
+        status: failed.forCatalog(CoreStateVersionView(
+            lineage: original.lineage, generation: original.generation + 1)))));
+    await tester.pumpAndSettle();
+    expect(find.text('配置资源未就绪'), findsNothing);
+    expect(find.textContaining('系统的 VPN 连接请求'), findsOneWidget);
+  });
+
+  testWidgets('first use replaces the permission hint after network timeout',
+      (tester) async {
+    await tester.pumpWidget(_app(_home(
+        connectionInHeader: true,
+        introduceProfile: true,
+        status: networkStartFailureFixture(reason: 'DNS_MISSING'))));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DNS'), findsOneWidget);
+    expect(find.textContaining('通知权限可跳过'), findsNothing);
+    expect(find.text('等待网络超时'), findsOneWidget);
+  });
+
   for (final size in const [Size(360, 538), Size(814, 694), Size(1120, 472)]) {
     testWidgets('offline welcome and first-use controls at $size',
         (tester) async {
@@ -2194,6 +2286,7 @@ Widget _home({
   Widget? trafficOverview,
   Widget? ordinaryTrafficEntry,
   VoidCallback? onOpenConnectionDetails,
+  VoidCallback? onOpenDiagnostics,
   VoidCallback? onStop,
 }) =>
     SimpleHomePage(
@@ -2227,7 +2320,7 @@ Widget _home({
       introductionRanking: introductionRanking,
       onOpenIntroducedProfileAppScope: onOpenIntroducedProfileAppScope,
       onOpenProfiles: () {},
-      onOpenDiagnostics: () {},
+      onOpenDiagnostics: onOpenDiagnostics ?? () {},
       onStart: onStart ?? () {},
       onStop: onStop ?? () {},
       onOpenSystemSettings: onOpenSystemSettings ?? () {},

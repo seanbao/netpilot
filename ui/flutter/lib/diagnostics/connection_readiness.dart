@@ -1,3 +1,4 @@
+import '../bridge/gen/netpilot/v1/common.pbenum.dart' as common;
 import '../bridge/models.dart';
 import 'tunnel_lifecycle.dart';
 
@@ -94,6 +95,78 @@ bool tunnelStopAwaitingReconciliation(
           observedAt != null &&
           observedAt >= startedAt;
   return !liveStopObserved;
+}
+
+enum StartNetworkIssue {
+  unavailable,
+  unvalidated,
+  dns,
+  blocked,
+  monitoring,
+  providers
+}
+
+extension TunnelStartObservation on TunnelStatusView {
+  // A completed start failure can leave a fully stopped tunnel. It is
+  // safe to offer the normal Start action but this is not a current
+  // verdict about connectivity, the profile or any candidate path.
+  StartNetworkIssue? get lastStartNetworkIssue {
+    // Android can keep its service alive for cleanup after the VPN stops.
+    // Only present the failure once traffic ingress is confirmed inactive.
+    final apply = lifecycle.artifactApply;
+    if (lifecycle.state != TunnelLifecycleStateView.stopped ||
+        preparingStart != null ||
+        apply.state != TunnelArtifactApplyStateView.failed ||
+        apply.recoveryRequired ||
+        runtime.ingressActive != false) {
+      return null;
+    }
+    final failure = lifecycle.failure;
+    if (failure == null ||
+        failure.origin != common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST.value ||
+        failure.code != common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION.value ||
+        failure.retryable ||
+        apply.failure != failure) {
+      return null;
+    }
+    if (failure.metadata.containsKey('vpn_start_config')) {
+      return !applyPredatesCatalog &&
+              failure.metadata['vpn_start_config'] == 'PROVIDERS_UNAVAILABLE' &&
+              !failure.metadata.containsKey('vpn_start_network')
+          ? StartNetworkIssue.providers
+          : null;
+    }
+    return switch (failure.metadata['vpn_start_network']) {
+      'UNVALIDATED' || 'NO_INTERNET' => StartNetworkIssue.unvalidated,
+      'DNS_MISSING' => StartNetworkIssue.dns,
+      'BLOCKED' || 'SUSPENDED' => StartNetworkIssue.blocked,
+      'CALLBACK_UNAVAILABLE' ||
+      'REGISTRATION_FAILED' =>
+        StartNetworkIssue.monitoring,
+      'AWAITING_NETWORK' ||
+      'AWAITING_CAPABILITIES' ||
+      'AWAITING_LINK_PROPERTIES' ||
+      'REPLACED_AWAITING_METADATA' ||
+      'LOST' ||
+      'LINK_ADDRESSES_MISSING' ||
+      'VPN_TRANSPORT' =>
+        StartNetworkIssue.unavailable,
+      _ => null,
+    };
+  }
+
+  // Only an event published with this observation describes a live start.
+  String? get currentStartStage {
+    if (lifecycle.state != TunnelLifecycleStateView.starting) return null;
+    final event = runtime.events.lastOrNull;
+    if (event == null ||
+        event.observedAt != runtime.observedAt ||
+        event.kind != TunnelRuntimeEventKindView.lifecycleChanged ||
+        event.lifecycleState != TunnelLifecycleStateView.starting) {
+      return null;
+    }
+    return event.detail;
+  }
 }
 
 enum TunnelStartButtonKind {
@@ -216,7 +289,9 @@ class TunnelActionState {
     if (isStopping) {
       return TunnelStartButtonKind.stopping;
     }
-    return TunnelStartButtonKind.startVpn;
+    return status.lastStartNetworkIssue == null
+        ? TunnelStartButtonKind.startVpn
+        : TunnelStartButtonKind.retry;
   }
 
   TunnelSecondaryButtonKind get secondaryButtonKind {

@@ -43,10 +43,10 @@ func preferTransferTrialBaseline(input RankInput, validated rankValidation, cand
 			return false
 		}
 	}
-	b := validated.healthByPath[pathIdentityOf(v.Baseline)]
-	c := validated.healthByPath[pathIdentityOf(v.Candidate)]
+	b := validated.healthByPath.get(pathIdentityOf(v.Baseline))
+	c := validated.healthByPath.get(pathIdentityOf(v.Candidate))
 	if !transferPathHasNoAvailabilityLoss(b, validated, input.NowUnixMS) || transferAvailabilityLower(b, c) ||
-		transferAvailabilityLower(b, validated.healthByPath[pathIdentityOf(candidates[0].path)]) {
+		transferAvailabilityLower(b, validated.healthByPath.get(pathIdentityOf(candidates[0].path))) {
 		return false
 	}
 	moveRankCandidateFirst(candidates, v.Baseline)

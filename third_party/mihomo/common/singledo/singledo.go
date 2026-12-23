@@ -9,11 +9,22 @@ import (
 // TryDoContext shares the real result/cache with Do. Its callback must be
 // bounded CPU-only; busy/in-flight selection never waits or launches a worker.
 func (s *Single[T]) TryDoContext(ctx context.Context, fn func() (T, error)) (v T, err error, shared, known bool) {
-	if s == nil || ctx == nil || ctx.Err() != nil || !s.mux.TryLock() {
+	if s == nil || ctx == nil || ctx.Err() != nil || !s.mux.TryRLock() {
+		return v, ctxErr(ctx), false, false
+	}
+	result := s.cached()
+	s.mux.RUnlock()
+	if result != nil {
+		return result.Val, result.Err, true, true
+	}
+	if !s.mux.TryLock() {
 		return v, ctxErr(ctx), false, false
 	}
 	defer s.mux.Unlock()
-	if result := s.result; result != nil && time.Since(result.Time) < s.wait {
+	if ctx.Err() != nil {
+		return v, ctx.Err(), false, false
+	}
+	if result := s.cached(); result != nil {
 		return result.Val, result.Err, true, true
 	}
 	if s.call != nil {
@@ -41,7 +52,7 @@ type call[T any] struct {
 }
 
 type Single[T any] struct {
-	mux    sync.Mutex
+	mux    sync.RWMutex
 	wait   time.Duration
 	call   *call[T]
 	result *Result[T]
@@ -53,11 +64,24 @@ type Result[T any] struct {
 	Time time.Time
 }
 
+// Callers hold a read or write lock. The result is immutable once published.
+func (s *Single[T]) cached() *Result[T] {
+	if r := s.result; r != nil && time.Since(r.Time) < s.wait {
+		return r
+	}
+	return nil
+}
+
 // Do single.Do likes sync.singleFlight
 func (s *Single[T]) Do(fn func() (T, error)) (v T, err error, shared bool) {
+	s.mux.RLock()
+	result := s.cached()
+	s.mux.RUnlock()
+	if result != nil {
+		return result.Val, result.Err, true
+	}
 	s.mux.Lock()
-	result := s.result
-	if result != nil && time.Since(result.Time) < s.wait {
+	if result := s.cached(); result != nil {
 		s.mux.Unlock()
 		return result.Val, result.Err, true
 	}

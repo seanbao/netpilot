@@ -40,9 +40,7 @@ func completePersistentScopedComparison(t *testing.T, f nativeScopedComparisonFi
 	t.Cleanup(func() {
 		clearInstalledPersistentTargetScopedHolder()
 		installedPersistentScopedHolder.Store(old)
-		persistentScopedUses.mu.Lock()
-		persistentScopedUses.rows = make(map[*tunnel.RouteScopedTCPFlow]*nativePersistentScopedFlow)
-		persistentScopedUses.mu.Unlock()
+		persistentScopedUses.clearForTest()
 	})
 	if begin := beginManualVerification(t, f.r); begin.Disposition != "running" {
 		t.Fatal(begin)
@@ -388,14 +386,22 @@ func persistentScopedActualHeldBodyScenario(t *testing.T, republications int) {
 	gate := make(chan struct{})
 	defer close(gate)
 	f := scopedComparisonNativeFixture(t, "tls", gate, netip.MustParseAddr("8.8.8.8"))
-	released := make(chan struct{})
+	released, abort := make(chan struct{}), make(chan struct{})
+	// On a failed review join the sender before closing the server gate.
+	// Otherwise a delayed send can panic in a subsequent test.
+	defer func() { close(abort); <-released }()
 	go func() {
 		defer close(released)
 		until := time.Now().Add(2 * time.Second)
 		for f.originCalls.Load() == 0 && time.Now().Before(until) {
-			time.Sleep(time.Millisecond)
+			select {
+			case <-abort:
+				return
+			case <-time.After(time.Millisecond):
+			}
 		}
 		select {
+		case <-abort:
 		case gate <- struct{}{}:
 		case <-time.After(time.Second):
 		}

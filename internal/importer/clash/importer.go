@@ -370,6 +370,9 @@ func ImportProfile(sourceName string, content []byte) (*model.Profile, *Config, 
 	if cfg.LocalDirectDefault {
 		profile.Warnings = append(profile.Warnings, LocalDirectDefaultNotice)
 	}
+	if cfg.hasExternalDNSReference() {
+		profile.Warnings = append(profile.Warnings, dnsOutboundReference)
+	}
 	if requirements := OwnerRuleRequirements(cfg); len(requirements) > 0 {
 		profile.Warnings = append(profile.Warnings, ownerRuleCapabilityWarning,
 			ownerRuleLocationsWarning(requirements))

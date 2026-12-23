@@ -31,10 +31,22 @@ internal data class AndroidVpnPhysicalUnderlayRuntimeSnapshot(
      */
     val socketRouteTelemetry: AndroidExactSocketRouteTelemetrySnapshot =
         AndroidExactSocketRouteTelemetrySnapshot.EMPTY,
+    /** A committed TUN still owns its callback while the physical network is changing. */
+    val waitingForNetwork: Boolean = false,
 ) {
     fun readyForTun(tun: AndroidVpnTunResourceSnapshot): Boolean =
+        ready && !waitingForNetwork && ownsTun(tun)
+
+    /** Lifecycle evidence only. This must never grant a socket or a route lease. */
+    fun retainsTunDuringHandoff(tun: AndroidVpnTunResourceSnapshot): Boolean =
+        waitingForNetwork &&
+            !ready &&
+            monitorGeneration > 0 &&
+            coordinatorPhase == AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED &&
+            ownsTun(tun)
+
+    private fun ownsTun(tun: AndroidVpnTunResourceSnapshot): Boolean =
         running &&
-            ready &&
             !cleanupPending &&
             tun.open &&
             tun.owner != null &&
@@ -157,7 +169,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
 
     private val lifecycleLock = Any()
     private var monitorGeneration = 0L
-    private var active: Active<NetworkValue>? = null
+    @Volatile private var active: Active<NetworkValue>? = null
     private var retiring: Retirement<NetworkValue>? = null
     private var lastSnapshot = AndroidVpnPhysicalUnderlayRuntimeSnapshot.EMPTY
 
@@ -367,7 +379,9 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
 
     /** Called by the process-stable Mihomo bridge; no lifecycle lock is held across route use. */
     fun protectSocket(fd: Int): Boolean {
-        val lease = synchronized(lifecycleLock) { active } ?: return false
+        // Only read the immutable protector. Its owner-scoped route gate
+        // admits the fd and excludes invalidation for the complete bind.
+        val lease = active ?: return false
         return lease.protectSocket(fd)
     }
 
@@ -774,6 +788,48 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         return current
     }
 
+    /**
+     * A callback can withdraw the last route before a replacement network arrives. Android can
+     * wake the recovery worker at precisely this point. Only the same registered attachment may
+     * bridge that gap, never a failed clear, a stale binding, or an incomplete bootstrap.
+     */
+    private fun keepsAttachment(
+        lease: Active<NetworkValue>,
+        sample: AndroidPhysicalUnderlayCoordinatorEvidence<NetworkValue>,
+    ): Boolean {
+        if (sample.physicalEpoch != lease.physicalEpoch ||
+            sample.monitorGeneration != lease.monitorGeneration ||
+            sample.phase != AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED ||
+            !sample.registrationStartCompleted || !sample.registrationActive ||
+            sample.registrationClosed || !sample.ownerAttached ||
+            sample.failure != null || sample.registrationCleanupFailure != null
+        ) return false
+        val transaction = sample.transaction ?: return false
+        return when (val phase = transaction.phase) {
+            is AndroidUnderlayPhase.Ready -> transaction.ready
+            is AndroidUnderlayPhase.Suspending,
+            is AndroidUnderlayPhase.Applying,
+            is AndroidUnderlayPhase.RollingBack,
+            -> true
+            is AndroidUnderlayPhase.Clearing ->
+                phase.reason == AndroidUnderlayClearReason.NETWORK_LOST ||
+                    phase.reason == AndroidUnderlayClearReason.NETWORK_INVALID
+            is AndroidUnderlayPhase.Degraded ->
+                transaction.stable && transaction.committedNetworkRevision == null &&
+                    when (phase.failure.kind) {
+                        AndroidUnderlayFailureKind.NETWORK_LOST,
+                        AndroidUnderlayFailureKind.NETWORK_INVALID,
+                        -> true
+                        AndroidUnderlayFailureKind.EMPTY_DNS -> transaction.retry != null
+                        else -> false
+                    }
+            AndroidUnderlayPhase.Idle,
+            AndroidUnderlayPhase.Stopped,
+            is AndroidUnderlayPhase.CleanupPending,
+            -> false
+        }
+    }
+
     private fun snapshotActive(
         lease: Active<NetworkValue>,
         admitOpeningReady: Boolean = false,
@@ -816,19 +872,18 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 copiedRoute != null &&
                 copiedRoute.key == readyPhase.committed.key &&
                 copiedRoute.commitRevision == readyPhase.committed.commitRevision
-        val lifecycleReady = synchronized(lifecycleLock) {
-            active === lease &&
-                (
-                    lease.tunOpenPhase == TunOpenPhase.COMMITTED ||
-                        (
-                            admitOpeningReady &&
-                                lease.tunOpenPhase == TunOpenPhase.OPENING
-                        )
-                )
+        val openPhase: TunOpenPhase?
+        val lifecycleCleanupPending: Boolean
+        synchronized(lifecycleLock) {
+            openPhase = lease.tunOpenPhase.takeIf { active === lease }
+            lifecycleCleanupPending = retiring?.lease === lease
         }
-        val lifecycleCleanupPending = synchronized(lifecycleLock) {
-            retiring?.lease === lease
-        }
+        val lifecycleReady = openPhase == TunOpenPhase.COMMITTED ||
+            (admitOpeningReady && openPhase == TunOpenPhase.OPENING)
+        // An unchanged Ready state without a matching lease is a fault, not a handoff.
+        val waitingForNetwork = openPhase == TunOpenPhase.COMMITTED && !exactReady &&
+            (!unchanged || (readyPhase == null && copiedRoute == null)) &&
+            keepsAttachment(lease, first) && keepsAttachment(lease, second)
         val coordinatorCleanupPending =
             second.phase == AndroidPhysicalUnderlayCoordinatorPhase.CLEANUP_PENDING ||
                 second.registrationCleanupFailure != null ||
@@ -849,6 +904,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                             )
                     ),
             ready = exactReady && lifecycleReady,
+            waitingForNetwork = waitingForNetwork,
             cleanupPending = lifecycleCleanupPending || coordinatorCleanupPending,
             physicalEpoch = second.physicalEpoch,
             monitorGeneration = second.monitorGeneration,

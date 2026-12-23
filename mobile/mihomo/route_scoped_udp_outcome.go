@@ -1,6 +1,7 @@
 package mihomo
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 
@@ -25,7 +26,12 @@ type scopedEnhancementUDPRetention struct {
 }
 
 func pruneScopedUDPRetentionLocked(now int64) {
+	owner := currentRouteAuthorityOwner.Load()
 	for association, item := range scopedTCPOutcomeQueue.udpPending {
+		if item.session.observationSourceRetired(owner) {
+			delete(scopedTCPOutcomeQueue.udpPending, association)
+			continue
+		}
 		closed := association.ClosedAtUnixMS()
 		receipt := scopedUDPAssociationReceipt(association)
 		if receipt != nil && now-receipt.Facts().ObservedAtUnixMS >= 500 || receipt == nil && (now >= item.until || closed > 0 && now-closed >= 500) {
@@ -57,6 +63,21 @@ func (o *ScopedEnhancementUDPOutcome) Current() bool {
 	return o != nil && o.session != nil && o.native != nil && o.native.Current() && o.session.Current() &&
 		o.native.Facts().Permit == o.session.facts && o.facts.Query.DNSContextID == o.session.dns.source.DNSContextID
 }
+
+func (o *ScopedEnhancementUDPOutcome) CurrentForLearning(ctx context.Context, original appservice.RuntimeEnhancementTargetOutcomeWitness) bool {
+	if ctx == nil || ctx.Err() != nil || original == nil {
+		return false
+	}
+	if _, bounded := ctx.Deadline(); !bounded || original != o {
+		return original.Current()
+	}
+	if o == nil || o.session == nil || o.native == nil || !o.native.CurrentForLearning(ctx) {
+		return false
+	}
+	current, _ := o.session.CurrentWithContextFor(ctx, o.session)
+	return current && o.native.Facts().Permit == o.session.facts &&
+		o.facts.Query.DNSContextID == o.session.dns.source.DNSContextID && ctx.Err() == nil
+}
 func (o *ScopedEnhancementUDPOutcome) Facts() appservice.RuntimeEnhancementTargetOutcome {
 	if o == nil {
 		return appservice.RuntimeEnhancementTargetOutcome{}
@@ -67,14 +88,32 @@ func (o *ScopedEnhancementUDPOutcome) Facts() appservice.RuntimeEnhancementTarge
 	return f
 }
 func (o *ScopedEnhancementUDPOutcome) TargetDatagramExchange() (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
-	if o == nil || !o.Current() || o.native.Association() == nil || !o.native.Association().MatchedOutcome().MatchedBidirectional() || o.facts.Kind != "datagram_bidirectional" {
-		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
+	return o.TargetDatagramProofForLearning(context.Background(), o, "datagram_bidirectional")
+}
+
+// The worker may wait only on the same native receipt and under its
+// caller's remaining source-check budget. A wrapper cannot use this method
+// to authenticate a replacement kind, peer, counter, lease or chain.
+func (o *ScopedEnhancementUDPOutcome) TargetDatagramProofForLearning(ctx context.Context, owner appservice.RuntimeEnhancementTargetOutcomeWitness, kind string) (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
+	var empty appservice.RuntimeEnhancementTargetDatagramExchange
+	if o == nil || owner != o || o.facts.Kind != kind || !o.CurrentForLearning(ctx, owner) {
+		return empty, false
 	}
-	matched := o.native.Association().MatchedOutcome()
-	if o.native != matched && o.native.Facts().Kind != "datagram_windows" {
-		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
+	switch kind {
+	case "datagram_bidirectional":
+		matched := o.native.Association().MatchedOutcome()
+		if !matched.MatchedBidirectionalForLearning(ctx) || o.native != matched && o.native.Facts().Kind != "datagram_windows" {
+			return empty, false
+		}
+		return scopedUDPExchange(matched.Facts()), true
+	case routing.TargetFailureQUICInitialTimeout:
+		if o.native.VerifiedQUICInitialTimeoutForLearning(ctx) {
+			return scopedUDPExchange(o.native.Facts()), true
+		}
+	case "adapter_error":
+		return empty, o.native.ConcreteSetupFailureForLearning(ctx)
 	}
-	return scopedUDPExchange(matched.Facts()), true
+	return empty, false
 }
 
 func (o *ScopedEnhancementUDPOutcome) DatagramSelectionTicket() *appservice.RuntimeEnhancementTargetSelectionTicket {
@@ -83,6 +122,13 @@ func (o *ScopedEnhancementUDPOutcome) DatagramSelectionTicket() *appservice.Runt
 	}
 	t, _ := o.native.Association().SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
 	return t
+}
+
+func (o *ScopedEnhancementUDPOutcome) QUICProgress() func() (uint32, int64, bool) {
+	if o == nil {
+		return nil
+	}
+	return o.native.QUICProgress()
 }
 
 func (o *ScopedEnhancementUDPOutcome) DatagramWindows() []appservice.RuntimeEnhancementDatagramWindow {
@@ -98,10 +144,7 @@ func (o *ScopedEnhancementUDPOutcome) DatagramWindows() []appservice.RuntimeEnha
 }
 
 func (o *ScopedEnhancementUDPOutcome) TargetQUICInitialTimeout() (appservice.RuntimeEnhancementTargetDatagramExchange, bool) {
-	if o == nil || !o.Current() || !o.native.VerifiedQUICInitialTimeout() {
-		return appservice.RuntimeEnhancementTargetDatagramExchange{}, false
-	}
-	return scopedUDPExchange(o.native.Facts()), true
+	return o.TargetDatagramProofForLearning(context.Background(), o, routing.TargetFailureQUICInitialTimeout)
 }
 
 func scopedUDPExchange(f tunnel.RouteScopedUDPOutcomeFacts) appservice.RuntimeEnhancementTargetDatagramExchange {
@@ -124,7 +167,8 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 		return
 	}
 	f := native.Facts()
-	if f.Kind == "datagram_windows" {
+	window := f.Kind == "datagram_windows"
+	if window {
 		matched := native.Association().MatchedOutcome()
 		if !matched.MatchedBidirectional() {
 			return
@@ -199,6 +243,9 @@ func (s *ScopedEnhancementExecution) observeRouteScopedUDPOutcome(native *tunnel
 	}
 	scopedTCPOutcomeQueue.udpRows = append(scopedTCPOutcomeQueue.udpRows, o)
 	scopedTCPOutcomeQueue.mu.Unlock()
+	if !window {
+		observedRoutes.recordDatagram(f)
+	}
 	if signal {
 		select {
 		case scopedTCPOutcomeQueue.wake <- struct{}{}:
@@ -227,11 +274,13 @@ func (o *ScopedEnhancementUDPOutcome) AcknowledgeCommittedTargetObservation() {
 }
 
 func (o *ScopedEnhancementUDPOutcome) TargetObservationPending() bool {
-	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() && time.Now().UnixMilli() < o.TerminalObservationRetryUntilUnixMS()
+	return o != nil && o.facts.Kind == "adapter_error" && !o.settled.Load() &&
+		!o.session.observationSourceRetired(currentRouteAuthorityOwner.Load()) && time.Now().UnixMilli() < o.TerminalObservationRetryUntilUnixMS()
 }
 func (o *ScopedEnhancementUDPOutcome) DatagramObservationPending() bool {
 	return o != nil && o.native != nil && !o.settled.Load() &&
-		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) && time.Now().UnixMilli() < o.native.Facts().ObservedAtUnixMS+500
+		(o.facts.Kind == "datagram_bidirectional" || o.facts.Kind == routing.TargetFailureQUICInitialTimeout) &&
+		!o.session.observationSourceRetired(currentRouteAuthorityOwner.Load()) && time.Now().UnixMilli() < o.native.Facts().ObservedAtUnixMS+500
 }
 func (o *ScopedEnhancementUDPOutcome) TerminalObservationRetryUntilUnixMS() int64 {
 	if o == nil {
@@ -287,7 +336,11 @@ func drainScopedEnhancementUDPObservations(limit int, includeFailures bool) []ap
 	now := time.Now().UnixMilli()
 	rows := make([]*ScopedEnhancementUDPOutcome, 0, min(limit, len(scopedTCPOutcomeQueue.udpRows)))
 	kept := scopedTCPOutcomeQueue.udpRows[:0]
+	owner := currentRouteAuthorityOwner.Load()
 	for _, row := range scopedTCPOutcomeQueue.udpRows {
+		if row.session.observationSourceRetired(owner) {
+			continue
+		}
 		failure := row.facts.Kind != "datagram_bidirectional"
 		if failure && now >= row.facts.ObservedAtUnixMS+500 {
 			continue
@@ -312,10 +365,12 @@ func drainScopedEnhancementUDPObservations(limit int, includeFailures bool) []ap
 	for _, o := range rows {
 		if o.Current() {
 			result = append(result, o)
-		} else if o.native != nil && time.Now().UnixMilli()-o.native.Facts().ObservedAtUnixMS < 500 && scopedTCPOutcomeQueue.mu.TryLock() {
+		} else if o.native != nil && !o.session.observationSourceRetired(currentRouteAuthorityOwner.Load()) &&
+			time.Now().UnixMilli()-o.native.Facts().ObservedAtUnixMS < 500 && scopedTCPOutcomeQueue.mu.TryLock() {
 			if scopedEnhancementOutcomeQueueLengthLocked() < MaxScopedEnhancementTCPOutcomeQueue {
 				scopedTCPOutcomeQueue.udpRows = append(scopedTCPOutcomeQueue.udpRows, o)
-				remaining = true
+				// A contended row is retried through the controller's pending
+				// hint and 50ms backoff. Re-signalling it here would spin.
 			}
 			scopedTCPOutcomeQueue.mu.Unlock()
 		}
@@ -323,11 +378,13 @@ func drainScopedEnhancementUDPObservations(limit int, includeFailures bool) []ap
 	return result
 }
 
-// Memory-only hint for the existing controller's50ms bounded retry. A hint is
+// Memory-only hint for the existing controller's 50ms bounded retry. A hint is
 // never evidence or permission; drain/Core still revalidate the original fact.
 func ScopedEnhancementUDPObservationPending() bool {
 	if !scopedTCPOutcomeQueue.mu.TryLock() {
-		return false
+		// A competing drain or producer can own the last wake. Retry the
+		// hint on the worker timer rather than assuming the queue is empty.
+		return true
 	}
 	defer scopedTCPOutcomeQueue.mu.Unlock()
 	now := time.Now().UnixMilli()

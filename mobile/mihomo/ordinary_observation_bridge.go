@@ -108,16 +108,24 @@ type ordinaryObservationBridgeResult struct {
 	Retry        bool                           `json:"retry,omitempty"`
 }
 
-// A busy read produces no receipts. Bind the retry to the same frozen batch
-// even when contention occurred before the private witnesses could be read.
 func (c *ordinaryObservationBridge) persistForHost(service *appservice.Service, buffer *routeAttemptObservationBuffer, epoch, token string, last uint64) (string, error) {
 	encoded, err := c.persist(service, buffer, epoch, token, last)
-	if !errors.Is(err, appservice.ErrRuntimeOrdinaryObservationBusy) {
-		return encoded, err
+	if err == nil {
+		return encoded, nil
 	}
-	buffer.mu.Lock()
-	pending := buffer.pending
-	buffer.mu.Unlock()
+	return buffer.ordinaryRetryForHost(epoch, token, last, err)
+}
+
+// The deadline may elapse on either side of the commit. Never infer an
+// ACK or submit a new batch. On the next drain the same private rows must
+// be checked again and Core can identify an already committed duplicate.
+// Keep wrapped storage errors and cancellation visible to the host.
+func (buffer *routeAttemptObservationBuffer) ordinaryRetryForHost(epoch, token string, last uint64, cause error) (string, error) {
+	if buffer == nil || (cause != context.DeadlineExceeded &&
+		!errors.Is(cause, appservice.ErrRuntimeOrdinaryObservationBusy) && !errors.Is(cause, appservice.ErrRuntimeOrdinaryObservationUnconfirmed)) {
+		return "", cause
+	}
+	pending := buffer.pending.Load()
 	if pending == nil || pending.BufferEpoch != epoch || pending.BatchToken != token || pending.LastSequence != last {
 		return "", appservice.ErrRuntimeOrdinaryTargetObservation
 	}
@@ -139,13 +147,13 @@ func (c *ordinaryObservationBridge) persist(service *appservice.Service, buffer 
 	}
 	defer c.mu.Unlock()
 	batch, err := buffer.readWitness(128)
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, appservice.ErrRuntimeOrdinaryObservationBusy) {
 		return "", err // Keep the original pending batch until its source is readable.
 	}
 	if err != nil || batch == nil {
 		return "", appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	facts := batch.Facts()
+	facts := batch.facts // A frozen private batch. Never export or mutate its slices.
 	if facts.BufferEpoch != epoch || facts.BatchToken != token || facts.LastSequence != last || token == "" {
 		return "", appservice.ErrRuntimeOrdinaryTargetObservation
 	}
@@ -164,27 +172,13 @@ func (c *ordinaryObservationBridge) persist(service *appservice.Service, buffer 
 			if witness, e := prepareOrdinaryCoreObservation(batch, i, binding); e == nil {
 				witnesses = append(witnesses, witness)
 				indices = append(indices, i)
-			} else if entry.witness != nil && entry.witness.Authentic() && ordinaryObservationSourceReplaced(entry.witness.SourceFacts().Authority) {
-				// A stable, newer structural publication permanently retired
-				// this captured occurrence. Classify only this row; it cannot
-				// hold up fresh rows in the same consumer's pending queue.
-			} else if binding != nil && binding.self == binding && currentOrdinaryCoreObservationBinding.Load() == binding &&
-				entry.owner == binding.owner && entry.dns == binding.dns && entry.witness != nil && entry.witness.Authentic() &&
-				entry.Observation.StartedUnixNS >= binding.createdUnixNS && time.Now().UnixMilli() < entry.witness.SourceFacts().ValidUntilUnixMS {
-				// Current can fail because a TryLock/source fence is busy. A live
-				// retained original row is retried without ACK or rebasing until
-				// its original window ends; it is not silently discarded.
-				if errors.Is(e, appservice.ErrRuntimeOrdinaryObservationBusy) {
-					return "", e
-				}
-				return "", context.DeadlineExceeded
 			}
 		}
 		result.Rows = append(result.Rows, row)
 	}
 	if len(witnesses) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		report, e := service.ReportRuntimeOrdinaryTargetObservations(ctx, witnesses, time.Now())
+		report, e := service.ReportPendingOrdinaryObservations(ctx, witnesses)
 		cancel()
 		if e != nil {
 			return "", e
@@ -196,16 +190,19 @@ func (c *ordinaryObservationBridge) persist(service *appservice.Service, buffer 
 			row := &result.Rows[indices[i]]
 			row.Disposition, row.ReasonCode = receipt.Disposition, receipt.ReasonCode
 			if receipt.Disposition == "ignored" {
+				// A duplicate may have been evicted by this same batch.
+				// It is not acknowledged. Retrying the bounded frozen batch
+				// lets the other receipts deduplicate against the new ledger.
+				if receipt.ReasonCode == "ordinary_history_retention_lost" {
+					return "", appservice.ErrRuntimeOrdinaryObservationUnconfirmed
+				}
 				return "", errors.New("ordinary retained history unavailable")
 			}
 		}
 	}
 	// A stale/unknown original source is an explicit rejected diagnostic, not
 	// learned failure. Existing native metadata remains available to the Host.
-	buffer.mu.Lock()
-	exact := buffer.pending == batch.pending && buffer.epoch == epoch
-	buffer.mu.Unlock()
-	if !exact {
+	if !batch.pendingCurrent() {
 		return "", appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	encoded, e := json.Marshal(result)

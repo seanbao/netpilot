@@ -240,6 +240,12 @@ func normalizeLegacyStrategy(value string) string {
 	}
 }
 
+// PrefersInteraction limits short-request defaults to the two presets that
+// favor response time. Preserve explicit stability, bandwidth and manual order.
+func (p CanonicalPolicySpec) PrefersInteraction() bool {
+	return p.Weights == tuningForStrategy("balanced").weights || p.Weights == tuningForStrategy("latency_first").weights
+}
+
 func tuningForStrategy(strategy string) policyTuning {
 	switch strategy {
 	case "latency_first":

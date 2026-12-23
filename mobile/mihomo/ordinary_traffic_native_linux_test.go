@@ -39,7 +39,7 @@ func enterDailyNetwork(t *testing.T) bool {
 ip addr add 198.51.100.10/32 dev lo
 ip addr add 198.51.100.20/32 dev lo
 ip addr add 198.51.100.53/32 dev lo
-exec "$@"`, "ordinary-traffic", bin, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=3m")
+exec "$@"`, "ordinary-traffic", bin, isolatedCasePattern(t.Name()), "-test.v", "-test.timeout=3m")
 		cmd.Env = append(os.Environ(), child+"="+current)
 		out, err := cmd.CombinedOutput()
 		t.Logf("%s", out)

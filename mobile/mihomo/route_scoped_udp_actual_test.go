@@ -26,6 +26,7 @@ import (
 // global targets travel on the actual SOCKS wire, not an interface/public net.
 // No source mapping, permission, packet peer or outcome is synthesized.
 type scopedUDPRelayFixture struct {
+	firstReplyDelay  atomic.Int64
 	tcp              net.Listener
 	respondToSetup   func(net.Conn)
 	mu               sync.Mutex
@@ -183,11 +184,16 @@ func (f *scopedUDPRelayFixture) serve(c net.Conn) {
 				replies.Add(1)
 				go func(conn *net.UDPConn, target socks5.Addr, peer *net.UDPAddr) {
 					defer replies.Done()
+					delay := time.Duration(f.firstReplyDelay.Load())
 					for {
 						data := make([]byte, 65536)
 						n, err := conn.Read(data)
 						if err != nil {
 							return
+						}
+						if delay > 0 {
+							time.Sleep(delay)
+							delay = 0
 						}
 						encoded, err := socks5.EncodeUDPPacket(target, data[:n])
 						if err == nil {
@@ -271,6 +277,11 @@ func scopedUDPActualLab(t *testing.T, family string) (enhancementGrantNativeFixt
 
 func scopedUDPActualLabWithPrimary(t *testing.T, family string, primary *scopedUDPRelayFixture) (enhancementGrantNativeFixture, ScopedEnhancementPlanningContext, *scopedUDPRelayFixture, *scopedUDPRelayFixture, *scopedUDPEchoFixture, *scopedUDPEchoFixture, netip.Addr) {
 	t.Helper()
+	return scopedUDPActualLabWithHost(t, family, primary, "127.0.0.1")
+}
+
+func scopedUDPActualLabWithHost(t *testing.T, family string, primary *scopedUDPRelayFixture, primaryHost string) (enhancementGrantNativeFixture, ScopedEnhancementPlanningContext, *scopedUDPRelayFixture, *scopedUDPRelayFixture, *scopedUDPEchoFixture, *scopedUDPEchoFixture, netip.Addr) {
+	t.Helper()
 	for len(DrainScopedEnhancementUDPObservations(64)) != 0 {
 	}
 	a, b := newScopedUDPRelayFixture(t), newScopedUDPRelayFixture(t)
@@ -297,7 +308,7 @@ func scopedUDPActualLabWithPrimary(t *testing.T, family string, primary *scopedU
 	_, bPort, _ := net.SplitHostPort(b.tcp.Addr().String())
 	yaml := fmt.Sprintf(`mode: rule
 proxies:
-  - {name: local-proxy, type: socks5, server: 127.0.0.1, port: %s, udp: true}
+  - {name: local-proxy, type: socks5, server: %s, port: %s, udp: true}
   - {name: healthy-alt, type: socks5, server: 127.0.0.1, port: %s, udp: true}
   - {name: native-b, type: socks5, server: 127.0.0.1, port: %s, udp: true}
 proxy-groups:
@@ -311,7 +322,7 @@ rules:
   - DOMAIN,blocked.example,REJECT
   - DOMAIN,localhost,DIRECT
   - MATCH,REJECT
-`, primaryPort, aPort, bPort)
+`, primaryHost, primaryPort, aPort, bPort)
 	f := newEnhancementGrantNativeFixtureWithYAMLStrategy(t, yaml, "RUNTIME_STRATEGY_BALANCED")
 	_ = scopedMigrationBuildCatalog(t, f)
 	scopedMigrationReadmit(t, &f)

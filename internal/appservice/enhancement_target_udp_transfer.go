@@ -27,18 +27,20 @@ type datagramTransferWitness interface {
 }
 
 type establishedDatagram struct {
-	capture  runtimeScopedNativeChainCapture
-	windows  []RuntimeEnhancementDatagramWindow
-	exchange RuntimeEnhancementTargetDatagramExchange
+	admission *runtimeScopedSelectionTicket
+	capture   runtimeScopedNativeChainCapture
+	windows   []RuntimeEnhancementDatagramWindow
+	exchange  RuntimeEnhancementTargetDatagramExchange
+	progress  quicProgress
 }
 
-func (l *RuntimeEnhancementTargetLearner) datagramTicket(ctx context.Context, w RuntimeEnhancementTargetOutcomeWitness, f RuntimeEnhancementTargetOutcome) (*runtimeScopedSelectionTicket, bool) {
+func (l *RuntimeEnhancementTargetLearner) datagramTicket(checks *learningSourceChecks, w RuntimeEnhancementTargetOutcomeWitness, f RuntimeEnhancementTargetOutcome) (*runtimeScopedSelectionTicket, bool) {
 	typed, ok := w.(datagramTransferWitness)
 	if !ok || l == nil || l.private == nil || f.Query.Target.Identity.Protocol != routing.TargetUDP {
 		return nil, false
 	}
 	t := typed.DatagramSelectionTicket()
-	if t == nil || t.private == nil || !t.CurrentWithContext(ctx) {
+	if t == nil || t.private == nil || !checks.check(t.CurrentWithContext) {
 		return nil, false
 	}
 	p := t.private
@@ -53,22 +55,30 @@ func (l *RuntimeEnhancementTargetLearner) datagramTicket(ctx context.Context, w 
 	capture := p.captures[f.CandidateIdentity]
 	if capture.custody == nil || !sameScopedNativeChainCustody(capture.custody, f.NativeChain) ||
 		len(f.AdapterChain) == 0 || !slices.Equal(capture.metadata.AdapterChain, f.AdapterChain) ||
-		!scopedNativeChainCaptureCurrentWithContext(ctx, capture) {
+		!checks.check(func(ctx context.Context) bool { return scopedNativeChainCaptureCurrentWithContext(ctx, capture) }) {
 		return nil, false
 	}
 	return p, true
 }
 
 func (l *RuntimeEnhancementTargetLearner) AdmitEstablishedDatagram(ctx context.Context, w RuntimeEnhancementTargetOutcomeWitness) (*establishedDatagram, bool) {
-	if _, ok := w.(datagramTransferWitness); !ok || !enhancementLearningWitnessCurrent(w) {
+	if ctx == nil {
+		return nil, false
+	}
+	checks := newLearningSourceChecks(ctx)
+	return l.admitEstablishedDatagram(&checks, w)
+}
+
+func (l *RuntimeEnhancementTargetLearner) admitEstablishedDatagram(checks *learningSourceChecks, w RuntimeEnhancementTargetOutcomeWitness) (*establishedDatagram, bool) {
+	if _, ok := w.(datagramTransferWitness); !ok || !checks.witnessCurrent(w) {
 		return nil, false
 	}
 	f := w.Facts()
-	exchange, ok := scopedDatagramExchange(w, f)
+	exchange, ok := checks.scopedDatagramExchange(w, f)
 	if !ok || f.Kind != "datagram_bidirectional" || f.RequestedAddress != exchange.PeerIP {
 		return nil, false
 	}
-	t, ok := l.datagramTicket(ctx, w, f)
+	t, ok := l.datagramTicket(checks, w, f)
 	if !ok {
 		return nil, false
 	}
@@ -76,7 +86,13 @@ func (l *RuntimeEnhancementTargetLearner) AdmitEstablishedDatagram(ctx context.C
 	if len(windows) > 8 {
 		return nil, false
 	}
-	return &establishedDatagram{t.captures[f.CandidateIdentity], slices.Clone(windows), exchange}, true
+	a := &establishedDatagram{admission: t, capture: t.captures[f.CandidateIdentity], windows: slices.Clone(windows), exchange: exchange}
+	if source, ok := w.(interface {
+		QUICProgress() func() (uint32, int64, bool)
+	}); ok && knownQUICInitial(exchange.QUICInitialState) {
+		a.progress = source.QUICProgress()
+	}
+	return a, true
 }
 
 // A branch has at most three independent associations. Store the qualified
@@ -161,6 +177,47 @@ func datagramSample(key runtimeEnhancementLearningKey, path routing.BoundPathRef
 		ElapsedNS: int64(len(segment)) * int64(time.Second), DownloadBytes: bytes, Windows: uint32(len(segment))}
 }
 
+// A domain can move to a different CDN address while its learning key stays
+// unchanged. A mixed three-association cohort cannot be compared and would
+// occupy every slot until expiry. Only a newer qualified association may
+// replace an incompatible destination. Late windows from an old connection
+// must not roll the cohort back or contribute to the new destination.
+func (p *udpTransferPath) reserveDestination(f RuntimeEnhancementTargetOutcome, sample runtimeTransferSample) bool {
+	sameDestination := func(s udpTransferSample) bool {
+		return s.Sample.RequestedAddress == sample.RequestedAddress && s.Sample.DestinationIsFakeIP == sample.DestinationIsFakeIP
+	}
+	for _, s := range p.Samples {
+		if s.AttemptID == f.AttemptID || !sameDestination(s) && s.StartedAtUnixMS >= f.StartedAtUnixMS ||
+			sameDestination(s) && datagramWindowsOverlap(s.Sample, sample) {
+			return false
+		}
+	}
+	p.Samples = slices.DeleteFunc(p.Samples, func(s udpTransferSample) bool { return !sameDestination(s) })
+	return len(p.Samples) < defaultTransferSamplesPerPath
+}
+
+// Distinct association IDs can still split a single stream's bandwidth.
+// Use the actual qualified intervals, not the lifetime of an idle socket.
+func datagramWindowsOverlap(a, b runtimeTransferSample) bool {
+	return a.StartedUnixNS < b.ObservedUnixNS && b.StartedUnixNS < a.ObservedUnixNS
+}
+
+// Old ledgers remain readable, but their overlapping associations must not
+// produce a comparison, a reusable prior or a "comparison ready" report.
+func (p udpTransferPath) comparable(now int64) bool {
+	if now < p.quarantineUntil() || len(p.Samples) != defaultTransferSamplesPerPath {
+		return false
+	}
+	for i, x := range p.Samples {
+		for _, y := range p.Samples[:i] {
+			if x.AttemptID == y.AttemptID || datagramWindowsOverlap(x.Sample, y.Sample) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func applyDatagramTransfer(view *runtimeEnhancementTargetLearningView, e runtimeEnhancementTargetLearningEntry, key runtimeEnhancementLearningKey, f RuntimeEnhancementTargetOutcome, witnessed *establishedDatagram, now int64) (runtimeEnhancementTargetLearningEntry, bool) {
 	idx := slices.IndexFunc(e.candidates, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == f.CandidateIdentity })
 	if idx < 0 || idx >= len(e.paths) {
@@ -202,7 +259,7 @@ func applyDatagramTransfer(view *runtimeEnhancementTargetLearningView, e runtime
 				path.Samples = nil
 			}
 			path.Samples = slices.DeleteFunc(path.Samples, func(s udpTransferSample) bool { return now-s.Sample.ObservedUnixNS/1e6 >= defaultTransferDecisionTTLMS })
-			if len(path.Samples) < defaultTransferSamplesPerPath && transferSampleRate(sample) > 0 && !slices.ContainsFunc(path.Samples, func(s udpTransferSample) bool { return s.AttemptID == f.AttemptID }) {
+			if transferSampleRate(sample) > 0 && path.reserveDestination(f, sample) {
 				path.Samples = append(path.Samples, udpTransferSample{f.AttemptID, f.StartedAtUnixMS, witnessed.exchange.ObservedAtUnixMS, sample, slices.Clone(segment)})
 				e.chainCaptures = maps.Clone(e.chainCaptures)
 				if e.chainCaptures == nil {
@@ -374,13 +431,82 @@ func sameDatagramGuardBranch(a, b routing.ScopedNativeRankCandidate, sameKey boo
 	}
 	return validConfigurationRevision(a.SemanticSHA256) || sameKey && a.Identity == b.Identity
 }
+
+// A publication may contain several rules for the same grant and target.
+// Build the exclusion set from one immutable snapshot for the whole
+// candidate window. Skip unrelated keys *before* retrieving the (large)
+// learning entry. Keep identities, not order indices, as Rank may reorder.
+type datagramExclusions struct {
+	ids [routing.MaxRoutePlanCandidates]string
+	n   int
+}
+
+func datagramCooldowns(view *runtimeEnhancementTargetLearningView, key runtimeEnhancementLearningKey, candidates []routing.ScopedNativeRankCandidate, now int64) datagramExclusions {
+	var blocked datagramExclusions
+	if view == nil {
+		return blocked
+	}
+	if len(candidates) > len(blocked.ids) {
+		blocked.n = -1
+		return blocked
+	}
+	for k := range view.entries {
+		if !sameDatagramGuardScope(k, key) {
+			continue
+		}
+		e := view.entries[k]
+		if e.udpTransfer == nil {
+			continue
+		}
+		for _, other := range e.candidates {
+			p := e.udpTransfer.path(other.Identity)
+			if p == nil || p.quarantineUntil() <= now {
+				continue
+			}
+			for _, c := range candidates {
+				if sameDatagramGuardBranch(c, other, k == key) && !blocked.has(c.Identity) {
+					blocked.ids[blocked.n] = c.Identity
+					blocked.n++
+				}
+			}
+		}
+	}
+	return blocked
+}
+
+func (b *datagramExclusions) has(id string) bool {
+	return b.n < 0 || b.n > 0 && slices.Contains(b.ids[:b.n], id)
+}
+
+// Retain the actual first path as the baseline. If it is on cooldown,
+// ordinary routing (including failover) stands, without a timing override.
+func (b *datagramExclusions) eligible(ids []string, dst *[routing.MaxRoutePlanCandidates]string) []string {
+	if len(ids) == 0 || len(ids) > len(dst) || b.has(ids[0]) {
+		return nil
+	}
+	if b.n == 0 {
+		return ids
+	}
+	out := dst[:0]
+	for _, id := range ids {
+		if !b.has(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func datagramBranchGuard(view *runtimeEnhancementTargetLearningView, key runtimeEnhancementLearningKey, candidate routing.ScopedNativeRankCandidate) udpTransferPath {
 	var guard udpTransferPath
 	if view == nil {
 		return guard
 	}
-	for k, e := range view.entries {
-		if e.udpTransfer == nil || !sameDatagramGuardScope(k, key) {
+	for k := range view.entries {
+		if !sameDatagramGuardScope(k, key) {
+			continue
+		}
+		e := view.entries[k]
+		if e.udpTransfer == nil {
 			continue
 		}
 		for _, other := range e.candidates {

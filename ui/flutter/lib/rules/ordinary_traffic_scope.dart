@@ -104,6 +104,7 @@ class DailyRuleChanges {
     required pb.EnhancementGrantRuleChoice defaultRule,
     required List<String> groups,
     required String? backup,
+    this.updatedDirectRace,
   })  : additions =
             List.unmodifiable(selected.difference(saved).toList()..sort()),
         removals =
@@ -118,7 +119,12 @@ class DailyRuleChanges {
   final int? _directDefault;
   final String? backupGroup;
 
-  bool get isEmpty => additions.isEmpty && removals.isEmpty;
+  /// Null leaves an existing grant untouched. A mode edit never selects a
+  /// different backup or creates a new scope.
+  final bool? updatedDirectRace;
+
+  bool get isEmpty =>
+      additions.isEmpty && removals.isEmpty && updatedDirectRace == null;
   bool get addsDirectDefault => additions.contains(_directDefault);
   bool get needsBackup => addsDirectDefault && backupGroup == null;
   bool get hasChangesWithoutDirectDefault =>
@@ -300,24 +306,61 @@ bool ordinaryPermissionShape(pb.EnhancementGrantSlot slot) {
       !p.hasProxyToDirect() ||
       !p.hasHedge() ||
       !p.hasActiveProbe() ||
-      p.withinOriginalGroup != p.hedge ||
       p.activeProbe) {
     return false;
   }
   final rule = scope.rule;
   if (rule.originalAdapter == 'DIRECT') {
     return !p.withinOriginalGroup &&
+        (!p.hedge ||
+            rule.kind.toUpperCase() == 'MATCH' &&
+                !rule.hasOriginalGroup() &&
+                rule.originalAdapterType == 'direct') &&
         p.directToProxy &&
         !p.proxyToDirect &&
         p.otherGroups.length == 1;
   }
   return p.proxyToDirect &&
+      p.withinOriginalGroup == p.hedge &&
       !p.directToProxy &&
       p.otherGroups.isEmpty &&
       (!p.withinOriginalGroup ||
           rule.originalAdapterType == 'group' &&
               rule.hasOriginalGroup() &&
               rule.originalGroup.name == rule.originalAdapter);
+}
+
+/// Only the reviewed main MATCH,DIRECT shape can offer the eligible
+/// members of a whole backup group. A target or multi-group permission
+/// must not borrow that description.
+String? reviewedMatchBackup(pb.EnhancementGrantScope scope,
+    pb.EnhancementGrantPermissions permissions) {
+  final rule = scope.rule;
+  if (!scope.hasRule() ||
+      rule.ruleSpace != 'main' ||
+      rule.kind.toUpperCase() != 'MATCH' ||
+      rule.value.isNotEmpty ||
+      rule.originalAdapter != 'DIRECT' ||
+      rule.originalAdapterType != 'direct' ||
+      rule.hasOriginalGroup() ||
+      permissions.withinOriginalGroup ||
+      !permissions.directToProxy) {
+    return null;
+  }
+  return permissions.otherGroups.singleOrNull?.name;
+}
+
+/// Core confirms a new permanent record. Never turn a time-limited grant
+/// into a permanent one, or edit a different group that shares a label.
+bool editableDirectRace(pb.EnhancementGrantSlot slot, List<String> groups) {
+  final record = slot.record, rule = record.scope.rule;
+  return simpleOrdinaryPermission(slot) &&
+      rule.kind.toUpperCase() == 'MATCH' &&
+      rule.originalAdapter == 'DIRECT' &&
+      rule.originalAdapterType == 'direct' &&
+      !rule.hasOriginalGroup() &&
+      record.expiresAtUnixMs.toInt() == 0 &&
+      groups.contains(record.permissions.otherGroups.single.name);
 }
 
 bool currentOrdinaryPermission(pb.EnhancementGrantSlot slot,
@@ -327,3 +370,40 @@ bool currentOrdinaryPermission(pb.EnhancementGrantSlot slot,
     slot.record.source.configurationRevision == desired.configurationRevision &&
     (slot.record.expiresAtUnixMs.toInt() == 0 ||
         slot.record.expiresAtUnixMs.toInt() > nowMs);
+
+/// For the revoke explanation only. A saved group may still apply after
+/// removing the rule. Core alone decides whether a new connection can use it.
+Set<String> rulesWithSavedGroup(
+    pb.ReadEnhancementGrantsResponse desired, int nowMs) {
+  bool current(pb.EnhancementGrantSlot slot) {
+    final r = slot.record;
+    final until = r.expiresAtUnixMs.toInt();
+    return slot.desiredState == 'active' &&
+        slot.profileId == desired.profileId &&
+        r.origin == 'explicit_review_confirm' &&
+        r.source.profileId == desired.profileId &&
+        r.source.configurationRevision == desired.configurationRevision &&
+        (until == 0 || until > nowMs);
+  }
+
+  // Match the reviewed group including its member set. A subscription
+  // update can leave historical permissions under the same display name.
+  final groups = {
+    for (final slot in desired.slots)
+      if (slot.record.scope.hasGroup() && current(slot))
+        (slot.record.source.contentSha256, slot.record.scope.group),
+  };
+  if (groups.isEmpty) return const {};
+  final ids = <String>{};
+  for (final slot in desired.slots) {
+    final r = slot.record;
+    if (!r.scope.hasRule() || !current(slot)) continue;
+    final rule = r.scope.rule;
+    if (rule.hasOriginalGroup() &&
+        rule.originalAdapter == rule.originalGroup.name &&
+        groups.contains((r.source.contentSha256, rule.originalGroup))) {
+      ids.add(r.recordId);
+    }
+  }
+  return ids;
+}

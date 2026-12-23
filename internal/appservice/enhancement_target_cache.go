@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"reflect"
 	"slices"
 	"sort"
 
@@ -94,45 +92,141 @@ func newRuntimeEnhancementTargetLearningStore(v *runtimeEnhancementTargetCacheSt
 	if v == nil {
 		return c
 	}
-	view := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: v.ObservedAtUnixMS, discardThrough: v.DiscardThroughUnixMS, barriers: append([]runtimeEnhancementTargetClearBarrier{}, v.Barriers...)}
-	for _, stored := range v.Entries {
-		entry := runtimeEnhancementTargetLearningEntry{shortBudget: stored.ShortBudget, passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
-		entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
-		entry.paths = append([]routing.BoundPathRef{}, stored.Snapshot.Paths...)
-		encoded, _ := json.Marshal(stored.Key)
-		entry.order = string(encoded)
-		view.entries[stored.Key] = entry
+	view := &runtimeEnhancementTargetLearningView{entries: make(map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry, len(v.Entries)), observedAt: v.ObservedAtUnixMS, discardThrough: v.DiscardThroughUnixMS, barriers: slices.Clone(v.Barriers)}
+	for i := range v.Entries {
+		stored := &v.Entries[i]
+		view.entries[stored.Key] = stored.restoreEntry(false)
 	}
 	c.view.Store(view)
 	return c
 }
-func runtimeEnhancementTargetCacheStateFromView(view *runtimeEnhancementTargetLearningView) *runtimeEnhancementTargetCacheState {
-	v := &runtimeEnhancementTargetCacheState{SchemaVersion: 1, ObservedAtUnixMS: view.observedAt, DiscardThroughUnixMS: view.discardThrough, Barriers: append([]runtimeEnhancementTargetClearBarrier{}, view.barriers...)}
-	for key, entry := range view.entries {
-		v.Entries = append(v.Entries, runtimeEnhancementTargetCacheStoredEntry{ShortBudget: entry.shortBudget, PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
+
+// A reload or undo starts from inert facts. The only exception is the same
+// process's private receipt for the entire original clear snapshot. Nothing
+// here restores a transfer, selection, trial or native chain capability.
+func (row *runtimeEnhancementTargetCacheStoredEntry) restoreEntry(authenticated bool) runtimeEnhancementTargetLearningEntry {
+	stored := cloneScopedCacheEntry(*row)
+	order, _ := json.Marshal(stored.Key)
+	entry := runtimeEnhancementTargetLearningEntry{
+		shortBudget: stored.ShortBudget, passiveQualification: stored.PassiveQualification,
+		candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS,
+		nativeAuthenticated: authenticated, order: string(order), udpTransfer: stored.UDPTransfer, transfer: stored.Transfer,
+		adoptions: stored.Adoptions, datagramAttempts: stored.DatagramAttempts, datagramAttemptsTruncated: stored.DatagramAttemptsTruncated,
 	}
-	sort.Slice(v.Entries, func(i, j int) bool {
-		a, _ := json.Marshal(v.Entries[i].Key)
-		b, _ := json.Marshal(v.Entries[j].Key)
-		return string(a) < string(b)
-	})
-	return cloneRuntimeEnhancementTargetCacheState(v)
+	if !authenticated {
+		entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
+	}
+	return entry
+}
+
+func runtimeEnhancementTargetCacheStateFromView(view *runtimeEnhancementTargetLearningView) *runtimeEnhancementTargetCacheState {
+	return projectTargetCache(view, nil)
+}
+
+// Only the storage writer can share existing Store data. The public read,
+// rollback, clear/undo and restored-view paths keep detached copies.
+func (s *stateStore) projectTargetWrite(view *runtimeEnhancementTargetLearningView) *runtimeEnhancementTargetCacheState {
+	if s.coreState != nil {
+		if image := s.coreState.evidence.Load(); image != nil {
+			return projectTargetCache(view, image.projection)
+		}
+	}
+	return runtimeEnhancementTargetCacheStateFromView(view)
+}
+
+func projectTargetCache(view *runtimeEnhancementTargetLearningView, previous []runtimeEnhancementTargetCacheStoredEntry) *runtimeEnhancementTargetCacheState {
+	v := &runtimeEnhancementTargetCacheState{SchemaVersion: 1, ObservedAtUnixMS: view.observedAt, DiscardThroughUnixMS: view.discardThrough,
+		Barriers: make([]runtimeEnhancementTargetClearBarrier, len(view.barriers))}
+	for i, b := range view.barriers {
+		v.Barriers[i] = cloneScopedCacheBarrier(b)
+	}
+	if len(view.entries) == 0 {
+		return v
+	}
+	// Keep the previous order for surviving keys, including after eviction.
+	// Only additions require a sort. The small references avoid copying full
+	// keys or re-encoding them inside a sort comparison.
+	type orderedKey struct {
+		key   *runtimeEnhancementLearningKey
+		order string
+		prior *runtimeEnhancementTargetCacheStoredEntry
+	}
+	keys := make([]orderedKey, 0, len(view.entries))
+	for i := range previous {
+		old := &previous[i]
+		entry, found := view.entries[old.Key]
+		if !found {
+			continue
+		}
+		if entry.order == "" || len(keys) > 0 && entry.order <= keys[len(keys)-1].order {
+			keys = keys[:0] // Inconsistent prior order: canonicalize from the view.
+			break
+		}
+		keys = append(keys, orderedKey{&old.Key, entry.order, old})
+	}
+	if len(keys) != len(view.entries) {
+		known := make(map[string]*runtimeEnhancementLearningKey, len(keys))
+		for _, item := range keys {
+			known[item.order] = item.key
+		}
+		for k, entry := range view.entries {
+			if old := known[entry.order]; old != nil && *old == k {
+				continue
+			}
+			order := entry.order
+			if order == "" {
+				encoded, _ := json.Marshal(k)
+				order = string(encoded)
+			}
+			key := k
+			keys = append(keys, orderedKey{key: &key, order: order})
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].order < keys[j].order })
+	}
+	v.Entries = make([]runtimeEnhancementTargetCacheStoredEntry, len(keys))
+	for i, k := range keys {
+		entry := view.entries[*k.key]
+		row := entry.stored(*k.key)
+		if k.prior != nil && sameStoredTargetEntry(k.prior, &row) {
+			v.Entries[i] = *k.prior
+		} else {
+			v.Entries[i] = cloneScopedCacheEntry(row)
+		}
+	}
+	return v
 }
 func persistRuntimeEnhancementTargetLearningView(ctx context.Context, store *stateStore, cache *runtimeEnhancementTargetLearningStore, view *runtimeEnhancementTargetLearningView, savedOverride ...*runtimeEnhancementTargetCacheSaved) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
+	writer := learningWriter{ctx: ctx}
+	return writer.persist(store, cache, view, savedOverride...)
+}
+
+func (w *learningWriter) persist(store *stateStore, cache *runtimeEnhancementTargetLearningStore, view *runtimeEnhancementTargetLearningView, savedOverride ...*runtimeEnhancementTargetCacheSaved) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
 	}
-	if !store.mu.TryLock() {
-		return context.DeadlineExceeded
+	// The caller owns the live learning batch. Sort and detach it before
+	// joining the state writer. Interactive controls retain their zero-work
+	// busy response before inspecting any batch.
+	var next *runtimeEnhancementTargetCacheState
+	if w.head != nil {
+		next = store.projectTargetWrite(view)
+	}
+	if err := w.lock(store); err != nil {
+		return err
 	}
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
 		return err
 	}
+	w.sealCoverage()
 	evidenceMutation := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
 	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidenceMutation)
-	before := cloneStateFileForRuntimeMutation(store.state)
-	next := runtimeEnhancementTargetCacheStateFromView(view)
+	// Only RuntimeScopedTargetCache is replaced. The old graph remains
+	// immutable, so the common path needs no speculative rollback clone.
+	before := store.state
+	if next == nil {
+		next = store.projectTargetWrite(view)
+	}
 	if len(savedOverride) != 0 {
 		next.Saved = savedOverride[0]
 	} else if previous := store.state.RuntimeScopedTargetCache; previous != nil && previous.Saved != nil {
@@ -142,21 +236,18 @@ func persistRuntimeEnhancementTargetLearningView(ctx context.Context, store *sta
 	}
 	store.state.RuntimeScopedTargetCache = next
 	invalidateRuntimeEnhancementTargetDeletedProfiles(&store.state)
-	if err := validateRuntimeEnhancementTargetCacheState(&store.state); err != nil {
-		store.state = before
-		return err
-	}
-	if store.backend == nil {
-		version, err := store.nextVersionLocked()
-		if err != nil {
+	// SQLite validates the candidate as part of its one transaction.
+	if store.coreState == nil {
+		if err := validateRuntimeEnhancementTargetCacheState(&store.state); err != nil {
 			store.state = before
+			store.state.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(before.RuntimeScopedTargetCache)
 			return err
 		}
-		store.setVersionLocked(version)
-		publishRuntimeEnhancementAuthorityLocked(store)
-		return nil
 	}
-	err := store.commitMutationLocked(before)
+	err := store.commitRuntimeEvidenceLocked(before, w.qualifiedInteractions(store, view.observedAt)...)
+	if err != nil && !persistenceWasInstalled(err) {
+		store.state.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(before.RuntimeScopedTargetCache)
+	}
 	if err != nil && persistenceWasInstalled(err) {
 		// Even if durability is repaired before any flow reads Current(), an
 		// installed-but-uncertain write cannot leave the previous authenticated
@@ -175,6 +266,14 @@ func persistRuntimeEnhancementTargetLearningView(ctx context.Context, store *sta
 	return err
 }
 func validateRuntimeEnhancementTargetCacheState(state *stateFile) error {
+	return validateScopedCache(state, nil)
+}
+
+// Shape, ownership, time, uniqueness and aggregate bounds are always checked.
+// Only self-contained row validation can be reused, and only when every
+// stored field equals the sealed, previously committed record. Recovery and
+// open have no previous image and therefore perform full validation.
+func validateScopedCache(state *stateFile, matched *matchedTargetEvidence) error {
 	v := state.RuntimeScopedTargetCache
 	if v == nil {
 		return nil
@@ -182,64 +281,70 @@ func validateRuntimeEnhancementTargetCacheState(state *stateFile) error {
 	if v.SchemaVersion != 1 || v.ObservedAtUnixMS <= 0 || v.DiscardThroughUnixMS < 0 || v.DiscardThroughUnixMS > v.ObservedAtUnixMS || len(v.Entries) > 256 {
 		return ErrRuntimeEnhancementTargetLearning
 	}
-	validate := func(entries []runtimeEnhancementTargetCacheStoredEntry) error {
+	if matched == nil {
+		matched = &matchedTargetEvidence{}
+	}
+	validate := func(entries []runtimeEnhancementTargetCacheStoredEntry, old []*encodedScopedEvidence) error {
 		pairs := 0
-		seen := map[runtimeEnhancementLearningKey]bool{}
-		for _, entry := range entries {
+		seen := make(map[runtimeEnhancementLearningKey]bool, len(entries))
+		for i := range entries {
+			entry := &entries[i]
 			key := entry.Key
-			if b := entry.ShortBudget; b != nil && (key.Target.Protocol != routing.TargetTCP || b.StartedUnixMS <= 0 || b.StartedUnixMS > entry.LastUsedUnixMS || len(b.Reserved) != len(entry.Candidates) || slices.ContainsFunc(b.Reserved, func(n uint16) bool { return n > shortExplorationSamples })) {
+			if seen[key] || state.Profiles[key.Scope.ProfileID].Profile == nil ||
+				entry.LastUsedUnixMS > v.ObservedAtUnixMS || entry.Snapshot.ObservedAtUnixMS > v.ObservedAtUnixMS {
+				return ErrRuntimeEnhancementTargetLearning
+			}
+			seen[key] = true
+			if i < len(old) && old[i] != nil {
+				pairs += old[i].pairs
+				continue
+			}
+			if b := entry.ShortBudget; b != nil && (key.Target.Protocol != routing.TargetTCP || b.StartedUnixMS <= 0 || b.StartedUnixMS > entry.LastUsedUnixMS || b.Rechecks > shortReviewRoundLimit || len(b.Reserved) != len(entry.Candidates) || slices.ContainsFunc(b.Reserved, func(n uint16) bool { return n > shortExplorationSamples })) {
 				return ErrRuntimeEnhancementTargetLearning
 			}
 			if entry.PassiveQualification != nil && !validPassiveQualification(key, entry.Candidates, entry.Snapshot, entry.PassiveQualification) {
 				return ErrRuntimeEnhancementTargetLearning
 			}
-			if seen[key] || key.AutomaticGroupSHA256 != "" && !validConfigurationRevision(key.AutomaticGroupSHA256) || key.CandidateWindow > routing.MaxPolicyPaths || state.Profiles[key.Scope.ProfileID].Profile == nil || len(entry.Candidates) == 0 || len(entry.Candidates) > 8 || len(entry.Snapshot.Leases) != 1 ||
-				entry.LastUsedUnixMS <= 0 || entry.LastUsedUnixMS > v.ObservedAtUnixMS || entry.Snapshot.ObservedAtUnixMS > v.ObservedAtUnixMS || key.Target != entry.Snapshot.Leases[0].Target ||
+			if key.AutomaticGroupSHA256 != "" && !validConfigurationRevision(key.AutomaticGroupSHA256) || key.CandidateWindow > routing.MaxPolicyPaths || len(entry.Candidates) == 0 || len(entry.Candidates) > 8 || len(entry.Snapshot.Leases) != 1 ||
+				entry.LastUsedUnixMS <= 0 || key.Target != entry.Snapshot.Leases[0].Target ||
 				key.Scope.CollectionEpoch == 0 || key.Scope.SlotEpoch == 0 || key.Scope.RecordID == "" || key.RuleSpace == "" || key.OriginalAdapter == "" {
 				return ErrRuntimeEnhancementTargetLearning
 			}
-			seen[key] = true
-			if err := validateUDPTransferLedger(entry); err != nil {
+			if err := validateUDPTransferLedger(*entry); err != nil {
 				return err
 			}
-			if err := validateScopedTransferState(entry); err != nil {
+			if err := validateScopedTransferState(*entry); err != nil {
 				return err
 			}
-			if err := validateScopedAdoptions(entry); err != nil {
+			if err := validateScopedAdoptions(*entry); err != nil {
 				return err
 			}
-			if err := validateScopedDatagramAttempts(entry); err != nil {
+			if err := validateScopedDatagramAttempts(*entry); err != nil {
 				return err
 			}
 			if err := routing.ValidateTargetEvidenceSnapshot(entry.Snapshot, entry.Snapshot.Scope, entry.Snapshot.ScopeEpoch, entry.Snapshot.ObservedAtUnixMS); err != nil {
 				return err
 			}
-			paths := make([]routing.BoundPathRef, 0, len(entry.Candidates))
-			for _, candidate := range entry.Candidates {
+			if len(entry.Snapshot.Paths) != len(entry.Candidates) {
+				return ErrRuntimeEnhancementTargetLearning
+			}
+			for i, candidate := range entry.Candidates {
 				path, err := routing.ScopedNativeCandidatePath(entry.Snapshot.Scope.Profile, entry.Snapshot.Paths[0].GraphGeneration, candidate)
-				if err != nil {
+				if err != nil || path != entry.Snapshot.Paths[i] {
 					return ErrRuntimeEnhancementTargetLearning
 				}
-				paths = append(paths, path)
-			}
-			if !reflect.DeepEqual(paths, entry.Snapshot.Paths) {
-				return ErrRuntimeEnhancementTargetLearning
 			}
 			if key.Scope.ProfileID != entry.Snapshot.Scope.Profile.ID || key.Scope.ContentSHA256 != entry.Snapshot.Scope.Profile.ContentSHA256 || key.Scope.ConfigurationRevision != entry.Snapshot.Scope.ConfigurationRevision || key.DNSContextID != entry.Snapshot.Scope.DNSContextID || key.Scope.Network.OpaqueID != entry.Snapshot.Scope.NetworkContextID {
 				return ErrRuntimeEnhancementTargetLearning
 			}
-			pairsForEntry := map[routing.BoundPathRef]bool{}
-			for _, record := range entry.Snapshot.Records {
-				pairsForEntry[record.Key.Path] = true
-			}
-			pairs += len(pairsForEntry)
+			pairs += scopedEvidencePairCount(&entry.Snapshot)
 		}
 		if pairs > 256 {
 			return ErrRuntimeEnhancementTargetLearning
 		}
 		return nil
 	}
-	if err := validate(v.Entries); err != nil {
+	if err := validate(v.Entries, matched.image.active); err != nil {
 		return err
 	}
 	seenBarriers := map[runtimeEnhancementTargetClearBarrier]bool{}
@@ -253,7 +358,7 @@ func validateRuntimeEnhancementTargetCacheState(state *stateFile) error {
 		if v.Saved.ID == "" || v.Saved.ProfileID == "" || len(v.Saved.Entries) > 256 || v.Saved.ValidUntilUnixMS <= 0 {
 			return ErrRuntimeEnhancementTargetLearning
 		}
-		if err := validate(v.Saved.Entries); err != nil {
+		if err := validate(v.Saved.Entries, matched.image.saved); err != nil {
 			return err
 		}
 		for _, entry := range v.Saved.Entries {
@@ -275,34 +380,33 @@ func invalidateRuntimeEnhancementTargetDeletedProfiles(state *stateFile) {
 	// Published cache containers are retained by read snapshots. Profile
 	// deletion must replace, never overwrite their slices or Saved pointer.
 	next := *v
-	entries := make([]runtimeEnhancementTargetCacheStoredEntry, 0, len(v.Entries))
-	for _, entry := range v.Entries {
-		if state.Profiles[entry.Key.Scope.ProfileID].Profile != nil {
-			entries = append(entries, entry)
-		}
+	missing := func(entry runtimeEnhancementTargetCacheStoredEntry) bool {
+		return state.Profiles[entry.Key.Scope.ProfileID].Profile == nil
 	}
-	next.Entries = entries
-	barriers := make([]runtimeEnhancementTargetClearBarrier, 0, len(v.Barriers))
-	for _, barrier := range v.Barriers {
-		if state.Profiles[barrier.ProfileID].Profile != nil {
-			barriers = append(barriers, barrier)
-		}
+	if slices.ContainsFunc(v.Entries, missing) {
+		next.Entries = slices.DeleteFunc(slices.Clone(v.Entries), missing)
 	}
-	next.Barriers = barriers
+	removed := func(barrier runtimeEnhancementTargetClearBarrier) bool {
+		return state.Profiles[barrier.ProfileID].Profile == nil
+	}
+	if slices.ContainsFunc(v.Barriers, removed) {
+		next.Barriers = slices.DeleteFunc(slices.Clone(v.Barriers), removed)
+	}
 	if v.Saved != nil && state.Profiles[v.Saved.ProfileID].Profile == nil {
 		next.Saved = nil
 	}
-	if len(entries) == len(v.Entries) && len(barriers) == len(v.Barriers) && next.Saved == v.Saved {
-		return
+	if len(next.Entries) != len(v.Entries) || len(next.Barriers) != len(v.Barriers) || next.Saved != v.Saved {
+		state.RuntimeScopedTargetCache = &next
 	}
-	state.RuntimeScopedTargetCache = &next
 }
 
 // A pre-clear observation can still be delivered by a short-lived source
 // lease, or by an established flow that outlived that lease. Keep exact
 // cutoffs for both. The snapshot byte budget also applies to bursts of clears.
 func (cache *runtimeEnhancementTargetLearningStore) compactClearBarriers(view *runtimeEnhancementTargetLearningView, now int64) {
-	if len(view.barriers) == 0 {
+	if !slices.ContainsFunc(view.barriers, func(b runtimeEnhancementTargetClearBarrier) bool {
+		return now-b.ClearedAtUnixMS >= maxEnhancementCaptureLifetimeMS
+	}) {
 		return
 	}
 	cache.flowsMu.Lock()
@@ -311,7 +415,7 @@ func (cache *runtimeEnhancementTargetLearningStore) compactClearBarriers(view *r
 	for _, barrier := range view.barriers {
 		keep := now-barrier.ClearedAtUnixMS < maxEnhancementCaptureLifetimeMS
 		if !keep {
-			for flow := range cache.flows {
+			for _, flow := range cache.flows {
 				f := flow.private
 				if !f.retired.Load() && now < max(f.positiveUntil, scopedFlowTrialDeadline(flow)) &&
 					barrier.blocks(f.key, f.facts.StartedAtUnixMS) {
@@ -658,144 +762,53 @@ func finalizeScopedCacheReadSnapshot(store *stateStore, snapshot runtimeScopedCa
 }
 
 func (s *Service) ClearRuntimeEnhancementTargetCache(ctx context.Context, req RuntimeEnhancementTargetCacheRequest) (RuntimeEnhancementTargetCacheMutationResult, error) {
-	if ctx == nil || ctx.Err() != nil {
-		return RuntimeEnhancementTargetCacheMutationResult{}, ErrRuntimeEnhancementTargetLearning
-	}
-	store := s.stateStore()
-	if !store.mu.TryLock() {
-		return RuntimeEnhancementTargetCacheMutationResult{}, context.DeadlineExceeded
-	}
-	if err := validRuntimeEnhancementTargetCacheRequest(store, req); err != nil {
-		store.mu.Unlock()
-		return RuntimeEnhancementTargetCacheMutationResult{}, err
-	}
-	cache := store.scopedEnhancementLearning
-	if cache == nil {
-		cache = newRuntimeEnhancementTargetLearningStore(store.state.RuntimeScopedTargetCache)
-		store.scopedEnhancementLearning = cache
-	}
-	store.mu.Unlock()
-	if !cache.mu.TryLock() {
-		return RuntimeEnhancementTargetCacheMutationResult{}, context.DeadlineExceeded
-	}
-	defer cache.mu.Unlock()
-	previous := cache.view.Load()
-	if previous == nil {
-		previous = &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}}
-	}
-	next := newRuntimeEnhancementTargetLearningStore(runtimeEnhancementTargetCacheStateFromView(previous)).view.Load()
-	next.observedAt = req.NowUnixMS
-	saved := &runtimeEnhancementTargetCacheSaved{ProfileID: req.ProfileID}
-	auth := map[runtimeEnhancementLearningKey]bool{}
-	for key, entry := range previous.entries {
-		if key.Scope.ProfileID == req.ProfileID && (req.Target == nil || key.Target == *req.Target) {
-			saved.Entries = append(saved.Entries, runtimeEnhancementTargetCacheStoredEntry{ShortBudget: entry.shortBudget, PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
-			saved.ValidUntilUnixMS = max(saved.ValidUntilUnixMS, scopedCacheDiagnosticUntil(saved.Entries[len(saved.Entries)-1]))
-			auth[key] = entry.nativeAuthenticated
-			delete(next.entries, key)
-		} else {
-			// Preserve the original immutable same-process record, including
-			// its private observations/fences; no raw history gains authority.
-			next.entries[key] = entry
-		}
-	}
-	cache.addClearBarrier(next, req)
-	var persistErr error
-	if len(saved.Entries) != 0 {
-		sort.Slice(saved.Entries, func(i, j int) bool {
-			a, _ := json.Marshal(saved.Entries[i].Key)
-			b, _ := json.Marshal(saved.Entries[j].Key)
-			return string(a) < string(b)
-		})
-		encoded, _ := json.Marshal(saved)
-		h := sha256.Sum256(encoded)
-		saved.ID = "sha256:" + hex.EncodeToString(h[:])
-		persistErr = persistRuntimeEnhancementTargetLearningView(ctx, store, cache, next, saved)
-	} else {
-		// An empty clear still installs a barrier against in-flight outcomes.
-		persistErr = persistRuntimeEnhancementTargetLearningView(ctx, store, cache, next)
-	}
-	if persistErr != nil {
-		return RuntimeEnhancementTargetCacheMutationResult{}, persistErr
-	}
-	store.mu.Lock()
-	version := store.versionLocked()
-	store.mu.Unlock()
-	if saved.ID != "" {
-		cache.savedAuthenticated = map[string]map[runtimeEnhancementLearningKey]bool{saved.ID: auth}
-	}
-	cache.view.Store(next)
-	unique := map[routing.TargetIdentity]bool{}
-	for _, entry := range saved.Entries {
-		unique[entry.Key.Target] = true
-	}
-	return RuntimeEnhancementTargetCacheMutationResult{SourceStateVersion: version, SnapshotID: saved.ID, AffectedTargets: uint32(len(unique))}, nil
+	return s.editScopedCache(ctx, req, false)
 }
+
 func (s *Service) RestoreRuntimeEnhancementTargetCache(ctx context.Context, req RuntimeEnhancementTargetCacheRequest) (RuntimeEnhancementTargetCacheMutationResult, error) {
-	if ctx == nil || ctx.Err() != nil {
-		return RuntimeEnhancementTargetCacheMutationResult{}, ErrRuntimeEnhancementTargetLearning
+	return s.editScopedCache(ctx, req, true)
+}
+
+// The direct API and the journaled command use the same exact-target edit.
+// An address filter belongs to a read and cannot stand in for clear-all.
+func (s *Service) editScopedCache(ctx context.Context, req RuntimeEnhancementTargetCacheRequest, restore bool) (RuntimeEnhancementTargetCacheMutationResult, error) {
+	var zero RuntimeEnhancementTargetCacheMutationResult
+	if ctx == nil || ctx.Err() != nil || req.Address != nil {
+		return zero, ErrRuntimeEnhancementTargetLearning
 	}
 	store := s.stateStore()
-	store.mu.Lock()
+	if !store.mu.TryLock() {
+		return zero, context.DeadlineExceeded
+	}
 	if err := validRuntimeEnhancementTargetCacheRequest(store, req); err != nil {
 		store.mu.Unlock()
-		return RuntimeEnhancementTargetCacheMutationResult{}, err
+		return zero, err
 	}
-	v := cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
 	cache := store.scopedEnhancementLearning
+	current := store.state.RuntimeScopedTargetCache
 	if cache == nil {
-		cache = newRuntimeEnhancementTargetLearningStore(v)
+		cache = newRuntimeEnhancementTargetLearningStore(current)
 		store.scopedEnhancementLearning = cache
 	}
+	// Take the cache writer only if immediately available. The immutable
+	// snapshot and private view are now from the same writer turn.
+	owned := cache.mu.TryLock()
 	store.mu.Unlock()
-	if v == nil || v.Saved == nil || v.Saved.ProfileID != req.ProfileID || v.Saved.ID != req.SnapshotID || v.Saved.ValidUntilUnixMS <= req.NowUnixMS {
-		return RuntimeEnhancementTargetCacheMutationResult{}, errors.New("scoped cache: saved facts unavailable or expired")
-	}
-	if !cache.mu.TryLock() {
-		return RuntimeEnhancementTargetCacheMutationResult{}, context.DeadlineExceeded
+	if !owned {
+		return zero, context.DeadlineExceeded
 	}
 	defer cache.mu.Unlock()
-	// The saved snapshot may have changed while waiting for the cache writer.
-	if !store.mu.TryLock() {
-		return RuntimeEnhancementTargetCacheMutationResult{}, context.DeadlineExceeded
+	edit, err := cache.stageEdit(req, current, restore)
+	if err != nil {
+		return zero, err
 	}
-	v = cloneRuntimeEnhancementTargetCacheState(store.state.RuntimeScopedTargetCache)
-	store.mu.Unlock()
-	if v == nil || v.Saved == nil || v.Saved.ProfileID != req.ProfileID || v.Saved.ID != req.SnapshotID || v.Saved.ValidUntilUnixMS <= req.NowUnixMS {
-		return RuntimeEnhancementTargetCacheMutationResult{}, errors.New("scoped cache: saved facts changed or expired")
+	if err := persistRuntimeEnhancementTargetLearningView(ctx, store, cache, edit.next, edit.saved); err != nil {
+		return zero, err
 	}
-	previous := cache.view.Load()
-	next := newRuntimeEnhancementTargetLearningStore(runtimeEnhancementTargetCacheStateFromView(previous)).view.Load()
-	next.observedAt = req.NowUnixMS
-	for key, entry := range previous.entries {
-		// Undo does not reload or renew records that were never cleared.
-		next.entries[key] = entry
-	}
-	changed := map[routing.TargetIdentity]bool{}
-	for _, stored := range v.Saved.Entries {
-		if scopedCacheDiagnosticUntil(stored) <= req.NowUnixMS {
-			continue
-		}
-		if _, exists := next.entries[stored.Key]; exists {
-			// Undo never replaces newer post-clear evidence or active cooling.
-			continue
-		}
-		entry := runtimeEnhancementTargetLearningEntry{shortBudget: stored.ShortBudget, passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
-		if !entry.nativeAuthenticated {
-			entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
-		}
-		encoded, _ := json.Marshal(stored.Key)
-		entry.order = string(encoded)
-		next.entries[stored.Key] = entry
-		changed[stored.Key.Target] = true
-	}
-	pruneEnhancementLearningView(next, req.NowUnixMS)
-	if err := persistRuntimeEnhancementTargetLearningView(ctx, store, cache, next); err != nil {
-		return RuntimeEnhancementTargetCacheMutationResult{}, err
-	}
-	cache.view.Store(next)
+	cache.savedAuthenticated = edit.auth
+	cache.view.Store(edit.next)
 	store.mu.Lock()
 	version := store.versionLocked()
 	store.mu.Unlock()
-	return RuntimeEnhancementTargetCacheMutationResult{SourceStateVersion: version, SnapshotID: req.SnapshotID, AffectedTargets: uint32(len(changed))}, nil
+	return RuntimeEnhancementTargetCacheMutationResult{SourceStateVersion: version, SnapshotID: edit.receipt.SnapshotID, AffectedTargets: edit.receipt.AffectedTargets}, nil
 }

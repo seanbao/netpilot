@@ -139,6 +139,28 @@ class AndroidOrdinaryRouteObservationHookupTest {
         assertEquals(2L, fixture.pump.status().acknowledgedItems)
     }
 
+    @Test fun `ordinary commit with late acknowledgement only settles duplicates on the next drain`() {
+        val fixture = PumpFixture(ordinaryOnly = true)
+        fixture.corrupt = { it.remove("rows"); it.put("retry", true) }
+        assertFalse(fixture.drain())
+        assertEquals(listOf("persist"), fixture.actions)
+        assertEquals(2, fixture.pump.status().pendingItems)
+        assertEquals(0L, fixture.pump.status().acknowledgedItems)
+        fixture.corrupt = { encoded ->
+            val rows = encoded.getJSONArray("rows")
+            repeat(rows.length()) { i ->
+                rows.getJSONObject(i).put("disposition", "duplicate").put("reason_code", "ordinary_already_recorded")
+            }
+        }
+        assertTrue(fixture.drain())
+        assertEquals(listOf("persist", "persist", "ack"), fixture.actions)
+        assertEquals(0, fixture.learned)
+        assertEquals(0, fixture.pump.status().pendingItems)
+        assertEquals(0L, fixture.pump.status().ordinaryAcceptedItems)
+        assertEquals(2L, fixture.pump.status().ordinaryDuplicateItems)
+        assertEquals(2L, fixture.pump.status().acknowledgedItems)
+    }
+
     @Test fun `persist failure retains exact pending and ACK failure never reports twice`() {
         val failed = PumpFixture()
         failed.persistFailure = true

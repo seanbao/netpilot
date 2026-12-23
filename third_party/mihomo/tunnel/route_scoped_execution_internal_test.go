@@ -86,6 +86,28 @@ func TestScopedContextFacetCannotBypassPromotedOwnerOrOrdinaryObserver(t *testin
 	}
 }
 
+func TestClosedObservationHonorsPublishedMillisecondExpiry(t *testing.T) {
+	for _, retention := range []time.Duration{500 * time.Millisecond, 2 * time.Second} {
+		for _, fraction := range []time.Duration{0, time.Nanosecond, 823 * time.Microsecond, time.Millisecond - time.Nanosecond} {
+			closed := time.UnixMilli(123456789).Add(fraction)
+			expiry := time.UnixMilli(closed.UnixMilli() + retention.Milliseconds())
+			if closedObservationWithin(closed, closed.Add(-time.Nanosecond), retention) ||
+				!closedObservationWithin(closed, closed, retention) ||
+				!closedObservationWithin(closed, expiry.Add(-time.Nanosecond), retention) ||
+				closedObservationWithin(closed, expiry, retention) ||
+				closedObservationWithin(closed, expiry.Add(time.Nanosecond), retention) {
+				t.Errorf("close fraction %v and retention %v disagree with exclusive receipt expiry", fraction, retention)
+			}
+		}
+	}
+	// No millisecond deadline exists for a caller specifying a finer bound.
+	closed := time.UnixMilli(123456789).Add(970 * time.Microsecond)
+	if !closedObservationWithin(closed, closed.Add(49*time.Microsecond), 50*time.Microsecond) ||
+		closedObservationWithin(closed, closed.Add(50*time.Microsecond), 50*time.Microsecond) {
+		t.Fatal("precision was lost for a sub-millisecond retention")
+	}
+}
+
 func TestClosedObservationClockBoundDoesNotMintNativeAuthority(t *testing.T) {
 	const retention = 2 * time.Second
 	var missing *RouteScopedTCPFlow
@@ -176,6 +198,11 @@ func ScopedExecutionTestUDP(ctx context.Context, p C.Proxy, m *C.Metadata) (C.Pa
 	c, _, err := listenRoutePacket(ctx, p, m)
 	return c, err
 }
+func ScopedExecutionTestSharedDefault(e *RouteScopedExecution) bool {
+	return e != nil && e.baseline == e.candidate && e.baselineChain == e.chain &&
+		e.chain != nil && e.chain.binding == e.candidate && !e.chain.fixedChoices
+}
+
 func ScopedExecutionTestCurrent(e *RouteScopedExecution, ctx context.Context) bool {
 	return e.current(ctx)
 }

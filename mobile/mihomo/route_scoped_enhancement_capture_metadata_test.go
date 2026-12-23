@@ -56,7 +56,7 @@ func captureMetadataState(t *testing.T, collection *ScopedEnhancementExecutionCo
 	s := captureMetadataReadState{
 		set: installedScopedEnhancements.Load(), collection: p, native: currentRouteNativeInspection, retained: first.native,
 		catalog: currentRouteAuthorityRead, owner: currentRouteAuthorityOwner.Load(), dns: dnsCapture,
-		installed: p.installed.Load(), retired: p.retired.Load(), expired: p.expired.Load(), nativeRevoked: first.native.revoked,
+		installed: p.installed.Load(), retired: p.retired.Load(), expired: p.expired.Load(), nativeRevoked: first.native.revoked.Load(),
 		dnsRevoked: first.dns.revoked.Load(), nativeHeader: first.native.encoded, parentHeader: first.native.catalog.encoded,
 		issued: first.native.created, deadline: first.native.deadline, sharedUntil: p.deadline,
 		sessions: append([]*ScopedEnhancementExecution(nil), p.set.sessions...),

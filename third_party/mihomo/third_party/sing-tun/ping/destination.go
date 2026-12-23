@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/sing-tun"
@@ -31,6 +32,7 @@ type Destination struct {
 	timeout       time.Duration
 	requestAccess sync.Mutex
 	requests      map[pingRequest]time.Time
+	sent          atomic.Int64 // Diagnostic count only, never evidence for TCP/UDP selection.
 }
 
 type pingRequest struct {
@@ -79,16 +81,29 @@ func ConnectDestination(
 
 func (d *Destination) loopRead() {
 	defer d.Close()
+	// The route writer borrows bytes only through WritePacket. Reuse this
+	// buffer even for filtered or invalid packets and release on every exit.
+	buffer := buf.NewSize(maxICMPPacketSize)
+	defer buffer.Release()
+	var replies int64
 	for {
-		buffer := buf.NewSize(maxICMPPacketSize)
-		err := d.conn.SetReadDeadline(time.Now().Add(d.timeout))
-		if err != nil {
-			d.logger.ErrorContext(d.ctx, E.Cause(err, "set read deadline for ICMP conn"))
+		buffer.Reset()
+		if d.timeout > 0 {
+			if err := d.conn.SetReadDeadline(time.Now().Add(d.timeout)); err != nil {
+				d.logger.ErrorContext(d.ctx, E.Cause(err, "set read deadline for ICMP conn"))
+				return
+			}
 		}
-		err = d.conn.ReadIP(buffer)
-		if err != nil {
-			buffer.Release()
-			if !E.IsClosed(err) {
+		if err := d.conn.ReadIP(buffer); err != nil {
+			switch {
+			case E.IsClosed(err):
+			case d.timeout > 0 && errors.Is(err, os.ErrDeadlineExceeded):
+				// A fresh idle window starts after each reply. Its normal
+				// end is not a socket error. Counts only describe this reader.
+				if d.sent.Load() > replies {
+					d.logger.WarnContext(d.ctx, "ICMP receive window ended with fewer replies than requests")
+				}
+			default:
 				d.logger.ErrorContext(d.ctx, E.Cause(err, "receive ICMP echo reply"))
 			}
 			return
@@ -108,16 +123,8 @@ func (d *Destination) loopRead() {
 				if icmpHdr.Type() != header.ICMPv4EchoReply {
 					continue
 				}
-				var requestExists bool
 				request := pingRequest{Source: ipHdr.DestinationAddr(), Destination: ipHdr.SourceAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()}
-				d.requestAccess.Lock()
-				_, loaded := d.requests[request]
-				if loaded {
-					requestExists = true
-					delete(d.requests, request)
-				}
-				d.requestAccess.Unlock()
-				if !requestExists {
+				if !d.consumeRequest(request) {
 					continue
 				}
 			}
@@ -137,85 +144,107 @@ func (d *Destination) loopRead() {
 				if icmpHdr.Type() != header.ICMPv6EchoReply {
 					continue
 				}
-				var requestExists bool
 				request := pingRequest{Source: ipHdr.DestinationAddr(), Destination: ipHdr.SourceAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()}
-				d.requestAccess.Lock()
-				_, loaded := d.requests[request]
-				if loaded {
-					requestExists = true
-					delete(d.requests, request)
-				}
-				d.requestAccess.Unlock()
-				if !requestExists {
+				if !d.consumeRequest(request) {
 					continue
 				}
 			}
 			d.logger.TraceContext(d.ctx, "read ICMPv6 echo reply from ", ipHdr.SourceAddr(), " to ", ipHdr.DestinationAddr(), " id ", icmpHdr.Ident(), " seq ", icmpHdr.Sequence())
 		}
-		err = d.routeContext.WritePacket(buffer.Bytes())
-		if err != nil {
+		replies++
+		if err := d.routeContext.WritePacket(buffer.Bytes()); err != nil {
 			d.logger.ErrorContext(d.ctx, E.Cause(err, "write ICMP echo reply"))
 		}
-		buffer.Release()
 	}
 }
 
 func (d *Destination) WritePacket(packet *buf.Buffer) error {
+	var request pingRequest
 	if !d.destination.Is6() {
 		ipHdr := header.IPv4(packet.Bytes())
 		if !ipHdr.IsValid(packet.Len()) {
+			packet.Release()
 			return E.New("invalid IPv4 header")
 		}
 		if ipHdr.PayloadLength() < header.ICMPv4MinimumSize {
+			packet.Release()
 			return E.New("invalid ICMPv4 header")
 		}
 		icmpHdr := header.ICMPv4(ipHdr.Payload())
-		if d.needFilter() {
-			d.registerRequest(pingRequest{Source: ipHdr.SourceAddr(), Destination: ipHdr.DestinationAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()})
-		}
+		request = pingRequest{Source: ipHdr.SourceAddr(), Destination: ipHdr.DestinationAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()}
 		d.logger.TraceContext(d.ctx, "write ICMPv4 echo request from ", ipHdr.SourceAddr(), " to ", ipHdr.DestinationAddr(), " id ", icmpHdr.Ident(), " seq ", icmpHdr.Sequence())
 	} else {
 		ipHdr := header.IPv6(packet.Bytes())
 		if !ipHdr.IsValid(packet.Len()) {
+			packet.Release()
 			return E.New("invalid IPv6 header")
 		}
 		if ipHdr.PayloadLength() < header.ICMPv6MinimumSize {
+			packet.Release()
 			return E.New("invalid ICMPv6 header")
 		}
 		icmpHdr := header.ICMPv6(ipHdr.Payload())
-		if d.needFilter() {
-			d.registerRequest(pingRequest{Source: ipHdr.SourceAddr(), Destination: ipHdr.DestinationAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()})
-		}
+		request = pingRequest{Source: ipHdr.SourceAddr(), Destination: ipHdr.DestinationAddr(), Identifier: icmpHdr.Ident(), Sequence: icmpHdr.Sequence()}
 		d.logger.TraceContext(d.ctx, "write ICMPv6 echo request from ", ipHdr.SourceAddr(), " to ", ipHdr.DestinationAddr(), " id ", icmpHdr.Ident(), " seq ", icmpHdr.Sequence())
 	}
-	return d.conn.WriteIP(packet)
+	var registered time.Time
+	if d.needFilter() {
+		registered = d.registerRequest(request)
+	}
+	if err := d.conn.WriteIP(packet); err != nil {
+		if !registered.IsZero() {
+			d.requestAccess.Lock()
+			if d.requests[request] == registered {
+				delete(d.requests, request)
+			}
+			d.requestAccess.Unlock()
+		}
+		return err
+	}
+	d.sent.Add(1)
+	return nil
 }
 
 func (d *Destination) needFilter() bool {
 	return !d.conn.isLinuxUnprivileged()
 }
 
-func (d *Destination) registerRequest(request pingRequest) {
+func (d *Destination) consumeRequest(request pingRequest) bool {
+	d.requestAccess.Lock()
+	defer d.requestAccess.Unlock()
+	created, ok := d.requests[request]
+	if !ok {
+		return false
+	}
+	delete(d.requests, request)
+	return d.timeout <= 0 || time.Since(created) < d.timeout
+}
+
+func (d *Destination) registerRequest(request pingRequest) time.Time {
 	const requestsLimit = 1024
 	d.requestAccess.Lock()
 	defer d.requestAccess.Unlock()
 	now := time.Now()
-	var (
-		oldestRequest  pingRequest
-		oldestCreateAt = now
-	)
-	for oldRequest, createdAt := range d.requests {
-		if now.Sub(createdAt) > d.timeout {
-			delete(d.requests, oldRequest)
-		} else if createdAt.Before(oldestCreateAt) {
-			oldestRequest = oldRequest
-			oldestCreateAt = createdAt
+	// Validate age on consumption. Most sends are a single map write,
+	// with a bounded expiry/eviction pass only when the table is full.
+	if _, exists := d.requests[request]; !exists && len(d.requests) >= requestsLimit {
+		var oldestRequest pingRequest
+		var oldest time.Time
+		for key, created := range d.requests {
+			if d.timeout > 0 && now.Sub(created) >= d.timeout {
+				delete(d.requests, key)
+				continue
+			}
+			if oldest.IsZero() || created.Before(oldest) {
+				oldestRequest, oldest = key, created
+			}
+		}
+		if len(d.requests) >= requestsLimit {
+			delete(d.requests, oldestRequest)
 		}
 	}
-	if len(d.requests) > requestsLimit {
-		delete(d.requests, oldestRequest)
-	}
 	d.requests[request] = now
+	return now
 }
 
 func (d *Destination) Close() error {

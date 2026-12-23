@@ -30,8 +30,42 @@ current source. Each is accepted only by its explicitly named reader:
 
 - `pre-tls-race-a7de.schema.pb` preserves the descriptor from commit `25561acc` for `HistoricalPreTLSRaceProtocol`. Removing the optional cache field 14 and its six-field message recovers these bytes exactly.
 
+- `pre-monitor-batch-3677.schema.pb` preserves the exact 200668 bytes from commit
+  `3654a2e58` for `HistoricalPreMonitorBatchProtocol`. Removing only OP123
+  request field 4, response field 19, RuntimeHostPlan, RuntimeRouteDecision
+  fields 5–9 and RuntimeRouteSelectionBasis recovers that descriptor byte for byte.
+
+- `pre-selection-detail-d71f.schema.pb` preserves the descriptor used by 8338.
+  Removing the three additional `RuntimeRouteSelectionBasis` values (11–13)
+  reproduces its exact bytes for `HistoricalPreSelectionDetailProtocol`.
+
+- `pre-direct-family-c938.schema.pb` preserves the 8346 descriptor. Removing
+  only field 10 from `RuntimeRouteDecision` recovers the exact bytes used by
+  `HistoricalPreDirectFamilyProtocol`.
+
+- `pre-race-skip-f9c3.schema.pb` preserves the 8358 descriptor with SHA-256
+  `f9c3949d336be8deb2d21ef15a0b98f35e6e92fa81a30dd97945e05151646afe`. Removing
+  `RuntimeRouteDecision` field 11 and `RuntimeTLSRaceSkip` restores the bytes read
+  by `HistoricalPreRaceSkipProtocol`.
+
+- `pre-background-handshake-f83f.schema.pb` preserves the 8361 descriptor.
+  Removing field 7 (`background_handshake`) from the permission intent and
+  reviewed permissions exactly recovers the descriptor with SHA-256
+  `f83f5627be16af3370ce0ed2bf334be48f34e94f88efd889c9ced521aabc8cb2`. Earlier saved preferences cannot
+  start background connections.
+
+- `pre-selection-context-0f26.schema.pb` retains the 8368 descriptor, SHA-256
+  `0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45`.
+  Removing only `RuntimeSelectionDetail` and `RuntimeRouteDecision` fields 12
+  and 13 restores the original bytes. These observations confer no authority.
+
+- `pre-startup-check-08f7.schema.pb` retains the 8363 descriptor, SHA-256
+  `08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7`.
+  Removing optional field 7 and its synthetic oneof from both `UiPreferences`
+  and `UpdateUiPreferencesRequest` restores these bytes exactly.
+
 The default `Protocol` accepts current schema SHA-256
-`367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08`.
+`0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45`.
 Removing OP167 and the additive QUIC fields recovers the pinned pre-Wave V3-1 descriptor.
 From that V2 descriptor, removing OP166, the selector group projections, and the additive UDP
 diagnostic fields reproduces the exact pre-Wave V2-1 descriptor. All 225 pinned
@@ -92,3 +126,5 @@ current acceptance. Old full-run evidence retains its original verifier identity
 The upgrade-retention consumer selects one of these exact bytes from the retained
 original checkpoint fingerprint and checks every original request/response header
 against that same reader. There is no decoder probing or current-schema fallback.
+
+- `pre-trial-pacing-5d3f.schema.pb` is the 203696-byte descriptor delivered in 8369, SHA-256 `5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7`. Only `HistoricalPrePacingProtocol` reads it. Version 8370 adds eight display values to `RuntimeSelectionDetail`.

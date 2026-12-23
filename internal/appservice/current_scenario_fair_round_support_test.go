@@ -36,7 +36,7 @@ func currentScenarioFairAdopt(t *testing.T, f *currentManualFixture, rank routin
 	if chain == nil || !chain.NativeCurrent() {
 		t.Fatal("actual selected actor/chain unavailable", candidate)
 	}
-	priorCount := len(f.learner.private.selectionStore().priors)
+	priorCount := f.learner.private.selectionStore().priorCount
 	now := f.clock.Add(1)
 	id := fmt.Sprintf("scenario-fair-transfer-adopt:%d", now)
 	native := &scopedTransferTestAdmission{lease: f.lease, live: true, facts: RuntimeEnhancementTargetOutcome{
@@ -69,7 +69,7 @@ func currentScenarioFairAdopt(t *testing.T, f *currentManualFixture, rank routin
 				adoption.UploadBytes > 0 && adoption.DownloadBytes > 0
 		}
 	}
-	if !found || priorCount != len(f.learner.private.selectionStore().priors) {
+	if !found || priorCount != f.learner.private.selectionStore().priorCount {
 		t.Fatal("actual transfer adoption missing or ordinary sticky prior was created")
 	}
 }

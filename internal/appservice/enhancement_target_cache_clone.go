@@ -17,16 +17,18 @@ func cloneScopedCacheState(v *runtimeEnhancementTargetCacheState) *runtimeEnhanc
 	}
 	return &runtimeEnhancementTargetCacheState{
 		SchemaVersion: v.SchemaVersion, ObservedAtUnixMS: v.ObservedAtUnixMS, DiscardThroughUnixMS: v.DiscardThroughUnixMS,
-		Entries: scopedCacheSlice(v.Entries, false, cloneScopedCacheEntry),
-		Barriers: scopedCacheSlice(v.Barriers, false, func(x runtimeEnhancementTargetClearBarrier) runtimeEnhancementTargetClearBarrier {
-			x.Target = cloneScopedCacheTarget(x.Target)
-			return scopedCacheJSONLeaf(x, x.ProfileID)
-		}),
+		Entries:  scopedCacheSlice(v.Entries, false, cloneScopedCacheEntry),
+		Barriers: scopedCacheSlice(v.Barriers, false, cloneScopedCacheBarrier),
 		Saved: scopedCachePointer(v.Saved, func(x runtimeEnhancementTargetCacheSaved) runtimeEnhancementTargetCacheSaved {
 			x.Entries = scopedCacheSlice(x.Entries, false, cloneScopedCacheEntry)
 			return scopedCacheJSONLeaf(x, x.ID, x.ProfileID)
 		}),
 	}
+}
+
+func cloneScopedCacheBarrier(x runtimeEnhancementTargetClearBarrier) runtimeEnhancementTargetClearBarrier {
+	x.Target = cloneScopedCacheTarget(x.Target)
+	return scopedCacheJSONLeaf(x, x.ProfileID)
 }
 
 func cloneScopedCacheEntry(x runtimeEnhancementTargetCacheStoredEntry) runtimeEnhancementTargetCacheStoredEntry {

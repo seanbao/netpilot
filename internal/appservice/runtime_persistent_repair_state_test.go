@@ -163,7 +163,7 @@ func TestPersistentRepairSchema17MigrationPreservesExactPayloadAndReceipts(t *te
 	if err = db.QueryRow("SELECT state_schema FROM core_state_meta WHERE singleton=1").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	if schema != coreStateSQLiteStorageSchema || loaded.version != version || !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.state.RuntimePersistentRepairs != nil || !reflect.DeepEqual(loaded.state.MutationJournal, store.state.MutationJournal) {
+	if schema != coreStateSQLiteStorageSchema || loaded.version != version || !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.state.RuntimePersistentRepairs != nil || !reflect.DeepEqual(loaded.state.MutationJournal, store.state.MutationJournal) {
 		t.Fatal("schema migration invented rules or rewrote prior state")
 	}
 }

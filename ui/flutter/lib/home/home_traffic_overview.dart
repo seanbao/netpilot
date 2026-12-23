@@ -24,6 +24,8 @@ import 'home_live_connections.dart';
 import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
+import 'home_route_outcome.dart';
+import 'home_route_review.dart';
 import 'home_selector_group_sheet.dart';
 import 'home_selector_probe_history.dart';
 import 'home_selector_selection_result.dart';
@@ -187,48 +189,62 @@ class _HomeTrafficProjection {
 }
 
 class _HomeTrafficRoutes {
-  _HomeTrafficRoutes(this.connections, {String? preferred}) {
-    for (final line in connections) {
-      final row = line.observation;
-      final existing = targets[line.target]?.observation;
-      if (existing == null ||
-          line.id == preferred ||
-          (targets[line.target]?.id != preferred &&
-              (row.active && !existing.active ||
-                  row.active == existing.active &&
-                      row.lastEventAt > existing.lastEventAt))) {
-        targets[line.target] = line;
-      }
-      if (row.lastEventAt > mostRecentObservation) {
-        mostRecentObservation = row.lastEventAt;
-      }
-      for (final id in line.nodeIds) {
-        byNode.putIfAbsent(id, () => []).add(line);
-      }
-      if (line.direct) directCount++;
-      if (line.exitNodeId != null) viaNodeCount++;
-    }
-    ordered = targets.keys.toList()
-      ..sort((a, b) {
-        final exitA = targets[a]!.exitNodeId;
-        final exitB = targets[b]!.exitNodeId;
-        final byExit = exitA == null
-            ? (exitB == null ? 0 : 1)
-            : (exitB == null ? -1 : exitA.compareTo(exitB));
-        if (byExit != 0) return byExit;
-        final endpoint = targetEndpoint(a).compareTo(targetEndpoint(b));
-        return endpoint == 0 ? a.protocol.compareTo(b.protocol) : endpoint;
-      });
-  }
+  _HomeTrafficRoutes(this.connections);
 
   final List<HomeNetworkConnection> connections;
-  final targets = <TargetIdentityView, HomeNetworkConnection>{};
-  late final List<TargetIdentityView> ordered;
-  final byNode = <String, List<HomeNetworkConnection>>{};
+
+  // A live atlas uses all sockets, including separate exits for the same
+  // target. Only the standalone evidence view needs a per-target sort.
+  late final targets = _collectTargets();
+  late final ordered = targets.keys.toList()
+    ..sort((a, b) {
+      final exitA = targets[a]!.exitNodeId;
+      final exitB = targets[b]!.exitNodeId;
+      final byExit = exitA == null
+          ? (exitB == null ? 0 : 1)
+          : (exitB == null ? -1 : exitA.compareTo(exitB));
+      if (byExit != 0) return byExit;
+      final endpoint = targetEndpoint(a).compareTo(targetEndpoint(b));
+      return endpoint == 0 ? a.protocol.compareTo(b.protocol) : endpoint;
+    });
+
+  Map<TargetIdentityView, HomeNetworkConnection> _collectTargets() {
+    final result = <TargetIdentityView, HomeNetworkConnection>{};
+    for (final line in connections) {
+      final row = line.observation;
+      final existing = result[line.target]?.observation;
+      if (existing == null ||
+          row.active && !existing.active ||
+          row.active == existing.active &&
+              row.lastEventAt > existing.lastEventAt) {
+        result[line.target] = line;
+      }
+    }
+    return result;
+  }
+
+  late final byNode = _collectNodes();
+  Map<String, List<HomeNetworkConnection>> _collectNodes() {
+    final result = <String, List<HomeNetworkConnection>>{};
+    for (final line in connections) {
+      for (final id in line.nodeIds) {
+        result.putIfAbsent(id, () => []).add(line);
+      }
+    }
+    return result;
+  }
+
   late final counts = {
     for (final entry in byNode.entries) entry.key: entry.value.length
   };
-  int mostRecentObservation = 0, directCount = 0, viaNodeCount = 0;
+  late final directCount = connections.where((line) => line.direct).length;
+  late final viaNodeCount =
+      connections.where((line) => line.exitNodeId != null).length;
+  late final mostRecentObservation = connections.fold<int>(
+      0,
+      (latest, line) => latest > line.observation.lastEventAt
+          ? latest
+          : line.observation.lastEventAt);
 }
 
 typedef _CloseAllConnections = Future<LiveConnectionsCloseResult> Function();
@@ -247,6 +263,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   Timer? _refresh, _telemetryTimer, _projectionExpiry;
   int? _samplingGeneration;
   bool _telemetryEventPending = false;
+  bool _batchRefreshPending = false, _firstBatch = true;
   int _generation = 0;
   bool _visible = false, _foreground = true, _reading = false, _failed = false;
   bool _needsFreshRead = true;
@@ -512,6 +529,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   void _restart({bool clear = false}) {
     _generation++;
     _telemetryEventPending = false;
+    _batchRefreshPending = false;
+    _firstBatch = true;
     _refresh?.cancel();
     _telemetryTimer?.cancel();
     _telemetryTimer = null;
@@ -587,7 +606,23 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           (_liveTelemetry.value?.activeCount ?? 0) == 0 &&
           (sample?.activeCount ?? 0) > 0 &&
           _currentProjection.scene.connections.isEmpty;
+      final last = _liveTelemetry.value;
+      final newBatch = widget.liveTelemetryChanges != null &&
+          sample != null &&
+          widget.desktopOwnerEpoch == sample.producerEpoch &&
+          (sample.observationReports ?? 0) >
+              (last?.producerEpoch == sample.producerEpoch
+                  ? last?.observationReports ?? 0
+                  : 0);
       final ownersChanged = _updateLiveTelemetry(sample);
+      // Only refresh on an acknowledged batch. Counters alone should animate
+      // the graph without reading Core on every telemetry frame.
+      if (newBatch &&
+          !_batchRefreshPending &&
+          (last != null || _currentProjection.scene.connections.isEmpty)) {
+        _batchRefreshPending = true;
+        if (!_reading) _scheduleRead();
+      }
       if (_inspectionOpen && ownersChanged) _connectionChanges.value++;
       if (firstActivity) unawaited(_read());
     } finally {
@@ -642,9 +677,23 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     return changedOwners || previous?.activeCount != telemetry?.activeCount;
   }
 
+  void _scheduleRead() {
+    _refresh?.cancel();
+    // Only the first batch can bypass coalescing. A closed connection
+    // may be hidden by the log policy, leaving the visible window empty.
+    final delay = _batchRefreshPending && _hasFreshSnapshot
+        ? (_firstBatch && _currentProjection.scene.connections.isEmpty
+            ? Duration.zero
+            : const Duration(milliseconds: 1200))
+        : const Duration(seconds: 8);
+    _refresh = Timer(delay, () => unawaited(_read()));
+  }
+
   Future<void> _read() async {
     if (!_active || _reading) return;
     _reading = true;
+    if (_batchRefreshPending) _firstBatch = false;
+    _batchRefreshPending = false;
     final generation = _generation;
     bool current() => _active && generation == _generation;
     final sampleOnRead = _telemetryTimer == null;
@@ -724,8 +773,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           unawaited(_refreshEventTelemetry());
         }
         _syncTelemetryTimer();
-        _refresh?.cancel();
-        _refresh = Timer(const Duration(seconds: 8), () => unawaited(_read()));
+        _scheduleRead();
       }
     }
   }
@@ -822,55 +870,22 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
 
   Widget _buildTrafficView(
       BuildContext context, _HomeTrafficProjection projection,
-      {Widget? mapCloseButton,
-      bool fullscreen = false,
-      HomeConnectionFilter expandedFilter = HomeConnectionFilter.all,
-      String? expandedLineId,
-      HomeMapFocus? expandedFocus,
-      ValueChanged<HomeMapFocus>? onMapClosed}) {
+      {HomeMapFocus? expandedFocus, ValueChanged<HomeMapFocus>? onMapClosed}) {
     final t = context.t;
     String text(String zh, String en) => t.isZh ? zh : en;
+    final sessionUnavailable = t.isDesktop
+        ? text('当前连接暂不可用', 'Connection unavailable')
+        : text('VPN 会话暂不可用', 'VPN session unavailable');
     final snapshot = _snapshot;
-    final scopedMap = mapCloseButton != null &&
-        (expandedFilter != HomeConnectionFilter.all ||
-            _appFilter != null ||
-            expandedLineId != null);
+    final fullscreen = expandedFocus != null;
+    final expandedFilter = expandedFocus?.filter ?? HomeConnectionFilter.all;
     final rerouted = projection.rerouted;
-    final routes = scopedMap
-        ? _HomeTrafficRoutes(
-            projection
-                .matching(expandedFilter)
-                .where((line) =>
-                    _appFilter?.matches(line, _liveTelemetry.value) ?? true)
-                .toList(),
-            preferred: expandedLineId)
-        : _onlyRerouted
-            ? projection.reroutedRoutes
-            : projection.allRoutes;
-    final focus = expandedLineId == null
-        ? null
-        : routes.targets.values
-            .where((line) => line.id == expandedLineId)
-            .firstOrNull;
+    final routes =
+        _onlyRerouted ? projection.reroutedRoutes : projection.allRoutes;
     final connections = routes.connections;
-    final targets = routes.targets;
-    final ordered = routes.ordered;
-    if (mapCloseButton != null && ordered.isEmpty) {
-      final constrained =
-          expandedFilter != HomeConnectionFilter.all || _appFilter != null;
-      return ExperienceMessage(
-          icon: Icons.hub_outlined,
-          title: constrained
-              ? text('没有符合筛选条件的线路', 'No matching connections')
-              : text('等待本次连接的访问记录', 'Waiting for access records'),
-          body: constrained
-              ? text(
-                  '返回总览可更改筛选条件。', 'Return to the overview to change filters.')
-              : text('打开常用应用访问一次，记录会出现在这里。',
-                  'Use one of your apps to see its observed connection here.'),
-          action: mapCloseButton);
-    }
-    final filter = scopedMap || rerouted.isEmpty && !_onlyRerouted
+    late final targets = routes.targets;
+    late final ordered = routes.ordered;
+    final filter = widget.liveWorkspace || rerouted.isEmpty && !_onlyRerouted
         ? null
         : FilterChip(
             key: const Key('home-only-rerouted'),
@@ -882,10 +897,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             selected: _onlyRerouted,
             onSelected: (value) {
               setState(() => _onlyRerouted = value);
-              if (_viewingLiveMap) _connectionChanges.value++;
             },
           );
-    if (!scopedMap && ordered.isEmpty && _onlyRerouted && _hasFreshSnapshot) {
+    if (connections.isEmpty && _onlyRerouted && _hasFreshSnapshot) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         filter!,
         Text(text('近期连接暂未由 NetPilot 改选线路', 'No recent rerouted connections')),
@@ -900,9 +914,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                     widget.onProbePaths != null ||
                     widget.smartRoutingEnabled != null ||
                     widget.onConfigureAdaptiveRouting != null));
-    if (!fullscreen && ordered.isEmpty && !showLiveControls) {
+    if (!fullscreen && connections.isEmpty && !showLiveControls) {
       final title = !widget.snapshotAuthorityConfirmed
-          ? text('等待确认 VPN 会话', 'Waiting to confirm the VPN session')
+          ? t.isDesktop
+              ? text('正在确认当前连接', 'Checking the current connection')
+              : text('等待确认 VPN 会话', 'Waiting to confirm the VPN session')
           : _failed
               ? text('连接记录暂不可读', 'Connection records are unavailable')
               : snapshot == null
@@ -944,8 +960,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     }
 
     final nodes = projection.nodes;
-    final counts = routes.counts;
-    final mostRecentObservation = routes.mostRecentObservation;
+    late final counts = routes.counts;
+    late final mostRecentObservation = routes.mostRecentObservation;
     AccessPathRelay? relayFor(HomeNetworkConnection line) {
       final node = nodes[line.exitNodeId];
       return node == null ? null : (id: node.id, label: node.name);
@@ -1354,7 +1370,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         changes: _selectorChanges,
         unavailable: () => currentNodeInventory() || canInspectSelectors()
             ? null
-            : text('VPN 会话暂不可用', 'VPN session unavailable'),
+            : sessionUnavailable,
         items: inventory,
         icon: Icons.hub_outlined,
         name: (node) => node.name,
@@ -1394,26 +1410,43 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       List<HomeNetworkConnection> Function(_HomeTrafficProjection)? group,
       String? title,
       HomeNetworkConnection? initialLine,
+      bool reviewRoutes = false,
     }) async {
       final live = widget.liveWorkspace;
       if (_browsingConnections) return;
       _browsingConnections = live;
       if (live && _refresh?.isActive != true) unawaited(_read());
       final epoch = connectionEpoch();
-      final onlyRerouted = _onlyRerouted;
-      (_HomeTrafficProjection, HomeConnectionAppFilter?, int)? sortedKey;
+      final onlyRerouted = _onlyRerouted && !reviewRoutes;
+      HomeRouteOutcome? outcome;
+      final counts = <HomeRouteOutcome, int>{};
+      (
+        _HomeTrafficProjection,
+        HomeConnectionAppFilter?,
+        int,
+        HomeRouteOutcome?
+      )? sortedKey;
       late List<HomeNetworkConnection> sortedLines;
       List<HomeNetworkConnection> lines(_HomeTrafficProjection current) {
         final filter = _appFilter;
-        final key = (current, filter, filter == null ? 0 : _ownerRevision);
+        final key =
+            (current, filter, filter == null ? 0 : _ownerRevision, outcome);
         if (key == sortedKey) return sortedLines;
         sortedKey = key;
         final all = group?.call(current) ??
             (onlyRerouted ? current.rerouted : current.scene.connections);
         final sample = currentTelemetry();
-        return sortedLines = (filter == null
-                ? all
-                : all.where((line) => filter.matches(line, sample)))
+        final scoped = filter == null
+            ? all
+            : all.where((line) => filter.matches(line, sample));
+        counts.clear();
+        return sortedLines = (reviewRoutes
+                ? scoped.where((line) {
+                    final choice = HomeRouteOutcome.of(line.observation);
+                    counts[choice] = (counts[choice] ?? 0) + 1;
+                    return outcome == null || outcome == choice;
+                  })
+                : scoped)
             .toList()
           ..sort((a, b) =>
               b.observation.lastEventAt.compareTo(a.observation.lastEventAt));
@@ -1431,14 +1464,45 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               ? text('搜索目标、出口或应用', 'Search destinations, exits or apps')
               : text('搜索目标或出口', 'Search destinations or exits'),
           items: lines(projection),
-          closeAllAction:
-              live && group == null && widget.closeAllConnections != null
-                  ? closeAllAction
-                  : null,
+          resultSummary: reviewRoutes
+              ? (matches) => HomeRouteReviewSummary(lines: matches)
+              : null,
+          closeAllAction: live &&
+                  !reviewRoutes &&
+                  group == null &&
+                  widget.closeAllConnections != null
+              ? closeAllAction
+              : null,
           changes: live ? _connectionChanges : null,
           searchRevision: () => _ownerRevision,
           listTools: (sheet) {
             final chip = _appFilter?.chip(context, clearAppFilter);
+            if (reviewRoutes) {
+              if (!mounted ||
+                  !sameSceneOwner() ||
+                  !_hasFreshSnapshot ||
+                  connectionEpoch() != epoch) {
+                return null;
+              }
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (chip != null) chip,
+                    HomeRouteOutcomeFilters(
+                      counts: Map.unmodifiable(counts),
+                      selected: outcome,
+                      onChanged: (value) {
+                        if (!mounted ||
+                            !sameSceneOwner() ||
+                            connectionEpoch() != epoch) {
+                          return;
+                        }
+                        outcome = value;
+                        _connectionChanges.value++;
+                      },
+                    ),
+                  ]);
+            }
             final wins = live ? routingWinsLink(sheet) : null;
             return chip == null && wins == null
                 ? null
@@ -1448,16 +1512,26 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                     children: [if (chip != null) chip, if (wins != null) wins]);
           },
           liveItems: live
-              ? () => sameSceneOwner() && _hasFreshSnapshot
+              ? () => sameSceneOwner() &&
+                      _hasFreshSnapshot &&
+                      (!reviewRoutes || connectionEpoch() == epoch)
                   ? lines(_currentProjection)
                   : const []
               : null,
           icon: Icons.timeline_rounded,
           name: (line) => targetEndpoint(line.target),
           monospaceName: true,
-          tag: (line) =>
-              (label: targetProtocol(context, line.target), technical: true),
+          tag: (line) => (
+            label: reviewRoutes && line.target.family == 'any'
+                ? line.target.protocol.toUpperCase()
+                : targetProtocol(context, line.target),
+            technical: true
+          ),
           searchPath: (line) => [
+            if (reviewRoutes) ...[
+              HomeRouteOutcome.of(line.observation).label(context.t.isZh),
+              homeSelectionEvidence(context, line) ?? '',
+            ],
             line.observation.network,
             line.observation.rule,
             line.observation.outbound,
@@ -1501,20 +1575,34 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                     onRestoreRouting: restore,
                   )
               : null,
-          supplementary: (line, _) =>
-              switch (homeNetworkRouteComparison(context, line)) {
-            final comparison? => ExperienceStatusPill(
-                label: comparison, tone: ExperienceTone.action, maxLines: 3),
-            null => null,
-          },
+          supplementary: (line, _) => reviewRoutes
+              ? HomeRouteOutcomeBadge(
+                  key: ValueKey(('route-choice', line.id)),
+                  outcome: HomeRouteOutcome.of(line.observation),
+                  detail: homeSelectionEvidence(context, line, compact: true) ??
+                      (line.observation.routeSource ==
+                              RuntimeRouteSource.netpilot
+                          ? homeNetworkRouteComparison(context, line) ?? ''
+                          : ''),
+                )
+              : switch (homeNetworkRouteComparison(context, line)) {
+                  final comparison? => ExperienceStatusPill(
+                      label: comparison,
+                      tone: ExperienceTone.action,
+                      maxLines: 3),
+                  null => null,
+                },
           description: (line) => [
             if (line.hops.isNotEmpty) homeNetworkPath(context, line),
             if (line.observation.lastEventAt > 0)
               formatUnixTimestampMinute(line.observation.lastEventAt),
-            homeNetworkConnectionState(context, line),
-            if (targetRouteSourceLabel(context, line.observation.routeSource)
-                case final source?)
-              source,
+            if (reviewRoutes && line.observation.rule.trim().isNotEmpty)
+              line.observation.rule,
+            if (!reviewRoutes) homeNetworkConnectionState(context, line),
+            if (!reviewRoutes)
+              if (targetRouteSourceLabel(context, line.observation.routeSource)
+                  case final source?)
+                source,
           ].join(' · '),
         );
       } finally {
@@ -1530,7 +1618,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         } else if (_hasFreshSnapshot && connectionEpoch() == epoch) {
           // Only explicit location requests leave the live details pane with
           // a line. The receiver resolves it again against the current map.
-          _mapLocation.value = (fullscreen: fullscreen, line: selection);
+          _mapLocation.value = (
+            fullscreen: fullscreen,
+            line: selection,
+            fromReview: reviewRoutes
+          );
           _mapLocation.value = null;
         } else {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
@@ -1620,14 +1712,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               group: (current) => current.rerouteGroups.unresolved,
               title: unresolvedTitle),
         ),
-      if (rerouted.isEmpty && _hasFreshSnapshot)
+      if (!widget.liveWorkspace && rerouted.isEmpty && _hasFreshSnapshot)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text(
-              widget.smartRoutingEnabled == true
-                  ? text('图中只统计近期连接，其中尚无已确认的换线。',
-                      'No confirmed reroutes among the recent connections shown here.')
-                  : text('近期暂无已确认换线', 'No confirmed recent reroutes'),
+          child: Text(text('近期暂无智能选线', 'No confirmed recent reroutes'),
               key: const Key('home-rerouting-empty'),
               style: Theme.of(context).textTheme.bodySmall),
         ),
@@ -1647,8 +1735,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       }
     }
 
-    // The evidence panel keeps its detailed topology and inventory. Expanding
-    // the live atlas instead uses the same interactive circuit edge to edge.
+    // Both controls expand the active atlas. Capture the original session
+    // fence, but rebuild its map, selection and actions from live observations.
     Future<HomeMapFocus?> expand(HomeMapFocus selection) async {
       if (_viewingLiveMap || !sameSceneOwner()) return null;
       HomeMapFocus? result;
@@ -1660,125 +1748,44 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         await Navigator.of(context).push<void>(MaterialPageRoute(
             fullscreenDialog: true,
             builder: (route) {
-              final closeLabel = text('关闭完整图', 'Close full map');
-              const sky = Color(0xffeef7ff);
-              final content = Scaffold(
-                  key: const Key('atlas-fullscreen'),
-                  backgroundColor: sky,
-                  appBar: AppBar(
-                      automaticallyImplyLeading: false,
-                      shape: const Border(),
-                      toolbarHeight: 50,
-                      titleSpacing: 0,
-                      backgroundColor: sky,
-                      title: Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 1, 20, 1),
-                          child: Row(children: [
-                            Semantics(
-                                identifier:
-                                    homeNetworkInspectionCloseSemanticsIdentifier,
-                                child: IconButton(
-                                    tooltip: closeLabel,
-                                    onPressed: () => Navigator.pop(route),
-                                    icon: const Icon(Icons.arrow_back_rounded,
-                                        color: NetPilotTheme.ink, size: 22))),
-                            const SizedBox(width: 6),
-                            Expanded(
-                                child: Text(text('线路图', 'Route map'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        color: NetPilotTheme.ink,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 22))),
-                            if (action != null)
-                              ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 130),
-                                  child: action)
-                          ]))),
-                  body: SafeArea(
-                      child: Column(children: [
-                    Expanded(
-                        child: LayoutBuilder(
-                            builder: (context, box) => SingleChildScrollView(
-                                child: AtlasViewport(
-                                    height: box.maxHeight,
-                                    child: ListenableBuilder(
-                                        listenable: _connectionChanges,
-                                        builder: (context, _) {
-                                          if (!sameSceneOwner() ||
-                                              !_hasFreshSnapshot) {
-                                            return ExperienceMessage(
-                                                icon: Icons.hub_outlined,
-                                                title: text('VPN 会话暂不可用',
-                                                    'VPN session unavailable'));
-                                          }
-                                          return _buildTrafficView(
-                                              context, _currentProjection,
-                                              fullscreen: true,
-                                              expandedFilter: selection.filter,
-                                              expandedFocus: selection,
-                                              onMapClosed: (focus) =>
-                                                  result = focus);
-                                        }))))),
-                    if (controls != null && action == null)
-                      Builder(
-                          builder: (ctx) => controls(ctx,
-                              localOperationInProgress: false, compact: true))
-                  ])));
+              Widget content = ListenableBuilder(
+                listenable: _connectionChanges,
+                builder: (context, _) {
+                  if (!sameSceneOwner() || !_hasFreshSnapshot) {
+                    final notice = ExperienceMessage(
+                      icon: Icons.hub_outlined,
+                      title: sessionUnavailable,
+                    );
+                    return HomeExpandedRouteMap(
+                      child: context.t.isDesktop
+                          ? Focus(
+                              autofocus: true,
+                              skipTraversal: true,
+                              child: notice)
+                          : notice,
+                    );
+                  }
+                  return _buildTrafficView(context, _currentProjection,
+                      expandedFocus: selection,
+                      onMapClosed: (focus) => result = focus);
+                },
+              );
+              if (action != null) {
+                content = AtlasSessionAction(action: action, child: content);
+              }
+              if (controls != null) {
+                content = ConnectionControlsScope(
+                    controlsBuilder: controls, child: content);
+              }
               return AppStringsScope(
                   language: strings.language,
                   desktopPlatform: strings.desktopPlatform,
                   onLanguageChanged: strings.onLanguageChanged,
-                  child: controls == null
-                      ? content
-                      : ConnectionControlsScope(
-                          controlsBuilder: controls, child: content));
+                  child: content);
             }));
         return sameSceneOwner() && _hasFreshSnapshot ? result : null;
       } finally {
         _viewingLiveMap = false;
-        if (mounted && !_active) _restart();
-      }
-    }
-
-    Future<void> showTopology(
-        HomeConnectionFilter scope, String? selectedId) async {
-      if (_viewingLiveMap || !sameSceneOwner()) return;
-
-      _viewingLiveMap = true;
-      try {
-        await showHomeNetworkInspectionSheet<void>(
-          context,
-          constraints: const BoxConstraints(maxWidth: 1060),
-          builder: (context) {
-            final close = HomeNetworkInspectionCloseButton(
-              label: text('关闭完整图', 'Close full map'),
-            );
-            return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: ListenableBuilder(
-                listenable: _connectionChanges,
-                builder: (context, _) {
-                  if (!sameSceneOwner() || !_hasFreshSnapshot) {
-                    return ExperienceMessage(
-                        icon: Icons.hub_outlined,
-                        title: text('VPN 会话暂不可用', 'VPN session unavailable'),
-                        action: close);
-                  }
-                  return _buildTrafficView(context, _currentProjection,
-                      mapCloseButton: close,
-                      expandedFilter: scope,
-                      expandedLineId: selectedId);
-                },
-              ),
-            );
-          },
-        );
-      } finally {
-        _viewingLiveMap = false;
-        if (_onlyRerouted && mounted) setState(() => _onlyRerouted = false);
         if (mounted && !_active) _restart();
       }
     }
@@ -1816,8 +1823,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         !widget.liveWorkspace && _onlyRerouted,
         expandedFilter,
       );
-      AccessPathMap graph(BuildContext context, {Widget? closeButton}) =>
-          AccessPathMap(
+      AccessPathMap graph(BuildContext context) => AccessPathMap(
             liveSession: true,
             liveReadings: _hasFreshSnapshot ? _liveTelemetry : null,
             readPacket: (identity) {
@@ -1829,46 +1835,25 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                       ?.packetSampleAt(DateTime.now().millisecondsSinceEpoch);
               return sample == null ? null : (line.id, sample);
             },
-            startInOverview: focus == null,
-            closeButton: closeButton,
+            startInOverview: true,
             trafficTotals: (
               connections: connections.length,
               direct: routes.directCount,
               viaNode: routes.viaNodeCount,
-              rerouted: scopedMap
-                  ? connections
-                      .where((l) =>
-                          l.observation.routeSource ==
-                          RuntimeRouteSource.netpilot)
-                      .length
-                  : _onlyRerouted
-                      ? connections.length
-                      : rerouted.length,
+              rerouted: _onlyRerouted ? connections.length : rerouted.length,
             ),
             observationNotice: observationNotice,
             selectionScope: mapScope,
             onOpen: open,
             onCheckLine: check,
             onAdjustRouting: adjust,
-            initialTarget: focus?.target ??
-                ordered.reduce((a, b) =>
-                    _attention(targets[b]!) > _attention(targets[a]!) ? b : a),
+            initialTarget: ordered.reduce((a, b) =>
+                _attention(targets[b]!) > _attention(targets[a]!) ? b : a),
             onBrowseRelays: nodes.isEmpty ? null : showHomeNodesSheet,
             onBrowseLines: () => browseMatching(expandedFilter),
-            connectionFilter: scopedMap
-                ? Wrap(spacing: 8, children: [
-                    if (_appFilter case final app?)
-                      app.chip(context, clearAppFilter),
-                    if (expandedFilter != HomeConnectionFilter.all)
-                      Chip(
-                          label: Text(
-                              expandedFilter == HomeConnectionFilter.rerouted
-                                  ? text('NetPilot 选线', 'Rerouted connections')
-                                  : text('需关注的连接', 'Connections to check'))),
-                  ])
-                : reroutedControls.isEmpty
-                    ? null
-                    : Wrap(spacing: 8, children: reroutedControls),
+            connectionFilter: reroutedControls.isEmpty
+                ? null
+                : Wrap(spacing: 8, children: reroutedControls),
             relayConnectionCounts: counts,
             lineReadings: (identity) {
               final line = targets[identity]!;
@@ -1914,9 +1899,6 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 ),
             ],
           );
-      if (mapCloseButton != null) {
-        return graph(context, closeButton: mapCloseButton);
-      }
       if (widget.liveWorkspace) {
         return HomeLiveConnections(
           key: ValueKey(mapScope),
@@ -1951,19 +1933,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           smartRoutingEnabled: widget.smartRoutingEnabled,
           needsRoutingSetup: _needsRoutingSetup(context),
           guideVisible: HomeRoutingGuideScope.isVisible(context),
-          onConfigureAdaptiveRouting: HomeRoutingGuideScope.isVisible(context)
-              ? null
-              : widget.onConfigureAdaptiveRouting,
+          onConfigureAdaptiveRouting: widget.onConfigureAdaptiveRouting,
           observationNotice: observationNotice,
           reroutedGroups: rerouted.isEmpty
               ? null
-              : Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final control in reroutedControls)
-                      if (!identical(control, filter)) control,
-                  ],
-                ),
+              : Wrap(spacing: 6, children: reroutedControls),
           onInspectNode: (node) => unawaited(inspectNode(node)),
           onInspectLine: (line) => unawaited(browseLines(initialLine: line)),
           onBrowseNodes: showHomeNodesSheet,
@@ -1973,8 +1947,12 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           onCheck: check,
           onAdjustRouting: adjust,
           onBrowseFiltered: browseMatching,
+          onReviewRoutes: !widget.liveWorkspace
+              ? null
+              : () => unawaited(browseLines(
+                  title: text('近期选路依据', 'Recent route choices'),
+                  reviewRoutes: true)),
           onExpandSelection: expand,
-          onOpenMap: () => showTopology(HomeConnectionFilter.all, null),
         );
       }
       final motion = ExperienceMotion.inspection(context);
@@ -2009,6 +1987,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _CloseAllConnections? Function()? closeAllAction,
     int Function()? searchRevision,
     Widget? Function(BuildContext)? listTools,
+    Widget Function(List<T>)? resultSummary,
     required IconData icon,
     required String Function(T) name,
     required String Function(T) searchPath,
@@ -2048,6 +2027,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 closeAllAction: closeAllAction,
                 searchRevision: searchRevision?.call(),
                 listTools: listTools?.call(context),
+                resultSummary: resultSummary,
                 name: name,
                 description: description,
                 searchPath: searchPath,
@@ -2136,6 +2116,7 @@ bool _sameObservation(RuntimeObservationView a, RuntimeObservationView b) {
       d?.originalLeaf == e?.originalLeaf &&
       d?.reason == e?.reason &&
       d?.grantSha256 == e?.grantSha256 &&
+      d?.review == e?.review &&
       t?.nativeOwnerEpoch == u?.nativeOwnerEpoch &&
       t?.attemptId == u?.attemptId &&
       (t == null ||
@@ -2165,6 +2146,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     this.closeAllAction,
     this.searchRevision,
     this.listTools,
+    this.resultSummary,
     required this.name,
     required this.searchPath,
     required this.tag,
@@ -2186,6 +2168,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final _CloseAllConnections? Function()? closeAllAction;
   final int? searchRevision;
   final Widget? listTools;
+  final Widget Function(List<T>)? resultSummary;
   final String Function(T) name, searchPath;
   final ({String label, bool technical}) Function(T) tag;
   final String Function(T)? description, count;
@@ -2469,7 +2452,8 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
     final inventory = SafeArea(
       top: false,
       child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * .65,
+        height: MediaQuery.sizeOf(context).height *
+            (widget.resultSummary == null ? .65 : .84),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: withFeedback(LayoutBuilder(builder: (context, box) {
@@ -2511,8 +2495,20 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                           if (!split) SliverToBoxAdapter(child: header),
                           SliverToBoxAdapter(child: search),
                         ],
-                        if (widget.listTools case final tools?)
-                          SliverToBoxAdapter(child: tools),
+                        if (widget.listTools != null ||
+                            widget.resultSummary != null)
+                          SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.listTools case final tools?) tools,
+                                if (matches.isNotEmpty &&
+                                    widget.resultSummary != null)
+                                  widget.resultSummary!(matches),
+                              ],
+                            ),
+                          ),
                         if (matches.isEmpty)
                           SliverToBoxAdapter(
                             child: Padding(
@@ -2544,7 +2540,14 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                                 child: ExperienceTactile(
                                   child: ListTile(
                                     selected: split && item == selection,
-                                    selectedTileColor: NetPilotTheme.graphBlue,
+                                    selectedTileColor:
+                                        Theme.of(context).brightness ==
+                                                Brightness.dark
+                                            ? Theme.of(context)
+                                                .colorScheme
+                                                .primaryContainer
+                                                .withValues(alpha: .36)
+                                            : NetPilotTheme.graphBlue,
                                     title: Text(widget.name(item),
                                         style: Theme.of(context)
                                             .textTheme

@@ -383,3 +383,104 @@ func TestScopedResponseStartWaitingIncludesSlowSetupAndPromptConsumer(t *testing
 		t.Fatal("real adapter setup discarded prompt native read/write")
 	}
 }
+
+// Drive both the peer and the client through the actual SOCKS wrapper.
+// A fragmented alert must not make its first byte a fast reply. Neither
+// the port nor the length alone distinguishes it from an opaque response.
+func TestScopedRelayTLSAlertFraming(t *testing.T) {
+	hello := helloClientRecord(t)
+	fatal := []byte{21, 3, 3, 0, 2, 2, 40}
+	count := func() int64 {
+		values := map[string]int64{}
+		AppendSelectionReviewCounts(values)
+		return values["tcpRelayFatalAlert"]
+	}
+	run := func(t *testing.T, reply []byte, split int, excluded, confirmed bool) {
+		before := count()
+		conn, permit, _ := responseWaitingSocket(t, func(c net.Conn) {
+			if _, err := readHelloTestRecord(c); err == nil {
+				_, _ = c.Write(reply)
+			}
+		})
+		_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if n, err := conn.Write(hello); err != nil || n != len(hello) {
+			t.Fatal("hello", n, err)
+		}
+		got := make([]byte, len(reply))
+		for _, part := range [][]byte{got[:split], got[split:]} {
+			if _, err := io.ReadFull(conn, part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		o := responseWaitingTerminal(t, conn, permit)
+		f := o.Facts()
+		if string(got) != string(reply) || f.DownloadBytes != uint64(len(reply)) || f.UploadBytes != uint64(len(hello)) || f.TLSReplyExcluded != excluded {
+			t.Fatal("reply or qualification changed", f.DownloadBytes, f.UploadBytes, f.TLSReplyExcluded)
+		}
+		if _, _, _, ok := o.ResponseStartWaiting(); ok == excluded {
+			t.Fatal("wrong reply timing", ok)
+		}
+		if v := count() - before; v != 0 && !confirmed || v != 1 && confirmed {
+			t.Fatal("wrong number of complete alerts", v)
+		}
+		if _, ok := o.TargetTCPResponseTimeout(); ok {
+			t.Fatal("an alert is not a network timeout")
+		}
+	}
+	for i := 0; i < len(fatal); i++ {
+		split := i
+		t.Run(fmt.Sprintf("split_%d", split), func(t *testing.T) { run(t, fatal, split, true, true) })
+	}
+	for _, tc := range []struct {
+		name                string
+		wire                []byte
+		excluded, confirmed bool
+	}{
+		{"truncated", fatal[:6], true, false},
+		{"trailing", append(append([]byte(nil), fatal...), 0xff), true, true},
+		{"warning", []byte{21, 3, 3, 0, 2, 1, 0}, false, false},
+		{"wrong version", []byte{21, 3, 0, 0, 2, 2, 40}, false, false},
+		{"wrong length", []byte{21, 3, 3, 0, 3, 2, 40}, false, false},
+		{"opaque", []byte("payload"), false, false},
+		{"later alert", append([]byte{22, 3, 3}, fatal...), false, false},
+	} {
+		v := tc
+		t.Run(tc.name, func(t *testing.T) { run(t, v.wire, 2, v.excluded, v.confirmed) })
+	}
+}
+
+func TestScopedRelayTLSAlertSplitOverProgressWindow(t *testing.T) {
+	hello := helloClientRecord(t)
+	conn, permit, _ := responseWaitingSocket(t, func(c net.Conn) {
+		if _, err := readHelloTestRecord(c); err == nil {
+			_, _ = c.Write([]byte{21, 3, 3, 0, 2, 2, 40})
+		}
+	})
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err := conn.Write(hello); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1050 * time.Millisecond) // Allow one ordinary passive window to open.
+	var buf [7]byte
+	if _, err := io.ReadFull(conn, buf[:1]); err != nil {
+		t.Fatal(err)
+	}
+	var partial *RouteScopedTCPOutcome
+	for _, o := range permit.allRows() {
+		if o.Facts().Kind == "transport_progress" {
+			partial = o
+		}
+	}
+	if partial == nil || !partial.Facts().TLSReplyExcluded || partial.FirstComparisonProgress() {
+		t.Fatal("fragment was counted as a complete reply")
+	}
+	if _, err := io.ReadFull(conn, buf[1:]); err != nil {
+		t.Fatal(err)
+	}
+	final := responseWaitingTerminal(t, conn, permit)
+	for _, o := range []*RouteScopedTCPOutcome{partial, final} {
+		if _, _, _, ok := o.ResponseStartWaiting(); ok || !o.Facts().TLSReplyExcluded {
+			t.Fatal("provisional response escaped")
+		}
+	}
+}

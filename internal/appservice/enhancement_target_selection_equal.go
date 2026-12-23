@@ -16,3 +16,7 @@ func sameScopedSelectionChainMetadata(a, b RuntimeEnhancementTargetNativeChainMe
 	return (a.AdapterChain == nil) == (b.AdapterChain == nil) && slices.Equal(a.AdapterChain, b.AdapterChain) &&
 		(a.Generations == nil) == (b.Generations == nil) && slices.Equal(a.Generations, b.Generations)
 }
+
+func sameSelectionFacts(a, b *RuntimeEnhancementTargetSelectionFacts) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}

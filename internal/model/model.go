@@ -245,9 +245,10 @@ type RuntimeEvidenceTunnelSession struct {
 }
 
 type RuntimeEvidenceTunnelArtifact struct {
-	ConfigSHA256       string       `json:"config_sha256"`
-	SourceStateVersion StateVersion `json:"source_state_version"`
-	SmartRouting       bool         `json:"smart_routing"`
+	ConfigSHA256        string       `json:"config_sha256"`
+	SourceStateVersion  StateVersion `json:"source_state_version"`
+	SmartRouting        bool         `json:"smart_routing"`
+	RoutingPolicySHA256 string       `json:"routing_policy_sha256,omitempty"`
 }
 
 type RuntimeEvidenceProducerRef struct {
@@ -463,6 +464,16 @@ type RuntimeObservation struct {
 	RouteOriginalLeaf    string                      `json:"route_original_leaf,omitempty"`
 	RouteChangeReason    RuntimeRouteChangeReason    `json:"route_change_reason,omitempty"`
 	RouteGrantSHA256     string                      `json:"route_grant_sha256,omitempty"`
+	// Display-only provenance. No policy or eligibility is read from this.
+	RouteSelectionBasis         string `json:"route_selection_basis,omitempty"`
+	RouteCandidateCount         uint32 `json:"route_candidate_count,omitempty"`
+	RouteDirectCandidate        bool   `json:"route_direct_candidate,omitempty"`
+	RouteDirectRaced            bool   `json:"route_direct_raced,omitempty"`
+	RouteServerHelloUS          uint64 `json:"route_server_hello_us,omitempty"`
+	RouteDirectMissingIPVersion uint32 `json:"route_direct_missing_ip_version,omitempty"`
+	RouteTLSRaceSkip            string `json:"route_tls_race_skip,omitempty"`
+	RouteSelectionDetail        string `json:"route_selection_detail,omitempty"`
+	RoutePriorDeliveryGapMS     uint32 `json:"route_prior_delivery_gap_ms,omitempty"`
 }
 
 type ClashAPI struct {

@@ -219,14 +219,7 @@ func attachRouteCatalogExecution(snapshot RoutePlanSnapshot, catalog RouteCatalo
 			}
 		}
 	}
-	encoded, err := json.Marshal(execution)
-	if err != nil {
-		return RoutePlanSnapshot{}, err
-	}
-	var owned RouteCatalogExecution
-	if err := json.Unmarshal(encoded, &owned); err != nil {
-		return RoutePlanSnapshot{}, err
-	}
+	owned := CloneRouteCatalogExecution(execution)
 	sort.Slice(owned.Templates, func(i, j int) bool {
 		return boundPathKey(owned.Templates[i].OriginalPath) < boundPathKey(owned.Templates[j].OriginalPath)
 	})
@@ -249,12 +242,17 @@ func attachRouteCatalogExecution(snapshot RoutePlanSnapshot, catalog RouteCatalo
 	if owned.TemporaryTargetRoutes != nil {
 		snapshot.SourcePlanCount += uint32(len(owned.TemporaryTargetRoutes.Entries))
 	}
-	snapshot, _, err = finalizeRoutePlanSnapshot(snapshot)
+	// This exact value has just been hashed and encoded. Check its final
+	// shape and the actual encoded size before it leaves the builder.
+	snapshot, encoded, err := finalizeRoutePlanSnapshot(snapshot)
 	if err != nil {
 		return RoutePlanSnapshot{}, err
 	}
-	if _, err := CanonicalRoutePlanSnapshotBytes(snapshot); err != nil {
+	if err := validateRoutePlanSnapshotShape(snapshot); err != nil {
 		return RoutePlanSnapshot{}, err
+	}
+	if len(encoded) == 0 || len(encoded) > MaxRoutePlanSnapshotBytes {
+		return RoutePlanSnapshot{}, fmt.Errorf("%w: canonical payload exceeds %d bytes", ErrRoutePlanSnapshotCapacity, MaxRoutePlanSnapshotBytes)
 	}
 	return snapshot, nil
 }

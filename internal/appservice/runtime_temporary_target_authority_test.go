@@ -105,7 +105,7 @@ func TestRuntimeTemporaryTargetRouteContextUsesActualPairAndIssuedNativeSnapshot
 	// authority. This is assertion reuse, not additional unique coverage or
 	// proof of native actors, actual fake-pool classification or Android.
 	t.Run("current-public/TestScopedTemporaryPublicPreviewApplyReplayRevokeAndIndependentLifetime", TestScopedTemporaryPublicPreviewApplyReplayRevokeAndIndependentLifetime)
-	t.Run("current-public/TestScopedTemporarySamePriorityGroupRuleCannotChooseOneRecord", TestScopedTemporarySamePriorityGroupRuleCannotChooseOneRecord)
+	t.Run("current-public/TestScopedTemporaryRuleOwnsMatchOverGroup", TestScopedTemporaryRuleOwnsMatchOverGroup)
 	t.Run("current-public/TestScopedTemporaryExactTargetIsUniqueOwnerAndCannotBorrowLower", TestScopedTemporaryExactTargetIsUniqueOwnerAndCannotBorrowLower)
 	t.Run("current-public/TestScopedTemporaryPublicIdentityIsolationAndOriginalDNSClamp", TestScopedTemporaryPublicIdentityIsolationAndOriginalDNSClamp)
 	t.Run("current-public/TestScopedTemporaryPlainLeafRuleNeedsNoInventedGroupGeneration", TestScopedTemporaryPlainLeafRuleNeedsNoInventedGroupGeneration)

@@ -118,6 +118,18 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
     fun drain(
         claim: RuntimeEventDrainClaim,
         consume: (List<T>) -> Boolean,
+    ) = drainWithReceipt(claim) { items, acknowledge ->
+        if (consume(items)) acknowledge()
+    }
+
+    /**
+     * The synchronous consumer confirms Core's exact receipt before doing
+     * optional follow-up work. A later failure still reaches the task owner,
+     * but cannot cause these delivered versions to be reported a second time.
+     */
+    fun drainWithReceipt(
+        claim: RuntimeEventDrainClaim,
+        consume: (List<T>, acknowledge: () -> Unit) -> Unit,
     ) {
         val attempted = synchronized(lock) {
             if (
@@ -135,31 +147,30 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
                 .take(maxDrainItems)
                 .map { it.key to it.value }
         }
-        val accepted = try {
-            consume(attempted.map { it.second.value })
-        } catch (failure: Throwable) {
-            releaseDrain(claim)
-            throw failure
-        }
-        if (!accepted) {
-            releaseDrain(claim)
-            return
-        }
-        synchronized(lock) {
-            if (!drainOwned || ownedDrainGeneration != claim.generation) {
-                return@synchronized
-            }
-            attempted.forEach { (key, delivered) ->
-                if (pending[key]?.version == delivered.version) {
-                    pending.remove(key)
-                } else {
-                    // A busy connection changed during delivery. Let waiting keys run first.
-                    pending.remove(key)?.let { updated -> pending[key] = updated }
+        var acknowledged = false
+        var completed = false
+        try {
+            consume(attempted.map { it.second.value }) { acknowledged = true }
+            completed = true
+        } finally {
+            synchronized(lock) {
+                if (!stopped && drainOwned && ownedDrainGeneration == claim.generation) {
+                    if (acknowledged) {
+                        attempted.forEach { (key, delivered) ->
+                            if (pending[key]?.version == delivered.version) {
+                                pending.remove(key)
+                            } else {
+                                // A busy connection changed during delivery. Let waiting keys run first.
+                                pending.remove(key)?.let { updated -> pending[key] = updated }
+                            }
+                        }
+                    }
+                    // Leave a successful drain's existing claim for queued
+                    // successors. Failed work is picked up by the next tick.
+                    if (!acknowledged || !completed || pending.isEmpty()) {
+                        releaseDrainLocked(claim.generation)
+                    }
                 }
-            }
-            if (pending.isEmpty()) {
-                drainOwned = false
-                ownedDrainGeneration = 0L
             }
         }
     }

@@ -69,16 +69,20 @@ func (h *nativePersistentScopedHolder) owns(p *nativePersistentScopedPermit, l *
 	}
 	return false
 }
-func (h *nativePersistentScopedHolder) nativeCurrent() bool {
+func (h *nativePersistentScopedHolder) sourceCurrent() bool {
 	if h == nil || !h.installed.Load() || h.retired.Load() || installedPersistentScopedHolder.Load() != h || time.Now().UnixMilli() < h.binding.IssuedAtUnixMS || time.Now().UnixMilli() >= h.binding.ValidUntilUnixMS {
 		return false
 	}
-	if h.native == nil || h.owner == nil || h.dns == nil || h.dns.revoked.Load() || time.Now().Before(h.native.created) || !time.Now().Before(h.native.deadline) || time.Now().UnixMilli() >= h.native.header.ValidUntilUnixMS || !ruleauthority.IsCurrent(h.native.header.Source) || !operations.TryLock() {
+	if h.native == nil || h.owner == nil || h.dns == nil || h.dns.revoked.Load() || time.Now().Before(h.native.created) || !time.Now().Before(h.native.deadline) || time.Now().UnixMilli() >= h.native.header.ValidUntilUnixMS || !ruleauthority.IsCurrent(h.native.header.Source) || !operations.TryRLock() {
 		return false
 	}
-	valid := !h.native.revoked && currentRouteAuthorityOwner.Load() == h.owner && dnsCapture == h.dns && h.dns.source.OwnerEpoch == h.owner.OwnerEpoch && h.dns.source.ArtifactSHA256 == h.owner.ArtifactSHA256 && h.native.catalog == currentRouteAuthorityRead && h.native.owner == h.owner
-	operations.Unlock()
-	if !valid {
+	valid := !h.native.revoked.Load() && currentRouteAuthorityOwner.Load() == h.owner && dnsCapture == h.dns && h.dns.source.OwnerEpoch == h.owner.OwnerEpoch && h.dns.source.ArtifactSHA256 == h.owner.ArtifactSHA256 && h.native.catalog == currentRouteAuthorityRead && h.native.owner == h.owner
+	operations.RUnlock()
+	return valid && installedPersistentScopedHolder.Load() == h && !h.retired.Load()
+}
+
+func (h *nativePersistentScopedHolder) nativeCurrent() bool {
+	if !h.sourceCurrent() {
 		return false
 	}
 	for _, b := range h.bindings {
@@ -94,7 +98,7 @@ func PreparePersistentRepairScopedExecutionCollection(ctx context.Context, core 
 	}
 	h := &nativePersistentScopedHolder{core: core, binding: core.Binding(), leases: core.Leases()}
 	if len(h.leases) == 0 {
-		if !operations.TryLock() {
+		if !operations.TryRLock() {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
 		catalog := currentRouteAuthorityRead
@@ -104,7 +108,7 @@ func PreparePersistentRepairScopedExecutionCollection(ctx context.Context, core 
 		if parentCurrent {
 			captureID = catalog.header.CaptureID
 		}
-		operations.Unlock()
+		operations.RUnlock()
 		if !parentCurrent {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
@@ -114,12 +118,12 @@ func PreparePersistentRepairScopedExecutionCollection(ctx context.Context, core 
 			}
 		}
 	}
-	if !operations.TryLock() {
+	if !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	h.native, h.owner, h.dns = currentRouteNativeInspection, currentRouteAuthorityOwner.Load(), dnsCapture
 	valid := h.native != nil && h.owner != nil && h.dns != nil && !h.dns.revoked.Load() && h.dns.source.OwnerEpoch == h.binding.Publication.OwnerEpoch && h.dns.source.ArtifactSHA256 == h.binding.Publication.ArtifactSHA256 && h.owner.OwnerEpoch == h.binding.Publication.OwnerEpoch && h.owner.ArtifactSHA256 == h.binding.Publication.ArtifactSHA256 && h.native.header.Source == (ruleauthority.Source{NativeEpoch: h.binding.Publication.NativeEpoch, RuleRevision: h.binding.Publication.RuleRevision, ProxyRevision: h.binding.Publication.ProxyRevision}) && h.native.currentLocked()
-	operations.Unlock()
+	operations.RUnlock()
 	if !valid {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
@@ -173,7 +177,6 @@ func InstallPersistentRepairScopedExecutionCollection(ctx context.Context, next,
 	if prior != nil {
 		prior.retired.Store(true)
 	}
-	signalScopedLeaseMaintenance()
 	return nil
 }
 func clearInstalledPersistentTargetScopedHolder() {
@@ -182,7 +185,6 @@ func clearInstalledPersistentTargetScopedHolder() {
 		prior.retired.Store(true)
 	}
 	persistentScopedInstallMu.Unlock()
-	signalScopedLeaseMaintenance()
 }
 
 type nativePersistentScopedInstallation struct {
@@ -212,11 +214,13 @@ func ReadRuntimePersistentRepairScopedExecution(ctx context.Context, profile str
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	w := &nativePersistentScopedInstallation{holder: h, facts: appservice.RuntimePersistentRepairScopedInstallationFacts{ProfileID: profile, CollectionRevision: h.binding.CollectionRevision, CatalogIdentitySHA256: h.binding.CatalogIdentitySHA256, Epoch: h.binding.Epoch, Publication: h.binding.Publication, RecordIDs: []string{}, ObservedAtUnixMS: time.Now().UnixMilli(), ValidUntilUnixMS: h.binding.ValidUntilUnixMS}}
-	for _, l := range h.leases {
-		if l.Current() {
-			w.leases = append(w.leases, l)
-			w.facts.RecordIDs = append(w.facts.RecordIDs, l.Record().ID)
-		}
+	current, err := currentRepairLeases(h.leases)
+	if err != nil {
+		return nil, err
+	}
+	w.leases = current
+	for _, l := range current {
+		w.facts.RecordIDs = append(w.facts.RecordIDs, l.Record().ID)
 	}
 	if !w.NativeCurrent() || ctx.Err() != nil {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
@@ -254,13 +258,13 @@ func selectPersistentTargetScopedRoute(ctx context.Context, r tunnel.RouteResolu
 		if match != rulerepair.Matches {
 			continue
 		}
-		// Select, actor admission and first write share this exact installed
-		// lease check. Only known Core store contention permits another read.
-		if b.permit == nil || h.leases[i] == nil || b.permit.execution.Load() != h.leases[i] || !b.permit.Current() {
+		// The bound actor validates this exact policy on both sides of its
+		// native traversal. Keep the holder stable across that operation.
+		if b.permit == nil || h.leases[i] == nil || b.permit.execution.Load() != h.leases[i] || !h.sourceCurrent() {
 			return tunnel.RouteResolutionSelection{}, true
 		}
 		selection := b.actor.SelectContext(ctx, r)
-		if selection == nil || ctx.Err() != nil || !b.permit.Current() {
+		if selection == nil || ctx.Err() != nil || !h.sourceCurrent() || b.permit.execution.Load() != h.leases[i] {
 			return tunnel.RouteResolutionSelection{}, true
 		}
 		return tunnel.RouteResolutionSelection{ScopedExecution: selection, DiagnosticReason: "confirmed_persistent_scoped_native_recipe"}, true

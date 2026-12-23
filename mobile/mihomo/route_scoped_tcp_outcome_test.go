@@ -155,6 +155,44 @@ func TestScopedEnhancementRealTCPOutcomesColdFallbackThenHotReuse(t *testing.T) 
 	}
 }
 
+func TestRetiredOpenFlowCannotStarveFirstReplyDrain(t *testing.T) {
+	drainScopedTCPQueueForTest()
+	// Two stale, still-open slots with a one-row drain used to re-arm
+	// each other forever. Neither may be released as though Close ran.
+	stale := &ScopedEnhancementExecution{owner: &routeAuthorityOwner{}}
+	var held []*scopedEnhancementEstablishedFlow
+	for range 2 {
+		slot := reserveScopedTCPFlow(stale, &tunnel.RouteScopedTCPFlow{})
+		if slot == nil {
+			t.Fatal("reservation")
+		}
+		r := &scopedEnhancementEstablishedFlow{flow: &appservice.RuntimeEnhancementTargetFlow{}, native: slot.native, session: stale, slot: slot.slot}
+		r.firstReply.Store(&tunnel.RouteScopedTCPOutcome{})
+		if !scopedTCPTerminalSlots[r.slot].CompareAndSwap(slot, r) {
+			t.Fatal("slot replaced")
+		}
+		defer releaseScopedTCPTerminalSlot(r)
+		held = append(held, r)
+	}
+	select {
+	case <-ScopedEnhancementTCPOutcomeWake():
+	default:
+	}
+	if got := DrainScopedEnhancementTCPOutcomes(1); len(got) != 0 {
+		t.Fatal("retired owner minted an observation")
+	}
+	for _, r := range held {
+		if r.firstReply.Load() != nil || scopedTCPTerminalSlots[r.slot].Load() != r {
+			t.Fatal("old reply retained or active slot released")
+		}
+	}
+	select {
+	case <-ScopedEnhancementTCPOutcomeWake():
+		t.Fatal("retired flow requested a second drain")
+	default:
+	}
+}
+
 func TestScopedEnhancementTCPOutcomeLiteralsAndDrainsDoNotAttest(t *testing.T) {
 	var healthLiteral ScopedEnhancementLearnerHealthHandle
 	if health, ok := healthLiteral.ReadScopedEnhancementHealth(nil, tunnel.RouteResolution{}, nil, "", time.Now().UnixMilli()); ok || len(health.Health) != 0 || ScopedEnhancementLearnerHealth(nil) != nil {
@@ -198,9 +236,7 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		for i := range slotsBefore {
 			slotsBefore[i] = scopedTCPTerminalSlots[i].Load()
 		}
-		session.flowMu.Lock()
-		flowsBefore := len(session.flows)
-		session.flowMu.Unlock()
+		flowsBefore := len(sessionFlowsForTest(session))
 		if flowsBefore != 0 {
 			t.Fatal("previous actual request retained a session flow", request, flowsBefore)
 		}
@@ -210,10 +246,18 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		var validation atomic.Pointer[originalValidation]
 		var actualSelection atomic.Pointer[originalReturn]
 		var selectorCalls, selectionReturns atomic.Uint32
+		// Retain the original dial and guard outcomes for a failed exchange.
+		// No second call to Current, retry or request is made for diagnostics.
+		type dialStage struct{ event, stage, code, adapter, guard, permit string }
+		trace := make(chan dialStage, 24)
 		started := time.Now().UnixNano()
 		body, metadata, err := func() ([]byte, *C.Metadata, error) {
 			restore := tunnel.SetRouteSelectionDiagnosticObserver(func(value tunnel.RouteSelectionDiagnosticResult) {
 				if value.EventKind != "selection_return" {
+					select {
+					case trace <- dialStage{value.EventKind, value.OutcomeStage, value.ErrorCode, value.AdapterErrorCode, value.GuardStage, value.GuardPermitStage}:
+					default:
+					}
 					return
 				}
 				observed := &originalReturn{selection: value}
@@ -258,9 +302,7 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 			// Native apply began. A later timeout cannot explain an earlier
 			// execution/ticket/source failure; all such failures remain failures.
 			budgetStage := actual.selection.ApplyStage == "unspecified" && actual.deadlineBeforeApply
-			session.flowMu.Lock()
-			flowsAfter := len(session.flows)
-			session.flowMu.Unlock()
+			flowsAfter := len(sessionFlowsForTest(session))
 			var slotsAfter [MaxScopedEnhancementTCPOutcomeQueue]*scopedEnhancementEstablishedFlow
 			for i := range slotsAfter {
 				slotsAfter[i] = scopedTCPTerminalSlots[i].Load()
@@ -281,6 +323,10 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		}
 		if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || !actual.selection.MetadataScoped ||
 			actual.selection.OriginalRetained || actual.selection.Reason != "scoped_single_primary_selected" || actual.selection.ApplyStage != "scoped_apply_applied" {
+			t.Log("original exchange", request, "elapsed", time.Duration(finished-started), "body", len(body), "connects", socks.tcpConnects.Load()-tcpBefore, "requests", socks.httpRequests.Load()-httpBefore)
+			for n := len(trace); n > 0; n-- {
+				t.Logf("dial: %+v", <-trace)
+			}
 			t.Fatal("actual admitted sequential completebody", request, err, actual.selection)
 		}
 		rows := DrainScopedEnhancementTCPOutcomes(64)
@@ -293,9 +339,7 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		if terminal == nil || terminal.native == nil || terminal.native.EstablishedFlow() == nil || terminal.facts.Flow == nil || terminal.facts.Flow.TerminalSettled() {
 			t.Fatal("native real terminal custody absent or prematurely acknowledged", request)
 		}
-		session.flowMu.Lock()
-		retained, found := session.flows[terminal.native.EstablishedFlow()]
-		session.flowMu.Unlock()
+		retained, found := sessionFlowsForTest(session)[terminal.native.EstablishedFlow()]
 		if !found || retained.slot < 0 || retained.slot >= len(scopedTCPTerminalSlots) || retained.native != terminal.native.EstablishedFlow() || retained.flow != terminal.facts.Flow {
 			t.Fatal("real terminal did not own its exact allocated global slot", request)
 		}
@@ -303,10 +347,14 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		if originalSlot == nil || originalSlot.native != retained.native || originalSlot.flow != retained.flow || originalSlot.session != session {
 			t.Fatal("global slot did not retain this exact native/Core flow", request)
 		}
+		deferred, settled, recovered := observedRoutes.terminalDeferred.Load(), observedRoutes.terminalSettled.Load(), observedRoutes.terminalRecovered.Load()
+		terminal.ObserveTerminalDeferral()
+		terminal.ObserveTerminalDeferral()
 		terminal.AcknowledgeSettledTargetOutcome()
-		session.flowMu.Lock()
-		before := len(session.flows)
-		session.flowMu.Unlock()
+		if observedRoutes.terminalDeferred.Load() != deferred+1 || observedRoutes.terminalSettled.Load() != settled || observedRoutes.terminalRecovered.Load() != recovered {
+			t.Fatal("contention must count each exact carrier once, before ACK")
+		}
+		before := len(sessionFlowsForTest(session))
 		if before != 1 || scopedTCPTerminalSlots[retained.slot].Load() != originalSlot {
 			t.Fatal("pre-persistence native cleanup treated Current=false asACK", request, before)
 		}
@@ -318,9 +366,11 @@ func TestScopedEnhancementNativeTerminalACKReclaimsEachActualSessionSlot(t *test
 		}
 		terminal.AcknowledgeSettledTargetOutcome()
 		terminal.AcknowledgeSettledTargetOutcome()
-		session.flowMu.Lock()
-		after := len(session.flows)
-		session.flowMu.Unlock()
+		terminal.ObserveTerminalDeferral()
+		if observedRoutes.terminalDeferred.Load() != deferred+1 || observedRoutes.terminalSettled.Load() != settled+1 || observedRoutes.terminalRecovered.Load() != recovered+1 {
+			t.Fatal("retried terminal settlement should count only once")
+		}
+		after := len(sessionFlowsForTest(session))
 		if after != 0 || scopedTCPTerminalSlots[retained.slot].Load() != nil {
 			t.Fatal("settled native original slot leaked beyond original256 capacity", request, after)
 		}
@@ -347,7 +397,7 @@ func TestScopedEnhancementActualTerminalSurvivesProducerAndSourceFenceContention
 			scopedMigrationIngress(t)
 			_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 49001)
 			_, learner := scopedMigrationRefresh(t, f, planning, nil)
-			session := installedScopedEnhancements.Load().sessions[0]
+			var releaseSlots func()
 			initialReadReturned := make(chan struct{})
 			droppedBefore := scopedTCPOutcomeQueue.dropped.Load()
 			logOriginalRows := func(label string, rows []appservice.RuntimeEnhancementTargetOutcomeWitness) {
@@ -364,7 +414,7 @@ func TestScopedEnhancementActualTerminalSurvivesProducerAndSourceFenceContention
 			}
 			done := make(chan completion, 1)
 			go func() {
-				body, err := scopedTCPExchangeInitialReadForTerminalContention(t, initialReadReturned)
+				body, err := scopedTCPExchangeWithInitialRead(t, initialReadReturned)
 				done <- completion{body, err}
 			}()
 			select {
@@ -406,7 +456,7 @@ func TestScopedEnhancementActualTerminalSurvivesProducerAndSourceFenceContention
 			case "queue":
 				scopedTCPOutcomeQueue.mu.Lock()
 			case "flow":
-				session.flowMu.Lock()
+				releaseSlots = fillTerminalSlotsForTest()
 			case "source":
 				operations.Lock()
 			case "source-lost":
@@ -418,7 +468,7 @@ func TestScopedEnhancementActualTerminalSurvivesProducerAndSourceFenceContention
 			case "queue":
 				scopedTCPOutcomeQueue.mu.Unlock()
 			case "flow":
-				session.flowMu.Unlock()
+				releaseSlots()
 			}
 			if result.err != nil || sha256.Sum256(result.body) != sha256.Sum256(socks.body) {
 				if boundary == "source" {
@@ -468,7 +518,7 @@ func TestScopedEnhancementActualTerminalSurvivesProducerAndSourceFenceContention
 // Dedicated to the original terminal-contention occurrence. The pipe, metadata,
 // request and deadlines match scopedTCPExchange; only the real response Read
 // notification is added. It neither inspects nor retries a native observation.
-func scopedTCPExchangeInitialReadForTerminalContention(t *testing.T, initialReadReturned chan<- struct{}) ([]byte, error) {
+func scopedTCPExchangeWithInitialRead(t *testing.T, initialReadReturned chan<- struct{}) ([]byte, error) {
 	t.Helper()
 	client, ingress := net.Pipe()
 	m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSMapping, Host: "scope.example", DstIP: netip.MustParseAddr("198.51.100.10"), DstPort: 80,
@@ -589,12 +639,10 @@ func TestScopedEnhancementActualTerminalLateDequeueCannotRenewOriginalCloseBudge
 		t.Fatal("real original body", err)
 	}
 	session := installedScopedEnhancements.Load().sessions[0]
-	session.flowMu.Lock()
 	var original *tunnel.RouteScopedTCPFlow
-	for native := range session.flows {
+	for native := range sessionFlowsForTest(session) {
 		original = native
 	}
-	session.flowMu.Unlock()
 	if original == nil || original.ClosedAtUnixMS() <= 0 {
 		t.Fatal("real closed flow not retained")
 	}
@@ -620,6 +668,10 @@ func TestScopedEnhancementActualTerminalLateDequeueCannotRenewOriginalCloseBudge
 		operations.Unlock()
 		t.Fatal("dequeue changed original Close deadline", got, until)
 	}
+	if terminal.RetireFinishedTerminal() {
+		operations.Unlock()
+		t.Fatal("live receipt retired before the original Close deadline")
+	}
 	result, _ := learner.Ingest(context.Background(), []appservice.RuntimeEnhancementTargetOutcomeWitness{terminal})
 	if result.Accepted != 0 || terminal.facts.Flow.TerminalSettled() {
 		operations.Unlock()
@@ -637,6 +689,13 @@ func TestScopedEnhancementActualTerminalLateDequeueCannotRenewOriginalCloseBudge
 		t.Fatal("after-fence original receipt gained ACK or renewed Close", result)
 	}
 	terminal.AcknowledgeSettledTargetOutcome()
+	// No further socket or queue scan is required to release a claimed
+	// Close. Repeated consumer cleanup cannot charge a second expiry.
+	expired := observedRoutes.terminalExpired.Load()
+	if !terminal.RetireFinishedTerminal() || !terminal.RetireFinishedTerminal() ||
+		scopedTCPTerminalSlots[terminal.retained.slot].Load() != nil || observedRoutes.terminalExpired.Load() != expired+1 {
+		t.Fatal("idle Close did not retire exactly once")
+	}
 	if socks.tcpConnects.Load() != 1 || socks.httpRequests.Load() != 1 || len(DrainScopedEnhancementTCPOutcomes(64)) != 0 {
 		t.Fatal("deadline expiry replayed business or old receipt")
 	}
@@ -679,29 +738,39 @@ func TestScopedEnhancementEstablishedTCPBodySurvivesSameSourceCollectionReplacem
 		err  error
 	}
 	complete := make(chan result, 1)
-	go func() { body, _, err := scopedTCPExchange(t, "scope.example"); complete <- result{body, err} }()
+	initialReadReturned := make(chan struct{})
+	droppedBefore := scopedTCPOutcomeQueue.dropped.Load()
+	go func() {
+		body, err := scopedTCPExchangeWithInitialRead(t, initialReadReturned)
+		complete <- result{body, err}
+	}()
+	deadline := time.After(time.Second)
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-deadline:
 		close(resume)
+		<-complete
 		t.Fatal("actual stream did not deliver first body segment")
 	}
-	prior := DrainScopedEnhancementTCPOutcomes(64)
-	for len(prior) < 2 {
-		// Origin-side first-body notification can race the native Write's
-		// post-I/O control publication. Wait for the real queue signal rather
-		// than assume the server callback is a telemetry acknowledgement.
-		select {
-		case <-ScopedEnhancementTCPOutcomeWake():
-			prior = append(prior, DrainScopedEnhancementTCPOutcomes(64)...)
-		case <-time.After(time.Second):
-			close(resume)
-			t.Fatal("actual first-I/O outcome publication did not arrive")
-		}
-	}
-	if len(prior) != 2 {
+	// Flush only proves the origin sent bytes. Draining here can take the
+	// queue lock before the non-blocking first-I/O publisher. The client's
+	// initial Read crosses that publisher's sync.Once while the body is gated.
+	select {
+	case <-initialReadReturned:
+	case <-deadline:
 		close(resume)
-		t.Fatal("started live stream did not preserve actual dial stages", len(prior))
+		<-complete
+		t.Fatal("actual stream did not reach the client within the initial read budget")
+	}
+	prior := DrainScopedEnhancementTCPOutcomes(64)
+	if len(prior) != 2 || prior[0].Facts().Kind != "adapter_error" || prior[1].Facts().Kind != "adapter_return" {
+		close(resume)
+		<-complete
+		t.Fatalf("started live stream did not preserve actual dial stages: count=%d dropped=%d", len(prior), scopedTCPOutcomeQueue.dropped.Load()-droppedBefore)
+	}
+	if old.PendingTCPHandoffs() != nil {
+		close(resume)
+		t.Fatal("an established stream blocked routine renewal")
 	}
 	nextCore := scopedCollectionCore(t, f, planning)
 	nextLearner, err := f.service.PrepareRuntimeEnhancementTargetLearning(context.Background(), nextCore)
@@ -773,7 +842,7 @@ func newScopedBlackhole(t *testing.T) (net.Listener, chan struct{}, chan struct{
 func TestScopedEnhancementTCPInternalBlackholeBudgetFallsBackBeforeBusiness(t *testing.T) {
 	drainScopedTCPQueueForTest()
 	socks := newScopedSOCKSFixture(t)
-	blackhole, _, closed := newScopedBlackhole(t)
+	blackhole, accepted, closed := newScopedBlackhole(t)
 	_, port, _ := net.SplitHostPort(blackhole.Addr().String())
 	yaml := scopedSOCKSYAML(t, socks)
 	lines := strings.Split(yaml, "\n")
@@ -786,11 +855,32 @@ func TestScopedEnhancementTCPInternalBlackholeBudgetFallsBackBeforeBusiness(t *t
 	planning := scopedEnhancementDNSPlanning(t, f)
 	_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46703)
 	scopedMigrationIngress(t)
-	_, learner := scopedMigrationRefresh(t, f, planning, nil)
+	collection, learner := scopedMigrationRefresh(t, f, planning, nil)
+	pending := make(chan (<-chan struct{}), 1)
+	go func() {
+		select {
+		case <-accepted:
+			pending <- collection.PendingTCPHandoffs()
+		case <-t.Context().Done():
+		}
+	}()
 	started := time.Now()
 	body, _, err := scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 1 || time.Since(started) < tunnel.RouteScopedTCPAttemptBudget || time.Since(started) > tunnel.RouteScopedTCPOverallBudget {
 		t.Fatal("internal original blackhole did not yield to one authorized pre-business alternate", err, time.Since(started))
+	}
+	select {
+	case idle := <-pending:
+		select {
+		case <-idle:
+		default:
+			t.Fatal("missing handoff signal or leaked dial after serial fallback")
+		}
+	default:
+		t.Fatal("blackhole did not receive the scoped attempt")
+	}
+	if collection.PendingTCPHandoffs() != nil {
+		t.Fatal("serial fallback retained an in-flight handoff")
 	}
 	select {
 	case <-closed:
@@ -913,5 +1003,82 @@ func TestScopedEnhancementTCPFallbackRequiresExplicitWithinGroupPermission(t *te
 	}
 	if f.outer.Now() != "Inner" || f.inner.Now() != "local-proxy" {
 		t.Fatal("denied fallback changed nested/manual choice")
+	}
+}
+
+func sessionFlowsForTest(s *ScopedEnhancementExecution) map[*tunnel.RouteScopedTCPFlow]*scopedEnhancementEstablishedFlow {
+	flows := make(map[*tunnel.RouteScopedTCPFlow]*scopedEnhancementEstablishedFlow)
+	for i := range scopedTCPTerminalSlots {
+		r := scopedTCPTerminalSlots[i].Load()
+		if r != nil && r.session == s && r.flow != nil {
+			flows[r.native] = r
+		}
+	}
+	return flows
+}
+
+// Exercise the actual reservation policy, including reclaimable settled
+// slots. No placeholder can enter the drain or acknowledge a real flow.
+func fillTerminalSlotsForTest() func() {
+	var held []*scopedEnhancementEstablishedFlow
+	for len(held) < len(scopedTCPTerminalSlots) {
+		slot := reserveScopedTCPFlow(nil, nil)
+		if slot == nil {
+			break
+		}
+		held = append(held, slot)
+	}
+	return func() {
+		for _, r := range held {
+			releaseScopedTCPTerminalSlot(r)
+		}
+	}
+}
+
+// Close records are retained in a fixed array. Refilling the first
+// available slot must not put a new socket ahead of a waiting Close.
+func TestScopedTCPDrainServesWaitingCloseBeforeRefilledSlot(t *testing.T) {
+	drainScopedTCPQueueForTest()
+	f, socks, planning := scopedSocketFixture(t)
+	_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 48909)
+	_, learner := scopedMigrationRefresh(t, f, planning, nil)
+	session := installedScopedEnhancements.Load().sessions[0]
+	exchange := func() {
+		t.Helper()
+		body, _, err := scopedTCPExchange(t, "scope.example")
+		if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) {
+			t.Fatal("real socket did not deliver the expected body", err)
+		}
+	}
+	drain := func() *tunnel.RouteScopedTCPFlow {
+		t.Helper()
+		batch := DrainScopedEnhancementTCPOutcomes(1)
+		if len(batch) != 1 {
+			t.Fatalf("missing terminal, got %d", len(batch))
+		}
+		o, ok := batch[0].(*ScopedEnhancementTCPOutcome)
+		if !ok || o.facts.Kind != "transport_closed" || o.retained == nil || o.retained.session != session {
+			t.Fatal("did not receive this session's original Close")
+		}
+		if _, err := learner.Ingest(context.Background(), batch); err != nil || !o.facts.Flow.TerminalSettled() {
+			t.Fatal("terminal did not commit", err)
+		}
+		o.AcknowledgeSettledTargetOutcome()
+		return o.native.EstablishedFlow()
+	}
+	exchange()
+	exchange()
+	original := sessionFlowsForTest(session)
+	if len(original) != 2 {
+		t.Fatal("need two retained closes", len(original))
+	}
+	delete(original, drain())
+	exchange()
+	if original[drain()] == nil {
+		t.Fatal("a refilled slot displaced an older pending Close")
+	}
+	drain()
+	if len(sessionFlowsForTest(session)) != 0 {
+		t.Fatal("terminal slot leaked")
 	}
 }

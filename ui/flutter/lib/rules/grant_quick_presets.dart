@@ -22,12 +22,21 @@ bool _eligibleProxyBackup(pb.EnhancementGrantGroupChoice group) =>
     _eligibleGroup(group) &&
     !_nonProxyExits.contains(group.rawSelected.toUpperCase());
 
+// For a reviewed MATCH,DIRECT group, the selected member need not itself
+// be a proxy. The native planner qualifies each sibling before use.
+bool _eligibleMatchBackup(pb.EnhancementGrantGroupChoice group) =>
+    _eligibleScopedGroup(group) &&
+    (group.effectiveMemberCount > 1 ||
+        !_nonProxyExits.contains(group.rawSelected.toUpperCase()));
+
+bool _dailyFailoverGroup(pb.EnhancementGrantGroupChoice group) =>
+    _eligibleScopedGroup(group) && group.effectiveMemberCount >= 2;
+
 // A reviewed group can exceed the per-flow candidate budget. Native keeps the
 // actual original and authorized alternatives within that budget. Its scoped
 // group inspection supports up to 64 published members.
-bool _dailyFailoverGroup(pb.EnhancementGrantGroupChoice group) =>
+bool _eligibleScopedGroup(pb.EnhancementGrantGroupChoice group) =>
     _eligibleGroup(group) &&
-    group.effectiveMemberCount >= 2 &&
     group.effectiveMemberCount <= 64 &&
     switch (group.kind) {
       'Selector' => group.selectionMode == 'selector',
@@ -100,16 +109,24 @@ class _GrantPresetBar extends StatelessWidget {
     required this.hasOriginalGroup,
     required this.fastestAvailable,
     required this.directOrigin,
+    required this.directMatch,
     required this.backup,
+    required this.memberCount,
     required this.allowsRace,
     required this.onSelect,
   });
 
   final _GrantPreset? selected;
   final Map<_GrantPreset, FocusNode> focusNodes;
-  final bool enabled, hasScope, hasOriginalGroup, directOrigin, allowsRace;
+  final bool enabled,
+      hasScope,
+      hasOriginalGroup,
+      directOrigin,
+      directMatch,
+      allowsRace;
   final bool fastestAvailable;
   final String? backup;
+  final int? memberCount;
   final void Function(_GrantPreset, {bool preview}) onSelect;
 
   @override
@@ -118,10 +135,16 @@ class _GrantPresetBar extends StatelessWidget {
     final theme = Theme.of(context);
     final comparison = directOrigin
         ? backup == null
-            ? s('当前没有可用的代理组与直连（DIRECT）比较。',
-                'No eligible proxy group is available to compare with DIRECT.')
-            : s('比较直连（DIRECT）与「$backup」的当前节点。',
-                'Compare DIRECT with the current node in $backup.')
+            ? fastestAvailable && directMatch
+                ? s('先选备用组，再比较直连和组内可用节点。',
+                    'Choose a backup group to compare its eligible nodes with DIRECT.')
+                : s('当前没有可用的代理组与直连（DIRECT）比较。',
+                    'No eligible proxy group is available to compare with DIRECT.')
+            : directMatch
+                ? s('比较直连和「$backup」中所有可用节点（共 $memberCount 个成员）。',
+                    'Compare DIRECT with all eligible nodes in $backup ($memberCount ${memberCount == 1 ? "member" : "members"}).')
+                : s('比较直连（DIRECT）与「$backup」的当前节点。',
+                    'Compare DIRECT with the current node in $backup.')
         : s('自动比较直连（DIRECT）与授权节点。', 'Compare DIRECT with authorized nodes.');
     final race = allowsRace
         ? s('冷启动 TLS 握手可在最多两条合适的线路上竞速。',
@@ -153,8 +176,8 @@ class _GrantPresetBar extends StatelessWidget {
         const Key('grant-preset-custom'),
         Icons.tune_rounded,
         s('自定义边界', 'Custom boundaries'),
-        s('逐项选择跨组、主动探测和并发尝试等权限。',
-            'Choose individual permissions for other groups, active probes and hedging.'),
+        s('分别设置跨组、后台比较和握手竞速。',
+            'Choose groups, background comparisons and handshake racing separately.'),
       ),
     ];
     return Column(
@@ -180,6 +203,7 @@ class _GrantPresetBar extends StatelessWidget {
             final canSelect = enabled && available;
             final selection = Semantics(
               key: key,
+              identifier: 'netpilot.permissions.preset.${preset.name}',
               button: true,
               enabled: canSelect,
               selected: active,
@@ -282,6 +306,60 @@ String _grantGuarantee(BuildContext context) => context.t.isZh
     ? '授权仅作用于后续新连接，不修改原 YAML，随时可撤销。'
     : 'Permission applies only to future new connections. Your original YAML stays unchanged. You can revoke permission at any time.';
 
+class _GrantBackgroundNotice extends StatelessWidget {
+  const _GrantBackgroundNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    String s(String zh, String en) => context.t.isZh ? zh : en;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    Widget note(IconData icon, String description) => Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(icon, size: 16, color: colors.primary)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(description,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant))),
+          ],
+        );
+    return Column(
+      key: const Key('grant-reviewed-background'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        const Divider(height: 1),
+        Text(s('仅限 MATCH · 目标可见直连 IP', 'MATCH only · Sites see your direct IP'),
+            style: theme.textTheme.titleSmall?.copyWith(color: colors.primary)),
+        note(
+            Icons.visibility_outlined,
+            s('后台比较时，代理可见目标。不发送页面请求。',
+                'Background checks reveal the destination to the proxy. No page request is sent.')),
+        note(
+            Icons.dns_outlined,
+            s('使用 Fake-IP 时，会向直连加密 DNS 查询该域名。',
+                'With Fake-IP, your configured direct DNS over HTTPS service receives the domain name.')),
+        note(
+            Icons.tune_rounded,
+            s('仅「智能均衡」和「低延迟」会比较多次响应慢的目标。',
+                'Only Smart balance and Low latency compare destinations with repeated delays.')),
+        note(
+            Icons.wifi_rounded,
+            s('仅限非计费 Wi-Fi 或有线网络。关屏或省电时暂停。',
+                'Unmetered Wi-Fi or Ethernet only. Paused in power saver or when the screen is off.')),
+        note(
+            Icons.timer_outlined,
+            s('每小时最多 12 组。两条线路各尝试一次 TLS 握手，会消耗流量和电量。',
+                'Up to 12 pairs per hour. One TLS handshake per path uses extra data and battery.')),
+      ],
+    );
+  }
+}
+
 class _GrantReviewSummary extends StatelessWidget {
   const _GrantReviewSummary({required this.review, required this.ranking});
   final pb.EnhancementGrantReview review;
@@ -303,8 +381,9 @@ class _GrantReviewSummary extends StatelessWidget {
             : '${s('规则', 'Rule')} · $match ($location)';
     final count = review.originalGroup.effectiveMemberCount;
     final otherCount = permissions.otherGroups.length;
-    // Only the original group carries an effective member count. Other
-    // reviewed bindings identify group exits without enumerating their nodes.
+    // A reviewed backup binds a member set without reporting its count.
+    // Never present the two roots as an exact count of available paths.
+    final matchBackup = reviewedMatchBackup(scope, permissions);
     final groupNames = permissions.otherGroups.map((g) => g.name);
     final hasOriginalGroup = review.originalGroup.name.isNotEmpty;
     final exits = [
@@ -314,7 +393,10 @@ class _GrantReviewSummary extends StatelessWidget {
       ...groupNames,
     ];
     final String candidates;
-    if (!hasOriginalGroup) {
+    if (matchBackup != null) {
+      candidates = s('直连与「$matchBackup」的所有可用节点',
+          'DIRECT and all eligible nodes in $matchBackup');
+    } else if (!hasOriginalGroup) {
       candidates = s('审阅的候选出口 · ${exits.length}（${exits.join('、')}）',
           'Reviewed candidate exits · ${exits.length} (${exits.join(', ')})');
     } else if (permissions.withinOriginalGroup) {
@@ -327,6 +409,9 @@ class _GrantReviewSummary extends StatelessWidget {
     final cross = permissions.directToProxy || permissions.proxyToDirect;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final scopeTitle = Text(scopeLabel,
+        key: const Key('grant-reviewed-scope'),
+        style: theme.textTheme.titleMedium);
     final summary = RoutingPanel(
       key: const Key('grant-scope-card'),
       highlighted: true,
@@ -341,12 +426,15 @@ class _GrantReviewSummary extends StatelessWidget {
             Expanded(
                 child: Semantics(
                     header: true,
-                    child: Text(s('确认授权范围', 'Review scope'),
-                        style: theme.textTheme.titleLarge))),
+                    child: permissions.backgroundHandshake
+                        ? scopeTitle
+                        : Text(s('确认授权范围', 'Review scope'),
+                            style: theme.textTheme.titleLarge))),
           ]),
-          Text(scopeLabel,
-              key: const Key('grant-reviewed-scope'),
-              style: theme.textTheme.titleMedium),
+          if (permissions.backgroundHandshake)
+            const _GrantBackgroundNotice()
+          else
+            scopeTitle,
           Text(_grantGuarantee(context),
               key: const Key('grant-reviewed-guarantee'),
               style: theme.textTheme.bodyMedium
@@ -355,6 +443,9 @@ class _GrantReviewSummary extends StatelessWidget {
           Text(candidates,
               key: const Key('grant-reviewed-candidates'),
               style: theme.textTheme.titleSmall),
+          if (matchBackup != null)
+            Text(s('按目标逐步比较，保留组内默认选择。参与握手的代理可见连接目标。',
+                'Paths are compared over time for each destination. The group default stays unchanged. A proxy can see the destination during a handshake.')),
           if (hasOriginalGroup && exits.isNotEmpty)
             Text(s('另有 ${exits.length} 个候选出口 · ${exits.join('、')}',
                 'Additional candidate exits · ${exits.length} (${exits.join(', ')})')),
@@ -400,7 +491,8 @@ class _GrantReviewSummary extends StatelessWidget {
                 s('代理 → 直连', 'Proxy → DIRECT'), permissions.proxyToDirect),
             permission(
                 s('直连 → 代理', 'DIRECT → proxy'), permissions.directToProxy),
-            permission(s('主动探测', 'Active probes'), permissions.activeProbe),
+            permission(s('后台比较线路', 'Background comparison'),
+                permissions.backgroundHandshake),
             const Divider(height: 1),
             Text(
                 cross

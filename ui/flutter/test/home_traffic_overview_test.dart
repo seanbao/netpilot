@@ -53,9 +53,11 @@ RuntimeConfigView trafficSnapshot(
                   bool probe
                 })>
             rows,
-        {List<RuntimeObservationView> retained = const [],
+        {int observedAt = 999,
+        List<RuntimeObservationView> retained = const [],
         RuntimeRouteSource routeSource = RuntimeRouteSource.unknown,
         Map<String, RuntimeRouteDecisionView> rerouted = const {},
+        Map<String, RuntimeRouteDecisionView> kept = const {},
         bool closed = false,
         Set<String> observedNodes = const {}}) =>
     RuntimeConfigView(
@@ -84,15 +86,15 @@ RuntimeConfigView trafficSnapshot(
                 chain: [if (observedNodes.contains(row.exit)) row.exit],
                 uploadBytes: row.sent,
                 downloadBytes: row.received,
-                createdAt: 994,
-                observedAt: 999,
-                closedAt: closed ? 999 : 0,
+                createdAt: observedAt - 5,
+                observedAt: observedAt,
+                closedAt: closed ? observedAt : 0,
                 suspect: row.concern,
                 reason: row.concern ? 'timeout' : '',
                 routeSource: rerouted.containsKey(row.host)
                     ? RuntimeRouteSource.netpilot
                     : routeSource,
-                routeDecision: rerouted[row.host],
+                routeDecision: rerouted[row.host] ?? kept[row.host],
                 provenance: RuntimeEvidenceProvenanceView(
                     profileId: owner.profileId,
                     tunnelSession: owner.session,
@@ -255,8 +257,8 @@ void main() {
             )
           ],
           routeSource: RuntimeRouteSource.yaml);
-      Future<void> show(
-          bool enabled, List<pb.EnhancementGrantRecord>? grants) async {
+      Future<void> show(bool enabled, List<pb.EnhancementGrantRecord>? grants,
+          {int reviewCount = 0}) async {
         await tester.pumpWidget(AppStringsScope(
             language: language,
             onLanguageChanged: (_) {},
@@ -265,6 +267,7 @@ void main() {
                     body: SingleChildScrollView(
                         child: RoutingGrantStatus(
                             active: grants,
+                            reviewCount: reviewCount,
                             child: HomeTrafficOverview(
                                 owner: owner,
                                 minimumStateVersion: targetFixtureVersion,
@@ -288,16 +291,20 @@ void main() {
       await tester.tap(filter);
       await tester.pumpAndSettle();
       expect(noGrants, findsNWidgets(2));
+      await show(true, [], reviewCount: 1);
+      expect(noGrants, findsNothing);
+      expect(find.textContaining(zh ? '选路授权待确认' : 'Review routing permissions'),
+          findsNWidgets(2));
       await show(true, [legacy]);
-      expect(
-          find.textContaining(
-              zh ? '当前授权未开启组内换线' : 'do not allow switching within a group'),
-          findsWidgets);
+      final inMap = find.byKey(const Key('atlas-empty-selection-evidence'));
+      expect(inMap, findsOneWidget);
+      expect(tester.widget<Text>(inMap).data,
+          contains(zh ? '未记录选路依据' : 'No recent selection evidence'));
+      expect(find.textContaining(zh ? '未开启组内换线' : 'switching within a group'),
+          findsNothing);
       await show(true, [grouped]);
-      expect(
-          find.textContaining(
-              zh ? '原线路上收到了数据' : 'received data on their configured routes'),
-          findsWidgets);
+      expect(tester.widget<Text>(inMap).data,
+          contains(zh ? '未记录选路依据' : 'No recent selection evidence'));
       await show(false, [grouped]);
       expect(find.textContaining(zh ? '智能选路已暂停' : 'Smart routing is paused'),
           findsWidgets);
@@ -305,6 +312,151 @@ void main() {
       expect(noGrants, findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets(
+        'a retained route explains a race separately from a candidate in ${language.name}',
+        (tester) async {
+      final zh = language == AppLanguage.zh;
+      final owner = trafficOwner('7');
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1;
+      for (final (raced, skip, size) in [
+        (true, '', const Size(856, 605)),
+        (false, '', const Size(360, 740)),
+        (false, 'unsupported_hello', const Size(814, 898)),
+      ]) {
+        tester.view.physicalSize = size;
+        final decision = RuntimeRouteDecisionView(
+            originalAdapter: 'Review',
+            originalLeaf: 'Proxy',
+            review: RuntimeRouteReview.read(
+                network: 'tcp',
+                basis: raced ? 'tls_race' : 'original',
+                count: 2,
+                directCandidate: true,
+                directRaced: raced,
+                serverHelloUs: raced ? 49000 : 0,
+                tlsRaceSkip: skip));
+        final snapshot = trafficSnapshot(
+            owner,
+            [
+              for (final host in [
+                'first.example',
+                'second.example',
+                'unreviewed.example'
+              ])
+                (
+                  host: host,
+                  exit: 'Proxy',
+                  sent: 45,
+                  received: 100,
+                  concern: false,
+                  probe: false
+                )
+            ],
+            routeSource: RuntimeRouteSource.yaml,
+            kept: {
+              'first.example': decision,
+              'second.example': decision,
+            });
+        await tester.pumpWidget(AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                home: Scaffold(
+                    body: SingleChildScrollView(
+                        child: HomeTrafficOverview(
+                            owner: owner,
+                            minimumStateVersion: targetFixtureVersion,
+                            liveWorkspace: true,
+                            smartRoutingEnabled: true,
+                            read: (_) async => snapshot))))));
+        await tester.pumpAndSettle();
+        final filter =
+            find.byKey(const ValueKey('live-connections-filter-rerouted'));
+        expect(find.descendant(of: filter, matching: find.textContaining(' 0')),
+            findsOneWidget);
+        await tester.ensureVisible(filter);
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        final message = tester
+            .widget<Text>(
+                find.byKey(const Key('atlas-empty-selection-evidence')))
+            .data!;
+        expect(
+            message,
+            contains(
+                zh ? '2 条连接' : 'Kept the original route on 2 connections'));
+        final racedText = zh ? '直连与代理握手竞速' : 'racing direct against proxy';
+        expect(message.contains(racedText), raced);
+        if (skip.isNotEmpty) {
+          expect(message, contains(zh ? '2 条可选直连但未竞速' : 'eligible on 2'));
+          expect(message, contains(zh ? '此握手不适合并行比较' : 'Handshake unsuitable'));
+          expect(
+              find.textContaining(zh ? '全部连接  3' : 'All connections  3',
+                  findRichText: true),
+              findsOneWidget);
+          final list = find.text(zh ? '查看全部' : 'View all').first;
+          await tester.ensureVisible(list);
+          await tester.tap(list);
+          await tester.pumpAndSettle();
+          expect(find.text(zh ? '近期线路' : 'Recent connections'), findsOneWidget);
+          expect(find.textContaining('second.example'), findsWidgets);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+        } else if (!raced) {
+          expect(message, contains(zh ? '未记录直连竞速' : 'no direct race recorded'));
+        }
+        final review = find.byKey(const Key('atlas-review-routes'));
+        await tester.ensureVisible(review);
+        await tester.tap(review);
+        await tester.pumpAndSettle();
+        expect(
+            find.text(zh ? '近期选路依据' : 'Recent route choices'), findsOneWidget);
+        final summary = find.byKey(const Key('route-review-summary'));
+        expect(summary, raced ? findsOneWidget : findsNothing);
+        if (raced) {
+          if (summary.hitTestable().evaluate().isEmpty) {
+            await tester.ensureVisible(summary);
+            await tester.pumpAndSettle();
+          }
+          await tester.tap(summary);
+          await tester.pumpAndSettle();
+          expect(find.descendant(of: summary, matching: find.text('49 ms')),
+              findsOneWidget);
+          expect(
+              find.descendant(
+                  of: summary,
+                  matching: find.text(zh ? '代理先响应 2' : 'Proxy first 2')),
+              findsOneWidget);
+        }
+        final unrecorded =
+            find.byKey(const ValueKey('route-outcome-unrecorded'));
+        expect(unrecorded, findsOneWidget);
+        final category = find
+            .byKey(ValueKey('route-outcome-${raced ? 'compared' : 'kept'}'));
+        expect(category, findsOneWidget);
+        expect(
+            find.byKey(const Key('live-connections-close-all')), findsNothing);
+        await tester.ensureVisible(unrecorded);
+        await tester.tap(unrecorded);
+        await tester.pumpAndSettle();
+        expect(summary, findsNothing);
+        // The live atlas remains behind the modal. Only the inspection
+        // sheet should follow changes to its local evidence filter.
+        Finder inSheet(String host) => find.descendant(
+            of: find.byType(BottomSheet), matching: find.textContaining(host));
+        expect(inSheet('unreviewed.example'), findsWidgets);
+        expect(inSheet('first.example'), findsNothing);
+        await tester.ensureVisible(category);
+        await tester.tap(category);
+        await tester.pumpAndSettle();
+        expect(inSheet('first.example'), findsWidgets);
+        expect(inSheet('unreviewed.example'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     });
   }
 

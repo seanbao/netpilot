@@ -15,6 +15,94 @@ private typealias TestUnderlayTransaction =
 
 class AndroidUnderlayTransactionTest {
     @Test
+    fun `stale lease still withdraws routing context without invalidating its replacement`() {
+        for (loss in listOf(false, true)) {
+            val notifications = mutableListOf<Long?>()
+            val fixture = Fixture(onBinding = { notifications += it?.networkRevision })
+            fixture.transaction.observe(fixture.candidate(1, 101, "dns-a"))
+            val prior = checkNotNull(fixture.gate.current(fixture.owner))
+            val otherLease = fixture.gate.publishCommitted(Any(), prior)
+            fixture.effects.events.clear()
+            notifications.clear()
+
+            if (loss) fixture.transaction.lost(101)
+            else fixture.transaction.observe(fixture.candidate(2, 202, "dns-b"))
+
+            assertEquals(listOf<Long?>(null), notifications)
+            assertTrue(fixture.gate.isCurrent(otherLease))
+            assertEquals(AndroidUnderlayFailureKind.STALE_LEASE, fixture.transaction.snapshot().lastFailure?.kind)
+            assertTrue(fixture.effects.events.isEmpty())
+        }
+    }
+
+    @Test
+    fun `withdrawing only the pending candidate during revocation renews the previous lease`() {
+        lateinit var fixture: Fixture
+        fixture = Fixture(onBinding = { key ->
+            if (key == null) fixture.transaction.lost(202)
+        })
+        fixture.transaction.observe(fixture.candidate(1, 101, "dns-a"))
+        val old = checkNotNull(fixture.gate.currentLease(fixture.owner))
+        fixture.effects.events.clear()
+
+        fixture.transaction.observe(fixture.candidate(2, 202, "dns-b"))
+
+        assertFalse(fixture.gate.isCurrent(old))
+        assertEquals(old.committed, fixture.gate.current(fixture.owner))
+        assertTrue(fixture.transaction.snapshot().ready)
+        assertTrue(fixture.effects.events.isEmpty())
+    }
+
+    @Test
+    fun `reentrant stop during revocation cannot publish or clear again after stop`() {
+        for (loss in listOf(false, true)) {
+            lateinit var fixture: Fixture
+            var stopping = false
+            fixture = Fixture(onBinding = { key ->
+                if (stopping && key == null) {
+                    assertFalse(fixture.transaction.snapshot().ready)
+                    assertNull(fixture.gate.current(fixture.owner))
+                    fixture.transaction.stop()
+                }
+            })
+            fixture.transaction.observe(fixture.candidate(1, 101, "dns-a"))
+            fixture.effects.events.clear()
+            stopping = true
+
+            if (loss) fixture.transaction.lost(101)
+            else fixture.transaction.observe(fixture.candidate(2, 202, "dns-b"))
+
+            assertEquals(AndroidUnderlayPhase.Stopped, fixture.transaction.snapshot().phase)
+            assertEquals(listOf("clear"), fixture.effects.events)
+            assertNull(fixture.gate.current(fixture.owner))
+        }
+    }
+
+    @Test
+    fun `a newer route committed by a revocation listener survives the outer transition`() {
+        for (loss in listOf(false, true)) {
+            lateinit var fixture: Fixture
+            var replace = false
+            fixture = Fixture(onBinding = { key ->
+                if (replace && key == null) {
+                    replace = false
+                    fixture.transaction.observe(fixture.candidate(3, 303, "dns-c"))
+                }
+            })
+            fixture.transaction.observe(fixture.candidate(1, 101, "dns-a"))
+            fixture.effects.events.clear()
+            replace = true
+
+            if (loss) fixture.transaction.lost(101)
+            else fixture.transaction.observe(fixture.candidate(2, 202, "dns-b"))
+
+            assertEquals(listOf("underlay:3:C", "dns:3:dns-c"), fixture.effects.events)
+            assertEquals(3L, fixture.gate.current(fixture.owner)?.key?.networkRevision)
+            assertTrue(fixture.transaction.snapshot().ready)
+        }
+    }
+
+    @Test
     fun `A to B commits one exact tuple in underlay then DNS order`() {
         val fixture = Fixture()
         fixture.transaction.observe(fixture.candidate(1, 101, "dns-a"))
@@ -469,6 +557,7 @@ class AndroidUnderlayTransactionTest {
         onUnderlay: () -> Unit = {},
         onDns: () -> Unit = {},
         onClear: () -> Unit = {},
+        onBinding: (AndroidUnderlayKey?) -> Unit = {},
     ) {
         val owner = Any()
         val scheduler = FakeRetryScheduler()
@@ -485,6 +574,7 @@ class AndroidUnderlayTransactionTest {
             retryScheduler = scheduler,
             retryPolicy = retryPolicy,
             nowMs = { now },
+            routeBindingChanged = onBinding,
         )
 
         fun candidate(
@@ -620,8 +710,13 @@ class AndroidAppliedRouteLeaseGateTest {
                 key = newer.key.copy(networkHandle = 303),
             ),
         )
-        listOf(foreignLease, wrongRevision, wrongHandle).forEach { stale ->
+        // Matching revision and handle cannot authorize a substituted Network
+        // or allow a copied lease to revoke the actual published instance.
+        val differentNetwork = newer.copy(committed = committed(newerKey, "substituted"))
+        listOf(foreignLease, wrongRevision, wrongHandle, differentNetwork, newer.copy()).forEach { stale ->
+            assertFalse(gate.isCurrent(stale))
             assertTrue(gate.use(stale) { uses += 1 } is AndroidAppliedRouteLeaseUse.Rejected)
+            assertFalse(gate.invalidate(stale))
         }
         assertEquals(1, uses)
         assertTrue(gate.isCurrent(newer))

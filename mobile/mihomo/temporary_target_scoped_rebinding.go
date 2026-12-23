@@ -39,7 +39,7 @@ func prepareTemporaryScopedFromCompleted(ctx context.Context, proof *nativeTempo
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	origin, binding := proof.manual.prepared, grant.Binding()
-	if !temporaryScopedSameConfirmedGrant(origin.grant.Binding(), binding) || !operations.TryLock() {
+	if !temporaryScopedSameConfirmedGrant(origin.grant.Binding(), binding) || !operations.TryRLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	current := proof.currentLocked(time.Now().UnixMilli())
@@ -47,7 +47,7 @@ func prepareTemporaryScopedFromCompleted(ctx context.Context, proof *nativeTempo
 		current = record.proof == proof && nativeTemporaryScopedCommittedSources[record.id] == record && proof.sourceCurrentLocked(time.Now().UnixMilli())
 	}
 	parent, parentCurrent := targetCaptureParentCurrent(ctx, binding.CatalogCaptureID, binding.CaptureID, binding.Publication)
-	operations.Unlock()
+	operations.RUnlock()
 	if !current || !parentCurrent {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}

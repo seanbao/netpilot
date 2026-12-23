@@ -182,7 +182,11 @@ func TestScopedProxySetupPriorIndependentSixteenBoundAndOriginalDeadline(t *test
 		t.Fatal("duplicate private attempt renewed time or changed prior")
 	}
 	h := RuntimeEnhancementTargetHealth{Health: []routing.ScopedNativeRankHealth{{Identity: q.Candidates[0].Identity, Health: routing.PathHealth{State: routing.PathHealthHealthy, EvidenceCount: 3}}}}
-	projectScopedProxySetup(e, q.Target.Identity, q.Target.DNSValidUntilUnixMS, &h)
+	evidence, err := runtimeEnhancementTargetEvidenceAt(e.snapshot, q.Target.DNSValidUntilUnixMS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectScopedTimings(e, q.Target.Identity, evidence, &h, evidence.ObservedAtUnixMS)
 	if h.Health[0].Health.ProxySetupLatencyP50MS != 0 {
 		t.Fatal("expired DNS setup facts revived after original deadline")
 	}

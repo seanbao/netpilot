@@ -10,11 +10,67 @@ import (
 	mhttp "github.com/metacubex/http"
 	C "github.com/metacubex/mihomo/constant"
 	mdns "github.com/metacubex/mihomo/dns"
+	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 var errUnderlayRetired = errors.New("underlay recovery TUN retired")
+
+// A live capability, never a global ready flag. Finishing a stale callback
+// cannot wake a different listener or even a later change of the same TUN.
+type UnderlayStartPause struct {
+	pause    *sing_tun.UnderlayHandoff
+	listener *sing_tun.Listener
+	hadRules bool
+}
+
+func PauseUnderlayStarts() *UnderlayStartPause {
+	state.mu.RLock()
+	listener, _ := state.tun.(*sing_tun.Listener)
+	state.mu.RUnlock()
+	if pause := listener.PauseForUnderlay(); pause != nil {
+		return &UnderlayStartPause{pause: pause, listener: listener, hadRules: scopedListener(installedScopedEnhancements.Load()) == listener}
+	}
+	return nil
+}
+
+func (p *UnderlayStartPause) Finish(ready bool) {
+	if p == nil {
+		return
+	}
+	if !ready {
+		p.pause.Finish(false)
+		return
+	}
+	p.pause.RouteCommitted(p.hadRules)
+	// Installation may have won the race with the physical commit callback.
+	releaseUnderlayStarts(p.listener)
+}
+
+func scopedListener(s *installedScopedEnhancementSet) *sing_tun.Listener {
+	if s == nil || len(s.sessions) == 0 || s.sessions[0] == nil || s.sessions[0].owner == nil {
+		return nil
+	}
+	listener, _ := s.sessions[0].owner.tun.(*sing_tun.Listener)
+	return listener
+}
+
+// A wake is only a scheduling hint. No candidate, lease or DNS publication
+// crosses the handoff. Every connection still validates all three itself.
+func releaseUnderlayStarts(listener *sing_tun.Listener) {
+	if pending := listener.PendingRouteRefresh(); pending != nil {
+		set := installedScopedEnhancements.Load()
+		if scopedListener(set) != listener {
+			return
+		}
+		first := set.sessions[0]
+		if !first.retired.Load() && first.owner == currentRouteAuthorityOwner.Load() &&
+			first.dns != nil && !first.dns.revoked.Load() {
+			pending.RoutePublished()
+		}
+	}
+}
 
 type underlaySession struct {
 	first   uint64
@@ -81,7 +137,7 @@ func (owner *UnderlayRecoverySession) RefreshIdlePools() error {
 	if owner == nil || !owner.session.current() {
 		return errUnderlayRetired
 	}
-	flushWakeTransportPools()
+	flushWakeTransportPools(0)
 	return nil
 }
 
@@ -100,8 +156,9 @@ func (owner *UnderlayRecoverySession) PrepareWakeRecoveryCutoff() *UnderlayConne
 	if !owner.session.current() {
 		return nil
 	}
-	flushWakeTransportPools()
-	return &UnderlayConnectionCutoff{session: owner.session, generation: statistic.AdvanceUnderlayGeneration()}
+	cutoff := &UnderlayConnectionCutoff{session: owner.session, generation: statistic.AdvanceUnderlayGeneration()}
+	cutoff.flushOnce.Do(func() { flushWakeTransportPools(cutoff.generation) })
+	return cutoff
 }
 
 // FlushPoolsAndCloseStale runs on the wake worker. Retries share the broadcast's
@@ -114,14 +171,15 @@ func (c *UnderlayConnectionCutoff) FlushPoolsAndCloseStale() (int32, error) {
 		operations.Lock()
 		defer operations.Unlock()
 		if c.session.current() {
-			flushWakeTransportPools()
+			flushWakeTransportPools(c.generation)
 		}
 	})
 	return c.CloseStaleConnections()
 }
 
 // Caller holds operations to serialize with configuration changes and TUN retirement.
-func flushWakeTransportPools() {
+// A zero cutoff denotes idle wake and never retires a shared proxy session.
+func flushWakeTransportPools(cutoff uint64) {
 	mdns.FlushCacheWithDefaultResolver()
 	closeIdlePool(http.DefaultTransport)
 	closeIdlePool(mhttp.DefaultTransport)
@@ -131,8 +189,13 @@ func flushWakeTransportPools() {
 			return
 		}
 		seen[p] = true
-		if !closeIdlePool(p) {
-			closeIdlePool(p.Adapter())
+		var pool any = p
+		if !closeIdlePool(pool) {
+			pool = p.Adapter()
+			closeIdlePool(pool)
+		}
+		if stale, ok := pool.(interface{ RetireUnderlayBefore(uint64) }); ok && cutoff != 0 {
+			stale.RetireUnderlayBefore(cutoff)
 		}
 	}
 	for _, p := range tunnel.Proxies() {

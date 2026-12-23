@@ -871,6 +871,12 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		return
 	}
 
+	if actor, ok := proxy.(*routeScopedProxy); ok && actor == metadata.RouteScopedExecution {
+		// Keep all ordered attempts, including late observation admission,
+		// under the same original decision. Cancellation, a failed dial or a
+		// full observation queue must release it when the handler finishes.
+		defer actor.discardPendingSelection()
+	}
 	dialMetadata := metadata
 	pureDialMetadata := false
 	if len(metadata.Host) > 0 {
@@ -898,9 +904,26 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		dialMetadata = metadata.Pure()
 	}
 	nextScopedAttempt := 0
+	var tlsRaceSkip string
+	var handoff scopedTCPHandoffRelease
 	if scoped, ok := proxy.(*routeScopedProxy); ok && dialMetadata.RouteScopedExecution == scoped {
-		if race := claimScopedTLSHelloRace(ctx, scoped); race != nil {
-			if hello := inspectScopedClientHello(conn, &peekMutex, inspectionDeadline); hello != nil {
+		if scoped.execution != nil {
+			if observer, ok := scoped.execution.permit.(interface{ BeginRouteScopedTCPHandoff() func() }); ok {
+				handoff = observer.BeginRouteScopedTCPHandoff()
+				defer handoff.finish()
+			}
+		}
+		race, why := claimScopedTLSHelloRace(ctx, scoped)
+		tlsRaceSkip = why
+		if race != nil {
+			hello, why := inspectScopedClientHello(conn, &peekMutex, inspectionDeadline)
+			tlsRaceSkip = why
+			if why == "non_tls" {
+				if ticket, ok := scoped.selectionTicket.(interface{ NoteNonTLSOpening() }); ok {
+					ticket.NoteNonTLSOpening()
+				}
+			}
+			if hello != nil {
 				var finishAttempts context.CancelFunc
 				ctx, finishAttempts = context.WithTimeout(ctx, RouteScopedTCPOverallBudget)
 				defer finishAttempts()
@@ -916,7 +939,11 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 					if winner.metadata.DstIP.IsValid() {
 						metadata.DstIP = winner.metadata.DstIP
 					}
-					relayTrackedTCP(conn, winner.conn, metadata, rule, winner.actor, &peekMutex, winner.upload, winner.download)
+					handoff.finish()
+					if winner.primaryOnly {
+						tlsRaceSkip = "primary_ready"
+					}
+					relayTrackedTCP(conn, winner.conn, metadata, rule, winner.actor, &peekMutex, winner.upload, winner.download, tlsRaceSkip)
 					return
 				}
 				if exhausted == 0 || exhausted > len(scoped.fallbacks) {
@@ -984,12 +1011,27 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		}
 	}
 	scoped, _ := winningProxy.(*routeScopedProxy)
-	relayTrackedTCP(conn, remoteConn, metadata, rule, scoped, &peekMutex, peekLen, 0)
+	handoff.finish()
+	relayTrackedTCP(conn, remoteConn, metadata, rule, scoped, &peekMutex, peekLen, 0, tlsRaceSkip)
 }
 
-func relayTrackedTCP(conn *N.BufferedConn, remoteConn C.Conn, metadata *C.Metadata, rule C.Rule, scoped *routeScopedProxy, peekMutex *sync.Mutex, up, down int) {
+// Setup ends on either handoff or an early return. An established tunnel
+// must never hold up maintenance for the lifetime of a long-lived stream.
+type scopedTCPHandoffRelease func()
+
+func (r *scopedTCPHandoffRelease) finish() {
+	if done := *r; done != nil {
+		*r = nil
+		done()
+	}
+}
+
+func relayTrackedTCP(conn *N.BufferedConn, remoteConn C.Conn, metadata *C.Metadata, rule C.Rule, scoped *routeScopedProxy, peekMutex *sync.Mutex, up, down int, tlsRaceSkip string) {
 	logMetadata(metadata, rule, remoteConn)
 	recordObservedRouteSource(metadata, remoteConn.Chains(), scoped, false)
+	if metadata.RouteSelectionBasis != "" && metadata.RouteSelectionBasis != "tls_race" {
+		metadata.RouteTLSRaceSkip = tlsRaceSkip
+	}
 	tracker := statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(up), int64(down), true)
 	if tracker == nil {
 		return
@@ -1188,19 +1230,8 @@ func getRules(metadata *C.Metadata, rules []C.Rule, subRules map[string][]C.Rule
 }
 
 func shouldStopRetry(err error) bool {
-	if errors.Is(err, resolver.ErrIPNotFound) {
-		return true
-	}
-	if errors.Is(err, resolver.ErrIPVersion) {
-		return true
-	}
-	if errors.Is(err, resolver.ErrIPv6Disabled) {
-		return true
-	}
-	if errors.Is(err, loopback.ErrReject) {
-		return true
-	}
-	return false
+	return preDialFailure(err) || errors.Is(err, loopback.ErrReject)
+
 }
 
 func retry[T any](ctx context.Context, ft func(context.Context) (T, error), fe func(err error)) (t T, err error) {

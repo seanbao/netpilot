@@ -133,3 +133,41 @@ TunnelArtifactApplyView artifactApplyFixture({
     recoveryRequired: recoveryRequired,
   );
 }
+
+TunnelStatusView networkStartFailureFixture({
+  String reason = 'UNVALIDATED',
+  Map<String, String>? metadata,
+  int origin = 3,
+  int code = 4,
+  bool recovery = false,
+  bool ingress = false,
+  bool hostActive = true,
+  bool retryable = false,
+  bool mismatched = false,
+  TunnelLifecycleStateView state = TunnelLifecycleStateView.stopped,
+}) {
+  final failure = TunnelFailureView.remoteWithDetails(
+    code: code,
+    origin: origin,
+    message: 'private host detail',
+    retryable: retryable,
+    metadata: metadata ?? {'vpn_start_network': reason},
+  );
+  return tunnelStatusFixture(
+    state: state,
+    failure: failure,
+    ingressActive: ingress,
+    hostRuntimeActive: hostActive,
+    session: TunnelSessionCursorView(
+      opaqueId: _testSessionId,
+      generation: 2,
+      revision: 1,
+      updatedAt: 1000,
+    ),
+    artifactApply: artifactApplyFixture(
+      state: TunnelArtifactApplyStateView.failed,
+      failure: mismatched ? null : failure,
+      recoveryRequired: recovery,
+    ),
+  );
+}

@@ -40,7 +40,7 @@ type Session struct {
 	idleSince time.Time
 	padding   *atomic.Pointer[padding.PaddingFactory]
 
-	peerVersion byte
+	peerVersion atomic.Uint32
 
 	// client
 	isClient    bool
@@ -131,14 +131,19 @@ func (s *Session) Close() error {
 
 // OpenStream is used to create a new stream for CLIENT
 func (s *Session) OpenStream() (*Stream, error) {
+	return s.openStream(nil)
+}
+
+func (s *Session) openStream(onClose func()) (*Stream, error) {
 	if s.IsClosed() {
 		return nil, io.ErrClosedPipe
 	}
 
 	sid := s.streamId.Add(1)
 	stream := newStream(sid, s)
+	stream.dieHook = onClose
 
-	if sid >= 2 && s.peerVersion >= 2 {
+	if sid >= 2 && s.peerVersion.Load() >= 2 {
 		s.synDoneLock.Lock()
 		if s.synDone != nil {
 			s.synDone()
@@ -149,21 +154,25 @@ func (s *Session) OpenStream() (*Stream, error) {
 		s.synDoneLock.Unlock()
 	}
 
+	// A reused session can receive a rejection or FIN before the SYN
+	// write returns. Publish the complete stream and hook before sending.
+	s.streamLock.Lock()
+	if s.IsClosed() {
+		s.streamLock.Unlock()
+		return nil, io.ErrClosedPipe
+	}
+	s.streams[sid] = stream
+	s.streamLock.Unlock()
 	if _, err := s.writeControlFrame(newFrame(cmdSYN, sid)); err != nil {
 		return nil, err
 	}
-
-	s.buffering = false // proxy Write it's SocksAddr to flush the buffer
-
-	s.streamLock.Lock()
-	defer s.streamLock.Unlock()
-	select {
-	case <-s.die:
-		return nil, io.ErrClosedPipe
-	default:
-		s.streams[sid] = stream
-		return stream, nil
+	if sid == 1 {
+		// The first destination write flushes the buffered settings and SYN.
+		s.connLock.Lock()
+		s.buffering = false
+		s.connLock.Unlock()
 	}
+	return stream, nil
 }
 
 func (s *Session) recvLoop() error {
@@ -282,7 +291,7 @@ func (s *Session) recvLoop() error {
 						}
 						// check client's version
 						if v, err := strconv.Atoi(m["v"]); err == nil && v >= 2 {
-							s.peerVersion = byte(v)
+							s.peerVersion.Store(uint32(byte(v)))
 							// send cmdServerSettings
 							f := newFrame(cmdServerSettings, 0)
 							f.data = util.StringMap{
@@ -343,7 +352,7 @@ func (s *Session) recvLoop() error {
 						// check server's version
 						m := util.StringMapFromBytes(buffer)
 						if v, err := strconv.Atoi(m["v"]); err == nil {
-							s.peerVersion = byte(v)
+							s.peerVersion.Store(uint32(byte(v)))
 						}
 					}
 					pool.Put(buffer)

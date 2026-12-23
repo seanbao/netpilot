@@ -78,6 +78,43 @@ func TestExecutorDNSBinaryReportReadPreservesSourceAndLossWithoutLearning(t *tes
 	if response := report(loss); response.GetError() != nil || len(response.GetExecute().GetReportRuntimeDnsEvidence().GetReceipts()) != 0 {
 		t.Fatalf("loss-only: %v", response)
 	}
+	t.Run("bounded_native_turn", func(t *testing.T) {
+		full := proto.Clone(req).(*contractv1.ReportRuntimeDNSEvidenceRequest)
+		full.EvidenceBatchId = "dns-batch:2"
+		full.Entries = nil
+		buf := full.BufferSnapshot
+		buf.BufferEpoch = strings.Repeat("f", 32)
+		buf.DroppedCapacity = 0
+		for seq := uint64(1); seq <= 33; seq++ {
+			e := proto.Clone(event).(*contractv1.RuntimeDNSEvent)
+			e.OperationId = fmt.Sprintf("dns:%d", seq+10)
+			full.Entries = append(full.Entries, &contractv1.RuntimeDNSBufferedEvent{Sequence: seq, Event: e})
+			if seq < 32 {
+				continue
+			}
+			buf.BatchToken = fmt.Sprintf("%s:1:%d", buf.BufferEpoch, seq)
+			buf.Offered, buf.LastSequence, buf.BufferLastSequence, buf.Retained = seq, seq, seq, uint32(seq)
+			reply := report(full)
+			if seq > 32 {
+				if reply.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT || reply.GetExecute().GetReportRuntimeDnsEvidence() != nil {
+					t.Fatal("oversized report partially acknowledged", reply)
+				}
+				continue
+			}
+			got := reply.GetExecute().GetReportRuntimeDnsEvidence()
+			if got.GetAcceptedCount() != 32 || len(got.GetReceipts()) != 32 || !proto.Equal(got.GetBufferSnapshot(), buf) {
+				t.Fatal("lost native receipts", reply.GetError())
+			}
+			for i, r := range got.Receipts {
+				if r.Sequence != uint64(i+1) || r.OperationId != full.Entries[i].Event.OperationId {
+					t.Fatal("wrong receipt identity", i)
+				}
+			}
+			if again := report(full).GetExecute().GetReportRuntimeDnsEvidence(); again.GetDuplicateCount() != 32 || !proto.Equal(again.GetSourceStateVersion(), got.SourceStateVersion) {
+				t.Fatal("full chunk replay advanced the durable version")
+			}
+		}
+	})
 	// Opt-in export of the actual production Core mapper packet. The source
 	// event is this test's report input, not a Native/phone DNS observation.
 	if directory := os.Getenv("NETPILOT_DNS_CORE_FIXTURE_DIR"); directory != "" {

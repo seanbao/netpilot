@@ -1616,14 +1616,243 @@ enum RuntimeRouteSource { unknown, yaml, netpilot }
 
 enum RuntimeRouteChangeReason { unknown, fallback, transferComparison, trial }
 
+/// Evidence for this connection only. A candidate need not have been dialed.
+enum RuntimeSelectionBasis {
+  scoped('scoped'),
+  original('original'),
+  onlyEligible('only_eligible'),
+  ranked('ranked'),
+  stable('stable'),
+  collecting('collecting'),
+  trialEnded('trial_ended'),
+  transferRetained('transfer_retained'),
+  tlsRace('tls_race'),
+  fallback('fallback'),
+  exploration('exploration'),
+  transfer('transfer'),
+  fixed('fixed');
+
+  const RuntimeSelectionBasis(this.wire);
+  final String wire;
+}
+
+/// Display-only reason from a single TCP connection. Unknown extensions are
+/// discarded so an older client never exports arbitrary native error text.
+enum RuntimeTlsRaceSkip {
+  disabled('disabled'),
+  noStandby('no_standby'),
+  serialPlan('serial_plan'),
+  transferActive('transfer_active'),
+  measuredLead('measured_lead'),
+  unsupportedPath('unsupported_path'),
+  nonTls('non_tls'),
+  incomplete('incomplete'),
+  unsupportedHello('unsupported_hello'),
+  trailingData('trailing_data'),
+  primaryReady('primary_ready');
+
+  const RuntimeTlsRaceSkip(this.wire);
+  final String wire;
+}
+
+/// Optional evidence projected from one sealed ticket. Unknown producer
+/// values never enter the UI or diagnostic reports.
+enum RuntimeSelectionDetail {
+  cold('cold'),
+  learning('learning'),
+  waiting('waiting'),
+  cooldown('cooldown'),
+  budget('budget'),
+  window('window'),
+  opening('opening'),
+  discovery('discovery'),
+  confirmation('confirmation'),
+  recheck('recheck'),
+  recent('recent'),
+  history('history'),
+  service('service'),
+  stalled('stalled'),
+  bulk('bulk'),
+  datagram('datagram'),
+  quicTrial('quic_trial'),
+  quicRecovery('quic_recovery'),
+  quicComparison('quic_comparison'),
+  earlyReview('early_review'),
+  batchWait('batch_wait'),
+  costGuard('cost_guard'),
+  shortPair('short_pair'),
+  interactive('interactive'),
+  segments('segments'),
+  historyPaused('history_paused'),
+  historyExpired('history_expired'),
+  historyContext('history_context');
+
+  const RuntimeSelectionDetail(this.wire);
+  final String wire;
+  bool get hasDeliveryComparison =>
+      this == recent || this == history || this == shortPair;
+  bool get deferredTrial => this == batchWait || this == costGuard;
+  bool get heldHistory =>
+      this == historyPaused || this == historyExpired || this == historyContext;
+  bool matches(String network, RuntimeSelectionBasis basis) {
+    final tcp = network == 'tcp', udp = network == 'udp';
+    final normal = basis == RuntimeSelectionBasis.ranked ||
+        basis == RuntimeSelectionBasis.original ||
+        basis == RuntimeSelectionBasis.stable;
+    return switch (this) {
+      cold => (tcp || udp) && basis == RuntimeSelectionBasis.original,
+      learning => tcp && basis == RuntimeSelectionBasis.original,
+      waiting || cooldown || budget || window => normal && (tcp || udp),
+      opening ||
+      discovery ||
+      confirmation ||
+      recheck ||
+      service ||
+      earlyReview =>
+        tcp && basis == RuntimeSelectionBasis.exploration,
+      history ||
+      recent ||
+      shortPair =>
+        tcp && basis == RuntimeSelectionBasis.ranked,
+      batchWait || costGuard => tcp && normal,
+      interactive || segments => tcp &&
+          (basis == RuntimeSelectionBasis.ranked ||
+              basis == RuntimeSelectionBasis.stable),
+      historyPaused ||
+      historyExpired ||
+      historyContext =>
+        tcp && basis == RuntimeSelectionBasis.original,
+      stalled => tcp &&
+          (basis == RuntimeSelectionBasis.ranked ||
+              basis == RuntimeSelectionBasis.exploration),
+      bulk => tcp && basis == RuntimeSelectionBasis.collecting,
+      datagram => udp && basis == RuntimeSelectionBasis.original,
+      quicTrial ||
+      quicRecovery =>
+        udp && basis == RuntimeSelectionBasis.exploration,
+      quicComparison => udp && normal,
+    };
+  }
+}
+
+final class RuntimeRouteReview {
+  const RuntimeRouteReview._(
+      this.basis,
+      this.count,
+      this.directCandidate,
+      this.directRaced,
+      this.serverHelloUs,
+      this.directMissingIpVersion,
+      this.tlsRaceSkip,
+      this.detail,
+      this.priorDeliveryGapMs);
+
+  final RuntimeSelectionBasis basis;
+  final int count;
+  final bool directCandidate;
+  final bool directRaced;
+  final int serverHelloUs;
+  final int directMissingIpVersion;
+  final RuntimeTlsRaceSkip? tlsRaceSkip;
+  final RuntimeSelectionDetail? detail;
+  final int priorDeliveryGapMs;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RuntimeRouteReview &&
+          basis == other.basis &&
+          count == other.count &&
+          directCandidate == other.directCandidate &&
+          directRaced == other.directRaced &&
+          serverHelloUs == other.serverHelloUs &&
+          directMissingIpVersion == other.directMissingIpVersion &&
+          tlsRaceSkip == other.tlsRaceSkip &&
+          detail == other.detail &&
+          priorDeliveryGapMs == other.priorDeliveryGapMs;
+
+  @override
+  int get hashCode => Object.hash(
+      basis,
+      count,
+      directCandidate,
+      directRaced,
+      serverHelloUs,
+      directMissingIpVersion,
+      tlsRaceSkip,
+      detail,
+      priorDeliveryGapMs);
+
+  static RuntimeRouteReview? read({
+    required String network,
+    required String basis,
+    required int count,
+    required bool directCandidate,
+    required bool directRaced,
+    required int serverHelloUs,
+    int directMissingIpVersion = 0,
+    String tlsRaceSkip = '',
+    String selectionDetail = '',
+    int priorDeliveryGapMs = 0,
+  }) {
+    if (count < 1 || count > 8) return null;
+    final label =
+        RuntimeSelectionBasis.values.where((v) => v.wire == basis).firstOrNull;
+    if (label == null) return null;
+    if (label == RuntimeSelectionBasis.tlsRace) {
+      if (network.toLowerCase() != 'tcp' ||
+          count < 2 ||
+          directRaced && !directCandidate ||
+          serverHelloUs < 0 ||
+          serverHelloUs > 120000000) {
+        return null;
+      }
+    } else if (directRaced || serverHelloUs != 0) {
+      return null;
+    }
+    final detail = count >= 2 && selectionDetail.isNotEmpty
+        ? RuntimeSelectionDetail.values
+            .where((v) =>
+                v.wire == selectionDetail &&
+                v.matches(network.toLowerCase(), label))
+            .firstOrNull
+        : null;
+    return RuntimeRouteReview._(
+        label,
+        count,
+        directCandidate,
+        directRaced,
+        serverHelloUs,
+        !directCandidate &&
+                (directMissingIpVersion == 4 || directMissingIpVersion == 6)
+            ? directMissingIpVersion
+            : 0,
+        label != RuntimeSelectionBasis.tlsRace &&
+                network.toLowerCase() == 'tcp' &&
+                tlsRaceSkip.isNotEmpty
+            ? RuntimeTlsRaceSkip.values
+                .where((v) => v.wire == tlsRaceSkip)
+                .firstOrNull
+            : null,
+        detail,
+        detail?.hasDeliveryComparison == true &&
+                priorDeliveryGapMs > 0 &&
+                priorDeliveryGapMs <= 30000
+            ? priorDeliveryGapMs
+            : 0);
+  }
+}
+
 final class RuntimeRouteDecisionView {
   const RuntimeRouteDecisionView({
     required this.originalAdapter,
     this.originalLeaf = '',
     this.reason = RuntimeRouteChangeReason.unknown,
     this.grantSha256 = '',
+    this.review,
   });
 
+  final RuntimeRouteReview? review;
   final String originalAdapter;
   final String originalLeaf;
   final RuntimeRouteChangeReason reason;
@@ -1763,6 +1992,24 @@ class RuntimeObservationView {
                 _ => RuntimeRouteChangeReason.unknown,
               },
               grantSha256: json['route_grant_sha256'] as String? ?? '',
+              review: RuntimeRouteReview.read(
+                network: json['network'] as String? ?? '',
+                basis: json['route_selection_basis'] as String? ?? '',
+                count: jsonInt(json['route_candidate_count']),
+                directCandidate: json['route_direct_candidate'] == true,
+                directRaced: json['route_direct_raced'] == true,
+                serverHelloUs: jsonInt(json['route_server_hello_us']),
+                directMissingIpVersion:
+                    jsonInt(json['route_direct_missing_ip_version']),
+                selectionDetail: json['route_selection_detail'] is String
+                    ? json['route_selection_detail'] as String
+                    : '',
+                priorDeliveryGapMs:
+                    jsonInt(json['route_prior_delivery_gap_ms']),
+                tlsRaceSkip: json['route_tls_race_skip'] is String
+                    ? json['route_tls_race_skip'] as String
+                    : '',
+              ),
             ),
       provenance: json['provenance'] == null
           ? null

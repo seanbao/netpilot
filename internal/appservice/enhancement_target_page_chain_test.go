@@ -196,7 +196,12 @@ func TestScopedPageChainThreeSamplesExpiryDenyFenceAndRankFullCurrentSeparate(t 
 		t.Fatal("post-return PAGE invoked full Current")
 	}
 	// Existing allocation/Rank sample selection retains the original facet.
-	if len(scopedProxySetupSamples(live, "candidate", 20, true)) != 0 || len(scopedResponseStartSamples(live, "candidate", 20, true)) != 0 || custody.calls.Load() != 6 {
+	for i := range live.proxySetups {
+		if live.proxySetups[i].currentFor("candidate", 20) {
+			t.Fatal("proxy timing reused a PAGE authorization")
+		}
+	}
+	if len(scopedResponseStartSamples(live, "candidate", 20, true)) != 0 || custody.calls.Load() != 6 {
 		t.Fatal("PAGE change weakened original Rank Current calls", custody.calls.Load())
 	}
 }

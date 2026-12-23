@@ -79,14 +79,14 @@ type RuntimePersistentRepairReadResult struct {
 }
 
 func runtimePersistentRepairClockLocked(store *stateStore, now int64) error {
-	floor := store.runtimePersistentRepairClockUnixMS
+	floor := store.runtimePersistentRepairClockUnixMS.Load()
 	if v := store.state.RuntimePersistentRepairs; v != nil {
 		floor = max(floor, v.ClockUnixMS)
 	}
 	if now <= 0 || now < floor {
 		return routing.ErrTargetEvidenceClock
 	}
-	store.runtimePersistentRepairClockUnixMS = now
+	store.runtimePersistentRepairClockUnixMS.Store(now)
 	return nil
 }
 

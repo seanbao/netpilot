@@ -1,84 +1,46 @@
-# NetPilot
+<div align="center">
+  <img src="docs/assets/logo.png" width="72" height="72" alt="NetPilot" />
+  <h1>NetPilot</h1>
+  <p>带智能选路的 Clash / Mihomo 客户端</p>
 
-[中文](README.md) | [English](README_EN.md)
+[English](README_EN.md) · [快速上手](#快速上手) · [选路怎么用](#只给-match-开启智能选路) · [文档](docs/README.md)
 
-**看得见的实时线路图，守得住边界的智能选路。**
+[![下载 Android ARM64 APK](https://img.shields.io/badge/Android_7.0%2B-ARM64_APK-1762F5?style=for-the-badge&logo=android&logoColor=white)](https://github.com/seanbao/netpilot/releases/latest)
 
-NetPilot 是一个基于 **Flutter + Go Core + 嵌入式 Mihomo** 构建的本地网络代理与 VPN 客户端（Android 为主，同时提供 Ubuntu Linux 与 Windows 桌面端源码构建）。导入你自己的 Clash / Mihomo 配置后，无需盲猜流量去向，也不用每次遇到节点卡顿就切回应用手动测速换线——NetPilot 用直观的实时拓扑图呈现每一条连接的真实出口，并在**严格尊重原配置规则与明确授权范围**的前提下，根据当前网络下的真实连接表现，为后续新连接自动挑选更顺畅的路径。
+</div>
 
-> **项目说明（Preview 预览版）**：这是一个纯粹出于个人需求与技术分享的开源客户端项目，**不提供任何节点、订阅或云端账号服务**。目前处于 Preview 阶段，GitHub Releases 仅提供签名的 Android **ARM64（`arm64-v8a`，Android 7.0 / API 24+）APK**；升级前建议先备份本地配置，关键生产环境请优先使用已充分验证的方案。
+[![折叠屏上查看所有线路，手机上对比 GitHub 这条连接原本和实际使用的节点](docs/assets/hero-zh.webp)](docs/assets/hero-zh.webp)
 
-<p align="center">
-  <img src="ui/flutter/test/goldens/atlas_passport_landscape_home.png" width="72%" alt="宽屏/折叠屏展示实时线路图、上下行流量与近期连接">
-  <img src="ui/flutter/test/goldens/atlas_slab_changed.png" width="23.4%" alt="手机端同屏对比原配置出口与 NetPilot 实际采用的出口">
-</p>
-
-<p align="center">
-  <em>蓝色代表代理，绿色代表直连，紫色标识 NetPilot 智能换线，红色虚线提示连接异常；点击紫色标记可同屏对比「原配置」与「实际出口」。</em>
-</p>
-
-[核心特点](#为什么做-netpilot) · [快速上手](#快速上手) · [功能一览](#功能一览) · [系统架构](#系统架构) · [构建与开发](#从源码构建) · [隐私说明](PRIVACY.md)
-
----
+在应用里点开紫色线路，就能看到出口怎么变了。比如右图这次访问 GitHub，原本会走「东京 02」，实际走了「香港 01」。（示例数据）
 
 ## 为什么做 NetPilot？
 
-日常使用传统规则代理客户端时，往往会遇到几个高频痛点：
+打开一个国内应用，怎么有几条连接跑到美国去了？
 
-| 常见痛点 | NetPilot 的解决思路 |
-| --- | --- |
-| **黑盒连接日志难读**：几百条滚动域名列表，看不出当前应用到底走了哪个出口、哪条连接卡住了 | **实时拓扑线路图**：从「本机 → 出口节点 / 直连 → 目标站点」直观连线，支持按「智能选线」「需关注」一键筛选，手机、折叠屏与桌面宽屏自适应排布 |
-| **换网后反复手动切节点**：在公司 Wi-Fi、家里宽带和蜂窝网络之间切换后，原策略组首选节点变慢，只能手动测速切组 | **基于真实流量的受控智能选路**：按「当前网络 × 具体目标」分别积累首包耗时、TLS 响应延迟和持续下载吞吐，在获准出口中为后续新连接动态优选 |
-| **全自动选路容易越界**：无差别全局测速切换，可能把需要固定地区、内网专线或指定身份的流量切坏 | **原配置默认权威 + 显式范围授权**：未授权流量 100% 按原 YAML 执行；`REJECT`、内网边界与手动锁定始终优先，跨组切换与「代理 ↔ 直连」分别独立授权 |
-| **主节点临时抽风导致应用干等超时** | **发包前有界快速回退**：对已授权的新 TCP 连接，在发送业务数据前最多尝试 3 条路径（冷启动 TLS `ClientHello` 支持双路握手竞速）；已有业务数据绝不重放 |
-| **手改订阅 YAML 维护痛苦**：临时修一个打不开的域名就要改几千行配置，一更新订阅全丢 | **无损覆盖规则与草稿**：固定出口、候选规则与单站点修复作为独立 Overlay 叠加在原配置之上，订阅更新后依然保留，并提供最多 5 个历史版本回滚 |
-| **“VPN 亮着但网页打不开”无从下手**：分不清是 TUN、DNS、节点还是目标服务端挂了 | **以证据为中心的分层排障**：把系统 TUN/Mihomo 资源、RoutePlan 决策、候选探测与真实双向收发分开展示，内置独立「检查访问」精准定位故障阶段 |
+翻回配置一看，这几条连接没匹配上前面的规则，最后都走了 `MATCH,日常代理`。而「日常代理」选的正好是美国节点。
 
----
+可我更想知道，**这几条连接换成直连，真的会快一点吗？**
 
-## 核心优势与技术亮点
+每次都要手动切节点、回到原应用再试一遍，挺麻烦的。况且打开页面快的线路，下载大文件未必快。家里用 Wi-Fi 试出来的结果，出了门也未必管用。
 
-### 1. 默认忠于原配置，授权范围清晰可控
-
-- **零篡改导入**：新导入的 YAML 或订阅默认完全遵循原有规则、手动选择和原生策略组逻辑，切换策略预设或导入旧备份绝不会暗中扩大选路权限。
-- **细粒度授权**：你可以在「配置 → 智能选路」中按**具体规则**（如 `MATCH` 兜底、特定域名后缀或规则集）、**策略组**或**单个目标**确认允许自动换线的范围；是否允许组内换节点、是否允许 `代理 → 直连` 或 `直连 → 代理` 均独立开关。
-- **无内置偏见**：不硬编码任何节点厂商、地区名称或域名白名单参与打分，完全依据当前网络下的实测建连与传输质量决策；调整策略组默认节点或点「选最快」在重连后依然保留，同时不影响有效授权范围内的动态优选。
-
-### 2. 路径热更新，不重建 TUN、不断现有连接
-
-- 传统方案修改路由往往触发内核重载或重建虚拟网卡，导致正在进行的下载与通话断流。
-- NetPilot 由 Go Core 将路径健康度与候选排序编译为轻量、不可变的 `RoutePlanSnapshot` 直接下发至数据面，**无需重建 Android TUN，也无需完整 Reload Mihomo**。
-- 已建立的连接与正在进行的下载继续走原通道；关闭「允许 NetPilot 参与选路」开关后，立即清空快照，后续新连接瞬间回到纯原始 YAML 行为。
-
-### 3. 安全有边界的建连竞速与故障切换
-
-- **TCP / TLS 发包前切换**：仅在发送任何业务负载前尝试有限备选路径（单次换线总预算上限 6 秒）。符合条件的冷启动 TLS `ClientHello` 可在主备路径上握手竞速，仅由率先完成有效握手的连接承载业务数据，其余连接立即关闭——**绝不在发送业务请求后换路重放**，确保登录、支付与表单请求安全。
-- **UDP / QUIC 审慎处理**：普通 UDP 会话始终保持单一关联；仅对符合条件且尚未收到响应的 QUIC `Initial` 握手支持顺序重试（最多暂存 4 个 Initial 数据报、合计 8 KiB，先关闭旧套接字再重试，识别到 `0-RTT` 即停用重试）。
-
-### 4. 分层诊断与单目标「检查访问」
-
-- 明确区分 **服务运行状态 ≠ 探测可达 ≠ 真实业务可用**。
-- 在「访问」页选中慢站点或直接输入任意 `域名 / IP / URL` 即可发起**检查访问**：不携带应用 Cookie 或业务凭据，支持可选填入**固定公网 IP**（仍用原域名发送 SNI 与校验系统信任的 TLS 证书），快速区分 DNS 污染、TCP 超时、TLS 证书异常还是出口不通。
-- 验证出可用备选路径后，可一键应用 **5 / 15 / 30 分钟临时换线**，或审阅保存为**持久访问修复**。
-
-### 5. 纯本地隐私设计，无云端依赖
-
-- 无云端账号、无广告 SDK、无遥测上报服务。
-- 配置文件、选路策略、覆盖规则和有界运行记录全部保存在 Android 应用私有目录或桌面当前用户目录下；普通界面自动隐藏节点密钥与订阅令牌。
-- 诊断导出区分「脱敏摘要」与「完整上下文」，由你主动选择保存位置。详见 [隐私说明](PRIVACY.md)。
-
----
+这就是我做 NetPilot 的原因。你告诉它哪些线路可以试，它记下每个网络上的响应时间和下载速度，给下次连接选路。没授权的连接照旧按你的规则走。
 
 ## 快速上手
 
-[下载 Android ARM64 安装包](https://github.com/seanbao/netpilot/releases/latest) · Android 7.0 及以上
+NetPilot 还在 **Preview** 阶段。[GitHub Releases](https://github.com/seanbao/netpilot/releases/latest) 提供 Android 7.0 及以上的 ARM64 安装包。Ubuntu 和 Windows 目前需要[从源码构建](#从源码构建)。
 
-从 v0.1.2 起，GitHub 发布包使用固定的 NetPilot 签名。若已安装旧签名测试包，请先将每份配置备份到应用外，确认可读取后再卸载旧版。卸载会清除应用内数据。
+1. 打开「配置 → 添加配置」，导入自己的 Clash / Mihomo 文件或 HTTPS 订阅。NetPilot 不提供节点和订阅。
+2. 回到「连接」，启动 VPN，按 Android 提示确认。
+3. 打开平时常用的应用，再回来看线路图。点开域名，就能看到匹配了哪条规则、走了哪个出口、收发了多少数据。
+
+只想看看流量去了哪里，到这一步就够了。连接后遇到选路提示，可以选「暂按原配置」。
 
 <details>
-<summary>核对 APK 签名</summary>
+<summary>从旧版升级，或核对 APK 签名</summary>
 
-运行 `apksigner verify --print-certs NetPilot.apk`，将文件名换为下载的 APK。确认验证成功，且签名证书的 SHA-256 指纹与下方一致。
+更新时 VPN 可能短暂断开，请确认已重新连接。旧测试包如果签名不同，先将配置备份到应用外并检查文件，再卸载旧包。卸载会清除应用数据，明文备份请妥善保管。
+
+包名为 `app.netpilot.android`。用 Android SDK 的 `apksigner verify --print-certs NetPilot.apk` 检查下载的文件，记得替换文件名。自 `v0.1.2` 起，公开包的签名证书 SHA-256 指纹如下。每个 APK 的文件摘要见对应发布说明。
 
 ```text
 a0416229fe7ebc62964bc74c516f8c34ba8c705997be535e595f0af1e5a8e101
@@ -86,133 +48,104 @@ a0416229fe7ebc62964bc74c516f8c34ba8c705997be535e595f0af1e5a8e101
 
 </details>
 
-1. **导入配置**：打开「配置 → 添加配置」，导入本地 Clash/Mihomo YAML、粘贴/扫码 HTTPS 订阅链接（支持 `clash://` 与 `netpilot://`），或恢复本地备份，预览无误后保存。
-2. **连接并查看线路图**：点击「连接」并确认系统 VPN 授权。随便打开几个常用网站或应用，回到首页线路图，点击任意连线查看它命中的规则、实际出口与上下行流量。
-3. **按需开启智能选路**：根据首页引导点击「选择规则」（或前往「配置 → 智能选路」），勾选允许自动优选的规则与出口；如果暂时只想当普通客户端用，选「暂按原配置」即可。
-4. **排查个别访问异常**：遇到打不开或加载慢的网站，切到「访问」搜索该域名并点击「检查访问」，查看逐跳诊断结论，按提示一键试用临时出口或保存修复规则。
+## 只给 MATCH 开启智能选路
 
----
+假设配置里有一个「日常代理」组，两条规则都指向它。
 
-## 功能一览
-
-| 模块 | 主要能力 |
-| --- | --- |
-| **配置与版本** | 本地 YAML 导入/编辑/导出、保存前编译预览与影响提示、单配置本地备份与恢复、每份配置最多保留 5 个历史版本可随时回退 |
-| **订阅与二维码** | 支持 `clash://` / `netpilot://` 唤起、相机/相册扫码、系统文本/文件分享导入及订阅二维码生成；公网 HTTPS 订阅支持按需开启周期检查，可信局域网 HTTPS 订阅支持手动检查，所有更新均先预览再确认 |
-| **智能选路** | 版本化内置策略（智能均衡、低延迟、稳定优先等）与高级自定义参数；按规则 / 策略组 / 精确目标三级授权；当前网络隔离记忆与自动过期冷却 |
-| **覆盖规则与草稿** | 独立于订阅 YAML 的固定出口与候选出口 Overlay（最多支持 8,192 条用户规则）、单站点临时/长期修复、绑定配置修订的本地规则草稿暂存 |
-| **观测与排障** | 交互式实时线路图（支持双指缩放全屏与横竖屏自适应）、原出口 vs 实际出口对比、会话换线记录、主动目标检查、策略组批量测速与诊断导出 |
-| **局域网共享** | 在可信局域网一键开启 HTTP / SOCKS5 代理共享，并生成连接二维码供同网段其他设备扫码配置 |
-| **Android 平台特性** | `VpnService` 外部 TUN、前台常驻通知栏快捷断开、系统快捷设置磁贴（Quick Settings）、分应用 VPN 名单、Android 10+ 基于连接归属核实的 `UID` / `PROCESS-NAME` 规则分流、系统「始终开启 VPN」接入 |
-| **中英双语与单主题视觉** | 统一的浅色地形画布与高辨识度语义色彩系统，设置内一键切换简体中文 / English，适配大字号与折叠屏多窗口形态 |
-
-更完整的能力状态与边界说明可参阅 [功能与特性清单](docs/product-capabilities.md)。
-
----
-
-## 支持平台
-
-| 平台 | 当前形态与支持说明 |
-| --- | --- |
-| **Android**（主力平台） | Android 7.0（API 24）及以上。GitHub Releases 提供签名的 `arm64-v8a` APK，完整支持 VPN 隧道、实时线路图、智能选路、分应用路由与快捷磁贴。 |
-| **Ubuntu Linux `amd64`** | Desktop Preview（从源码构建）。支持本地 HTTP/SOCKS5 代理、GNOME/KDE 系统代理与系统托盘；打包 `.deb` 后支持通过 Polkit 按用户授权 `netpilot-tun-launch` 开启 TUN 模式，并实时展示 `systemd-resolved` DNS 状态。 |
-| **Windows `x64`** | Desktop Preview（从源码构建）。便携 ZIP 支持本地 HTTP/SOCKS5 代理、系统代理与 Win32 托盘；通过 Inno Setup 安装到 `Program Files` 后支持提权运行 Wintun TUN 模式，并可注册 `clash://` 与 `netpilot://` 协议链接。 |
-| **macOS** | 暂未提供客户端。 |
-
----
-
-## 系统架构
-
-NetPilot 采用清晰的四层架构：Flutter 只负责交互意图与视图呈现，所有配置解析、策略编译与选路决策统一收口在 Go Core，通过强类型的 `control.v1` Protobuf 二进制契约跨端通信，底层数据面复用嵌入式 Mihomo 内核。
-
-```text
-Flutter UI (Android / Linux / Windows 共用界面、线路图与草稿交互)
-    │
-    │  control.v1 (强类型 Protobuf 二进制请求 / 持久回执)
-    ▼
-Go Core (配置校验与持久化 · 策略与授权 · PathHealth · RoutePlanSnapshot 生成)
-    │
-    ▼
-Platform Host
-  ├─ Android Host: VpnService · 外部 TUN 生命周期 · 网络与 DNS 同步 · 持久状态恢复
-  └─ Desktop Daemon (netpilot-desktopd): 本地 IPC · HTTP/SOCKS5 · 系统代理 · Polkit/Wintun TUN
-    │
-    ▼
-Embedded Mihomo (固定版本 v1.19.28 + NetPilot 选路快照与连接观测补丁)
+```yaml
+rules:
+  - DOMAIN,work.example,日常代理
+  - MATCH,日常代理
 ```
 
-详细控制流、状态所有权与单次连接的选路生命周期请参阅 [架构与选路机制](docs/architecture.md)。
+如果只想优化第二条，点「选择规则」，只勾选「其余流量」，也就是 `MATCH`。不用再给整个「日常代理」组授权。这样，`work.example` 照旧走组里的默认节点，其他没匹配上的连接才交给 NetPilot。
 
-### 仓库目录结构
+- **想让直连也参与比较**，保存前确认预览里有「代理 → 直连」。直连时，网站可能看到你的公网 IP。
+- **只想在代理节点之间选**，到「配置 → 智能选路 → 换线授权」选择「仅组内优选」。
+- **直连有时打不开**，如果最后一条是 `MATCH,DIRECT`，允许「直连 → 代理」，再选一个备用组。直连拨号失败时，备用节点可以接手这次连接。想少等一点，可以打开「并发回退」。符合条件的 HTTPS 连接能提前比较两条线路的握手。
 
-| 目录 / 路径 | 说明 |
+保存后，回原应用重新访问。选路从下一条新连接开始生效。如果应用还在复用旧连接，看到的出口就不会变。
+
+> [!IMPORTANT]
+> [v0.1.2](https://github.com/seanbao/netpilot/releases/tag/v0.1.2) 有个已知问题。给规则和它使用的策略组同时授权，可能会跳过比较，直接沿用原出口。如果只想管 `MATCH`，这个版本只授权「其余流量」即可。
+>
+> 当前源码已修复。多项授权同时匹配时，优先使用精确目标的授权，其次是规则，最后是策略组。每次只用一份，权限不叠加。
+
+## 线路图怎么看？
+
+### 为什么选线是 0？
+
+这个数字只算最近有多少条连接**实际换了出口**。比如 NetPilot 试过两条路，原来的更快，计数就不会增加。原规则本来就走直连，同样不算改选。
+
+点「NetPilot 选线 0 → 查看选路依据」。线路图选中「全部」时，也可以从「实时流量 → 选路依据」打开最近的记录。
+
+- **比较后保留**，这次比过线路，最后沿用了原出口。
+- **沿用原路**，可能参考了历史评分。详情里的「含直连」只说明可选直连，是否实际竞速要看这条连接的记录。
+- **暂缓试路**，这一批已有其他连接先试，或备选最近比较慢。点开记录能看到原因。
+- **依据未记录**，仅凭出口还判断不了哪条路更快。
+
+想看直连和代理谁先响应，展开「直连与代理 · TLS」。这里只算两边都参与的握手。筛选「备用接手」或「暂缓试路」，可以看到有多少条连接收到了数据。历史耗时差来自之前的访问，不能当成本次节省的时间。
+
+### 我手动选了节点，还会自动换吗？
+
+会，前提是这条连接在授权范围内。手动选的是组的默认节点。希望某个站点始终走指定节点，可以给它加一条固定出口规则。
+
+### 国内网站一定会直连吗？
+
+不一定。NetPilot 不靠内置域名名单、厂商或地区判断哪条路快。直连得先在允许范围内，还要有实际表现支持。点「访问」里的连接记录，可以看直连有没有参与这次比较。
+
+### 试过直连，怎么下一条又走了代理？
+
+一个页面常会同时打开好几条连接。先发出的请求可能还在走代理，后来的请求才试到直连。点开同一目标的两条记录，先对比端口、协议和选路依据，再看实际出口。已有的长连接会留在原路上。
+
+一批请求都交给没测过的节点，选错一次就可能拖慢整个页面。NetPilot 会先让少数连接去试。每个目标要有自己的收发记录，才会沿用试出的快路。一次没收到数据，也不能断定网站出了问题。
+
+### 视频加载慢，为什么没换到握手最快的节点？
+
+握手快，只能说明连接建立得快。NetPilot 还会看第一块数据等了多久、后面的数据来得快不快。连续下载时，能持续传回数据的线路往往更合适。点开[选路说明](docs/smart-routing.md#握手快正文慢时怎么判断)查看比较条件。
+
+### 只发了数据，收到 0 B，是出错了吗？
+
+有些应用只发一条上报就结束了，单看 0 B 判断不了成败。原线路已有回包时，备选即使建连很快，也要有双向收发的记录才能靠这项优势排到前面。
+
+如果页面确实打不开，在「访问」里找到目标，点「检查访问」，再回到原应用试一次。独立检查不会带上你的登录状态。
+
+<details>
+<summary>再看几张界面截图</summary>
+
+| [线路图](docs/assets/feature-atlas-zh.webp) | [换线授权](docs/assets/feature-grants-zh.webp) |
 | --- | --- |
-| `cmd/netpilot/` | 开发与回归验证用命令行工具（支持配置导入校验与编译） |
-| `cmd/netpilot-desktopd/`、`internal/desktophost/` | Linux / Windows 桌面守护进程、本地安全 IPC、代理、TUN 与系统集成 |
-| `internal/` | Go Core 核心实现：Clash/Mihomo 导入器、编译器、策略目录、自适应选路与 SQLite 持久化 |
-| `mobile/` | Go Mobile 桥接层（`control.v1` 入口与 Mihomo 窄数据面适配） |
-| `ui/flutter/` | 跨平台 Flutter 界面工程、Android 原生 Host（`ui/flutter/android/`）及 Linux/Windows 原生 Runner |
-| `contracts/` | `netpilot/v1` Protobuf 协议定义、Schema 指纹与跨语言标准测试夹具 |
-| `third_party/mihomo/` | 版本锁定并附带 NetPilot 数据面补丁（见 `NETPILOT_PATCH.md`）的嵌入式 Mihomo 源码树 |
-| `fixtures/` | 公开脱敏的 YAML 与协议测试输入 |
-| `scripts/` | 工具链环境、AAR/APK 与桌面安装包构建、架构边界及仓库卫生检查脚本 |
-| `docs/` | [文档索引](docs/README.md)、[系统架构](docs/architecture.md)、[功能清单](docs/product-capabilities.md) 与 Profile Schema |
+| ![宽屏线路图](docs/assets/feature-atlas-zh.webp) | ![查看授权范围](docs/assets/feature-grants-zh.webp) |
+| [检查访问](docs/assets/feature-check-zh.webp) | [系统诊断](docs/assets/feature-diag-zh.webp) |
+| ![独立检查目标](docs/assets/feature-check-zh.webp) | ![查看诊断与比较结果](docs/assets/feature-diag-zh.webp) |
 
----
+</details>
+
+想知道什么时候会试另一条路、后台比较会多发哪些请求，可以看[智能选路指南](docs/smart-routing.md)和[隐私说明](PRIVACY.md)。Android 上的后台比较默认关闭。如果不想连接后自动访问测速地址，也可以在「设置」里关掉「连接后自动检查网络」（8364 起）。
 
 ## 从源码构建
 
-### 工具链版本
-
-| 组件 | 项目锁定版本 |
-| --- | --- |
-| 主机 Go | `1.25.5` |
-| Android AAR 专用 Go | `1.26.8`（通过 `make android-go-toolchain` 自动安装） |
-| Flutter / Dart | `3.44.4` / `3.12.2` |
-| JDK | `17` |
-| Android SDK / Build-Tools / NDK | `API 36` / `36.0.0` / `29.0.14206865` |
-| `protoc` | `3.20.1` |
-
-在 Linux 开发机上可通过 `source scripts/env.sh` 加载工具链环境变量（如需国内 Flutter 镜像可设置 `NETPILOT_USE_CN_MIRROR=1` 或自定义 `FLUTTER_STORAGE_BASE_URL`）。
-
-### 常用构建与验证命令
+只想跑一下命令行工具，装好 Go 和 Make，在仓库根目录执行这两条命令就行。
 
 ```bash
-# 1. 构建并试用命令行工具（编译输出含凭据保护，需指定私有输出文件）
 make build
 bin/netpilot import fixtures/mihomo/basic.yaml
-bin/netpilot compile fixtures/mihomo/basic.yaml --out /tmp/netpilot-basic.mihomo.yaml
+```
 
-# 2. 构建 Android ARM64 Debug Preview APK
-# 输出: ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+构建 Android 还需要 Flutter、Android SDK、NDK 和 Go Mobile。按[构建说明](SOURCE.md#简体中文)准备好环境后，在 Linux 上运行以下命令。
+
+```bash
+source scripts/env.sh
+make android-go-toolchain
 make apk
-
-# 3. 使用仓库外签名环境变量构建 Android ARM64 Release APK
-make release-signing-env
-make release-apk-arm64
-
-# 4. 构建 Ubuntu Linux amd64 桌面版与 .deb 安装包
-make desktop-linux
-make desktop-deb-linux
-
-# 5. 运行 Go 核心测试、脚本检查或完整无设备本地质量门禁
-make test-go
-make test-scripts
-make verify-local
 ```
 
-在安装有 Flutter 与 Visual Studio C++ 工具链的原生 Windows `x64` 环境中，可运行 PowerShell 脚本生成便携 ZIP 与安装程序：
+生成的是 ARM64 Debug 包，位于 `ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk`。签名发布、Ubuntu `amd64` 和 Windows `x64` 的打包步骤也在 [SOURCE.md](SOURCE.md)。
 
-```powershell
-.\scripts\package_desktop_windows.ps1 -BuildInstaller
-```
+[平台与功能](docs/product-capabilities.md) · [系统架构](docs/architecture.md) · [Flutter 开发](ui/flutter/README.md) · [桥接协议](contracts/netpilot/v1/README.md) · [Mihomo 补丁](third_party/mihomo/NETPILOT_PATCH.md)
 
-> **关于真机测试配置**：真实的私人代理 YAML 绝不入库；运行真机冒烟脚本时请通过仓库外的 `NETPILOT_PRIVATE_YAML=/abs/path/profile.yaml` 显式传入，且仅在专用的可清空测试设备上执行破坏性测试目标。
+## 遇到问题
 
----
+欢迎[开一个 Issue](https://github.com/seanbao/netpilot/issues)。如果是选路问题，写清楚你用的版本、当时的网络、预期走哪条路、最后走了哪条路，就很有帮助。请别贴订阅链接、节点密钥或完整连接记录。[如何整理诊断信息](docs/product-capabilities.md#反馈前检查)
 
-## 文档与开源许可
-
-- **延伸阅读**：[文档索引](docs/README.md) · [系统架构与选路机制](docs/architecture.md) · [功能与特性清单](docs/product-capabilities.md) · [Flutter 客户端说明](ui/flutter/README.md)
-- **隐私与源码**：[本地数据与隐私说明](PRIVACY.md) · [对应源码构建说明](SOURCE.md)
-- **开源许可证**：NetPilot 自有代码与文档采用 **[GPL-3.0-only](LICENSE)** 开源协议分发；嵌入式 Mihomo 及其他第三方组件继续遵循各自原有许可证，详见 **[第三方开源声明](THIRD_PARTY_NOTICES.md)**。请在合法授权的网络与配置环境下使用本项目。
+[GPL-3.0-only](LICENSE) · [第三方开源声明](THIRD_PARTY_NOTICES.md)

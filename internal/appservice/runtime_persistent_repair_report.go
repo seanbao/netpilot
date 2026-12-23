@@ -93,7 +93,7 @@ func reportRuntimePersistentRepairEventsLocked(ctx context.Context, store *state
 	if err := runtimePersistentRepairClockLocked(store, req.NowUnixMS); err != nil {
 		return RuntimeTargetReportResult{}, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 	if err != nil {
 		return RuntimeTargetReportResult{}, err
 	}

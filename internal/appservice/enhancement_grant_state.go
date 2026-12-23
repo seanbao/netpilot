@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
@@ -126,6 +127,31 @@ func validateEnhancementGrantRule(r model.EnhancementGrantRuleBinding) bool {
 	}
 }
 
+// The legacy field alone remains a stored intent, even on an otherwise
+// eligible rule. Check the *origin* as well as the direction of consent.
+func backgroundGrantMatches(s model.EnhancementGrantScope, p model.EnhancementGrantPermissions) bool {
+	if !p.BackgroundHandshake {
+		return true
+	}
+	if !p.AllowsBackgroundHandshake() {
+		return false
+	}
+	if s.Kind == "group" {
+		return s.Group != nil && p.ProxyToDirect != nil && *p.ProxyToDirect
+	}
+	rule := enhancementScopeRule(s)
+	if rule == nil || !strings.EqualFold(rule.Kind, "MATCH") || rule.Value != "" || rule.RuleSpace != "main" {
+		return false
+	}
+	if s.Kind == "target" && (s.Target.Protocol != "tcp" || s.Target.Kind != "domain") {
+		return false
+	}
+	if rule.OriginalAdapterType == "direct" {
+		return rule.OriginalAdapter == "DIRECT" && p.DirectToProxy != nil && *p.DirectToProxy && len(p.OtherGroups) == 1
+	}
+	return rule.OriginalAdapterType == "group" && rule.OriginalGroup != nil && p.ProxyToDirect != nil && *p.ProxyToDirect
+}
+
 func validateEnhancementGrantRecord(r model.EnhancementGrantRecord) error {
 	if r.SchemaVersion != enhancementGrantSchema || !runtimeCatalogBoundedText(r.ID, 128) || r.Revision == 0 ||
 		!runtimeCatalogBoundedText(r.Source.ProfileID, 256) || !validConfigurationRevision(r.Source.ContentSHA256) ||
@@ -173,7 +199,8 @@ func validateEnhancementGrantRecord(r model.EnhancementGrantRecord) error {
 	}
 	p := r.Permissions
 	if p.WithinOriginalGroup == nil || p.DirectToProxy == nil || p.ProxyToDirect == nil || p.ActiveProbe == nil || p.Hedge == nil ||
-		p.OtherGroups == nil || len(p.OtherGroups) > maxEnhancementGrantGroups || *p.WithinOriginalGroup && originalGroup == nil {
+		p.OtherGroups == nil || len(p.OtherGroups) > maxEnhancementGrantGroups || *p.WithinOriginalGroup && originalGroup == nil ||
+		!backgroundGrantMatches(r.Scope, p) {
 		return ErrEnhancementGrantState
 	}
 	seen := map[string]bool{}

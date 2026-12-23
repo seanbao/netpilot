@@ -45,7 +45,7 @@ func TestPrivateEnhancementReviewSessionsDoNotPublishOrRenew(t *testing.T) {
 		t.Fatal("new review reused old native issuance", err)
 	}
 	operations.Lock()
-	firstHeader, secondHeader := firstState.session.header, secondState.session.header
+	firstHeader, secondHeader := firstState.session.Load().header, secondState.session.Load().header
 	unchanged := currentRouteNativeInspection == global && currentRouteNativeInspection.header.IssuedAtUnixMS == oldHeader.IssuedAtUnixMS && currentRouteNativeInspection.header.ValidUntilUnixMS == oldHeader.ValidUntilUnixMS
 	operations.Unlock()
 	if !unchanged || firstHeader.CaptureID == secondHeader.CaptureID || firstHeader.ValidUntilUnixMS-firstHeader.IssuedAtUnixMS != 30_000 || secondHeader.ValidUntilUnixMS-secondHeader.IssuedAtUnixMS != 30_000 {
@@ -64,7 +64,7 @@ func TestPrivateEnhancementReviewSessionsDoNotPublishOrRenew(t *testing.T) {
 	if _, err := failed.InspectionBegin(strings.Repeat("9", 32)); err == nil {
 		t.Fatal("foreign parent acquired a review")
 	}
-	if _, err := failed.InspectionBegin(catalogID); err == nil || failedState.session != nil {
+	if _, err := failed.InspectionBegin(catalogID); err == nil || failedState.session.Load() != nil {
 		t.Fatal("failed acquisition was retried as a new native review")
 	}
 	f.inner.ForceSet("DIRECT")
@@ -214,7 +214,7 @@ func TestNativeInspectionTransportExactOwnerCatalogSourceAndExpiryNeverRevive(t 
 			if _, err := ValidateRouteNativeInspectionReadJSON(header.CaptureID, catalog.CaptureID); !errors.Is(err, errRouteAuthorityReadStale) {
 				t.Fatalf("%s remained current: %v", mutation, err)
 			}
-			if !slot.revoked {
+			if !slot.revoked.Load() {
 				t.Fatal("invalid read slot was not permanently retired")
 			}
 			operations.Lock()

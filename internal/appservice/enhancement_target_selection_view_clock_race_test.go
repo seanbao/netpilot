@@ -33,7 +33,7 @@ func TestScopedSelectionForwardViewPublicationKeepsOriginalPrior(t *testing.T) {
 	ranked, ticket := f.prepare(t)
 	f.adopt(t, ranked, ticket, 1)
 	p := ticket.private
-	prior := p.store.priors[p.key]
+	prior := p.store.prior(p.key)
 	issued, until := prior.issued, prior.until
 	now := f.clock.Load()
 	previous := f.learner.private.cache.view.Load()
@@ -43,7 +43,7 @@ func TestScopedSelectionForwardViewPublicationKeepsOriginalPrior(t *testing.T) {
 	next.observedAt = f.clock.Add(1)
 	f.learner.private.cache.view.Store(&next)
 	current := selectionPriorCurrent(prior, f.learner.private, f.lease, p.key, f.query.Candidates, p.captures, now)
-	if !current || prior.retired.Load() || prior.issued != issued || prior.until != until || p.store.priors[p.key] != prior {
+	if !current || prior.retired.Load() || prior.issued != issued || prior.until != until || p.store.prior(p.key) != prior {
 		t.Fatal("forward view publication retired or renewed the original actual prior", current, prior.retired.Load())
 	}
 }
@@ -75,7 +75,7 @@ func TestScopedSelectionForwardViewPublicationAllowsOriginalActualAdoption(t *te
 	defer func() { f.learner.private.clock = originalClock }()
 	issued, until := ticket.private.issued, ticket.private.until
 	ok, err := f.learner.AdoptSelection(t.Context(), w)
-	prior := ticket.private.store.priors[ticket.private.key]
+	prior := ticket.private.store.prior(ticket.private.key)
 	if !ok || err != nil || calls < 2 || prior == nil || prior.ticket != ticket.private || prior.flow != flow ||
 		prior.issued != issued || prior.until != until || prior.plan.ReasonCode != ranked.Plan.ReasonCode {
 		t.Fatal("forward publication rejected the original actual adoption or renewed its window", ok, err, calls)
@@ -111,7 +111,7 @@ func TestScopedSelectionPriorFreshClockAndInCheckWithdrawalCannotRenew(t *testin
 			ranked, ticket := f.prepare(t)
 			f.adopt(t, ranked, ticket, 1)
 			p := ticket.private
-			prior := p.store.priors[p.key]
+			prior := p.store.prior(p.key)
 			issued, until := prior.issued, prior.until
 			callerNow := f.clock.Add(5)
 			originalClock := f.learner.private.clock
@@ -168,7 +168,7 @@ func TestScopedSelectionAdoptionFinalClockWithdrawalLeavesNoPrior(t *testing.T) 
 			}
 			defer func() { f.learner.private.clock = originalClock }()
 			ok, err := f.learner.AdoptSelection(t.Context(), w)
-			if ok || err == nil || !withdrawn || len(p.store.priors) != 0 || p.issued != issued || p.until != until {
+			if ok || err == nil || !withdrawn || p.store.priorCount != 0 || p.issued != issued || p.until != until {
 				t.Fatal("failed final adoption left an actual prior or renewed the ticket", ok, err, withdrawn)
 			}
 		})
@@ -255,7 +255,7 @@ func testScopedSelectionForwardViewPublication(t *testing.T, publishAt int) {
 	if published == nil || f.learner.private.cache.view.Load() != published || published.observedAt != t0+1 ||
 		!reflect.DeepEqual(previous.entries, published.entries) || !reflect.DeepEqual(previous.barriers, published.barriers) ||
 		previous.discardThrough != published.discardThrough || !reflect.DeepEqual(beforeState, f.svc.stateStore().state) ||
-		p.issued != issued || p.until != until || p.consumed.Load() || len(p.store.priors) != 0 || clockCalls < 1 || clockCalls > 2 {
+		p.issued != issued || p.until != until || p.consumed.Load() || p.store.priorCount != 0 || clockCalls < 1 || clockCalls > 2 {
 		t.Fatal("controlled forward publication changed evidence, authority, deadlines or operation count")
 	}
 	if !current || p.retired.Load() {
@@ -307,7 +307,7 @@ func TestScopedSelectionViewClockRaceRejectsInCheckWithdrawal(t *testing.T) {
 				}
 				defer func() { f.learner.private.clock = originalClock }()
 				current := ticket.Current()
-				if current || p.issued != issued || p.until != until || p.consumed.Load() || len(p.store.priors) != 0 || calls > 2 {
+				if current || p.issued != issued || p.until != until || p.consumed.Load() || p.store.priorCount != 0 || calls > 2 {
 					t.Fatal("in-check withdrawal created authority or renewed original window", current, calls)
 				}
 			})
@@ -359,7 +359,7 @@ func TestScopedSelectionViewClockRaceKeepsOriginalNegativeFences(t *testing.T) {
 				f.clock.Store(until)
 			}
 			current := ticket.Current() // One check of the original opaque ticket.
-			if current || ctx.Err() != nil || p.issued != issued || p.until != until || p.consumed.Load() || len(p.store.priors) != 0 {
+			if current || ctx.Err() != nil || p.issued != issued || p.until != until || p.consumed.Load() || p.store.priorCount != 0 {
 				t.Fatal("withdrawn original fence gained authority or a new window", reason, current)
 			}
 		})

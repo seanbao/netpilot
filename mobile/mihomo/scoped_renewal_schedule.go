@@ -1,6 +1,137 @@
 package mihomo
 
-import "time"
+import (
+	"context"
+
+	"sync"
+	"time"
+
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+// The renewal worker may use the slack *before* its deadline to avoid
+// retiring a successfully dialling actor. No lock spans a socket operation,
+// and this signal can neither keep an actor current nor delay revocation.
+type scopedTCPHandoffs struct {
+	mu     sync.Mutex
+	active int
+	idle   chan struct{}
+}
+
+// BeginRouteScopedTCPHandoff brackets only setup, including any TLS race
+// and serial fallback. The tunnel releases it before relaying a live stream.
+func (s *ScopedEnhancementExecution) BeginRouteScopedTCPHandoff() func() {
+	if s == nil || s.installation == nil {
+		return nil
+	}
+	h := &s.installation.handoffs
+	h.mu.Lock()
+	h.active++
+	h.mu.Unlock()
+	return h.end
+}
+
+func (h *scopedTCPHandoffs) end() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.active--
+	if h.active == 0 && h.idle != nil {
+		close(h.idle)
+		h.idle = nil
+	}
+}
+
+// PendingTCPHandoffs is advisory scheduling information for this holder
+// only. Allocate a wake-up channel only if renewal actually overlaps setup.
+func (c *ScopedEnhancementExecutionCollection) PendingTCPHandoffs() <-chan struct{} {
+	if c == nil || c.private == nil {
+		return nil
+	}
+	h := &c.private.handoffs
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active == 0 {
+		return nil
+	}
+	if h.idle == nil {
+		h.idle = make(chan struct{})
+	}
+	return h.idle
+}
+
+// PauseTCPSelectionsForRenewal closes only the admission window on the
+// outgoing holder. The controller serializes this with other publications.
+// Never consult this bit in Current: a dial already in flight must keep its
+// normal permission checks while the next collection is prepared.
+func (c *ScopedEnhancementExecutionCollection) PauseTCPSelectionsForRenewal() func() {
+	if c == nil || c.private == nil {
+		return func() {}
+	}
+	p := c.private
+	gate := &scopedTCPRenewal{done: make(chan struct{})}
+	if !p.renewing.CompareAndSwap(nil, gate) {
+		return func() {}
+	}
+	return func() {
+		if p.renewing.CompareAndSwap(gate, nil) {
+			close(gate.done)
+		}
+	}
+}
+
+type scopedTCPRenewal struct{ done chan struct{} }
+
+// Give a concurrent metadata publication one brief chance to finish before
+// selection begins. A notification conveys no permission. Selection still
+// reads all live authorities exactly once through the normal entry point.
+func awaitScopedTCPRenewal(r tunnel.RouteResolution) {
+	if r.Network != C.TCP.String() {
+		return
+	}
+	current := installedScopedEnhancements.Load()
+	if current == nil || current.collection == nil {
+		return
+	}
+	gate := current.collection.renewing.Load()
+	if gate == nil {
+		return
+	}
+	ctx := r.ScopedValidationContext()
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
+	for _, s := range current.sessions {
+		if s != nil && s.scopedDeclarationMatches(r) {
+			gate.wait(ctx)
+			return
+		}
+	}
+}
+
+func (g *scopedTCPRenewal) wait(ctx context.Context) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return
+	}
+	// Retain four fifths of the remaining occurrence budget for the
+	// actual selector and apply. Never allocate a timer on normal traffic.
+	budget := min(time.Until(deadline), tunnel.MaxRouteScopedValidationDuration) / 5
+	if budget <= 0 {
+		return
+	}
+	t := time.NewTimer(budget)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		observedRoutes.renewalCanceled.Add(1)
+	case <-t.C:
+		observedRoutes.renewalTimeout.Add(1)
+	case <-g.done:
+		observedRoutes.renewalNotified.Add(1)
+	}
+
+}
 
 // RenewalScheduleDeadlineUnixMS is passive timer metadata, not evidence that a
 // cohort is executable. Source validation may inspect providers or enter Core;

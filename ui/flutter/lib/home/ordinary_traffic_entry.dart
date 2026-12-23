@@ -396,35 +396,60 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         (false, false) => off,
         _ => unknown,
       };
-      final entries = [
-        (
-          Icons.tune_rounded,
-          t('组内选线', 'Within a group'),
-          within == null
-              ? unknown
-              : within == 0
-                  ? off
-                  : t('$within 条授权',
-                      within == 1 ? '1 permission' : '$within permissions'),
-          (within ?? 0) > 0,
-        ),
-        (
-          Icons.hub_outlined,
-          t('跨策略组选路', 'Other groups'),
-          across == null
-              ? unknown
-              : across
-                  ? t('已授权', 'Allowed')
-                  : off,
-          across == true,
-        ),
-        (
-          Icons.swap_horiz_rounded,
-          t('直连与代理互切', 'Direct / proxy switching'),
-          scope,
-          crossing
-        ),
-      ];
+      final only = active?.singleOrNull;
+      final backup = only == null
+          ? null
+          : reviewedMatchBackup(only.scope, only.permissions);
+      // A direct rule has no original policy group. Saying both “Within
+      // a group” and “Other groups” are disabled hides the actual grant.
+      final entries = backup != null && backup.isNotEmpty
+          ? [
+              (
+                Icons.swap_horiz_rounded,
+                t('允许的方向', 'Allowed direction'),
+                scope,
+                crossing
+              ),
+              (Icons.hub_outlined, t('备用策略组', 'Backup group'), backup, true),
+              (
+                Icons.tune_rounded,
+                t('组内选线', 'Within a group'),
+                t('比较可用节点', 'Compare eligible nodes'),
+                true
+              ),
+            ]
+          : [
+              (
+                Icons.tune_rounded,
+                t('组内选线', 'Within a group'),
+                within == null
+                    ? unknown
+                    : within == 0
+                        ? off
+                        : t(
+                            '$within 条授权',
+                            within == 1
+                                ? '1 permission'
+                                : '$within permissions'),
+                (within ?? 0) > 0,
+              ),
+              (
+                Icons.hub_outlined,
+                t('跨策略组选路', 'Other groups'),
+                across == null
+                    ? unknown
+                    : across
+                        ? t('已授权', 'Allowed')
+                        : off,
+                across == true,
+              ),
+              (
+                Icons.swap_horiz_rounded,
+                t('直连与代理互切', 'Direct / proxy switching'),
+                scope,
+                crossing
+              ),
+            ];
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       Widget permission(
@@ -433,6 +458,11 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         final ink = enabled ? const Color(0xff00765f) : colors.onSurfaceVariant;
         final state = Text(
             widget.paused && item.$4 ? t('已暂停', 'Paused') : item.$3,
+            maxLines:
+                backup != null && item.$1 == Icons.hub_outlined ? 2 : null,
+            overflow: backup != null && item.$1 == Icons.hub_outlined
+                ? TextOverflow.ellipsis
+                : null,
             style: theme.textTheme.labelLarge
                 ?.copyWith(color: ink, fontWeight: FontWeight.w700));
         final title = Text(item.$2,

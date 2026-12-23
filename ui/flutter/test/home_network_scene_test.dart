@@ -422,6 +422,31 @@ void main() {
     }
   });
 
+  test('only a serial TCP record may explain a skipped handshake', () {
+    final raw = _wireTransfer()
+      ..routeSource = wire.RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
+      ..routeDecision = wire.RuntimeRouteDecision(
+          originalAdapter: 'Original',
+          selectionBasis: wire.RuntimeRouteSelectionBasis
+              .RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL,
+          candidateCount: 3,
+          directCandidate: true,
+          tlsRaceSkip:
+              wire.RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD);
+    expect(
+        controlV1RuntimeObservationView(raw).routeDecision?.review?.tlsRaceSkip,
+        RuntimeTlsRaceSkip.measuredLead);
+    raw.network = 'udp';
+    expect(
+        controlV1RuntimeObservationView(raw).routeDecision?.review?.tlsRaceSkip,
+        isNull);
+    raw.network = 'tcp';
+    raw.routeDecision.clearTlsRaceSkip();
+    expect(
+        controlV1RuntimeObservationView(raw).routeDecision?.review?.tlsRaceSkip,
+        isNull);
+  });
+
   test(
       'reroute peaks use measured winning flows and exclude fast original and trial transfers',
       () {
@@ -660,7 +685,7 @@ void main() {
               onInspectLine: (line) => inspected = line,
               onBrowseNodes: () {},
               onBrowseLines: () => browsed++,
-              onOpenMap: () {},
+              onExpandSelection: (focus) async => focus,
             ),
           ),
         ),

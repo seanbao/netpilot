@@ -27,7 +27,28 @@ import (
 )
 
 func TestScopedMatchFiveProxyGroupLearnsDirect(t *testing.T) {
-	inScopedDirectNamespace(t, testScopedMatchFiveProxyGroup)
+	inScopedDirectNamespace(t, func(t *testing.T) { testScopedMatchFiveProxyGroup(t, proxyMatchGrants{}) })
+}
+
+type proxyMatchGrants struct {
+	group, ruleFirst      bool
+	denyDirect, denyHedge bool
+}
+
+func TestScopedMatchAndSelectorGrantLearnDirect(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		grants proxyMatchGrants
+	}{
+		{"rule-first", proxyMatchGrants{group: true, ruleFirst: true}},
+		{"group-first", proxyMatchGrants{group: true}},
+		{"rule-denies-direct", proxyMatchGrants{group: true, denyDirect: true}},
+		{"rule-denies-hedge", proxyMatchGrants{group: true, ruleFirst: true, denyHedge: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inScopedDirectNamespace(t, func(t *testing.T) { testScopedMatchFiveProxyGroup(t, tc.grants) })
+		})
+	}
 }
 
 // A separate explicitly routed domain precedes the catch-all. Only the latter
@@ -60,6 +81,11 @@ func issueProxyRuleGrant(t *testing.T, f enhancementGrantNativeFixture, ordinal 
 
 func issueProxyRulePermissions(t *testing.T, f enhancementGrantNativeFixture, ordinal uint32, within, direct, hedge bool) {
 	t.Helper()
+	issueProxyRulePermissionsWithID(t, f, ordinal, within, direct, hedge, 64110+uint64(ordinal))
+}
+
+func issueProxyRulePermissionsWithID(t *testing.T, f enhancementGrantNativeFixture, ordinal uint32, within, direct, hedge bool, id uint64) {
+	t.Helper()
 	c := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
 	no := false
 	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{
@@ -70,10 +96,25 @@ func issueProxyRulePermissions(t *testing.T, f enhancementGrantNativeFixture, or
 	if err != nil {
 		t.Fatal(err)
 	}
-	scopedEnhancementIssue(t, f, review, 64110+uint64(ordinal))
+	scopedEnhancementIssue(t, f, review, id)
 }
 
-func testScopedMatchFiveProxyGroup(t *testing.T) {
+func issueProxyGroupGrant(t *testing.T, f enhancementGrantNativeFixture) {
+	t.Helper()
+	config := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
+	yes, no := true, false
+	review, err := f.service.PreviewEnhancementGroupGrant(t.Context(), appservice.EnhancementGroupGrantReviewRequest{
+		ProfileID: f.profile.ID, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision,
+		CatalogIdentitySHA256: f.catalog.Catalog.IdentitySHA256, GroupName: "Review",
+		Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, ProxyToDirect: &yes, DirectToProxy: &no, ActiveProbe: &no, Hedge: &yes},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedEnhancementIssue(t, f, review, 64119)
+}
+
+func testScopedMatchFiveProxyGroup(t *testing.T, grants proxyMatchGrants) {
 	drainScopedTCPQueueForTest()
 	const host, body = "example.com", "one application request\n"
 	public := netip.MustParseAddr("8.8.8.8") // Bound only in the isolated namespace.
@@ -148,16 +189,61 @@ func testScopedMatchFiveProxyGroup(t *testing.T) {
 	if m := request(host); m.RouteScopedExecution != nil || requests.Load() != 1 {
 		t.Fatal("expected one original proxy request")
 	}
-	collection, learner := installProxyMatchGrant(t, f, planning, true)
+	// MATCH and the selected group can both have an independent grant. A
+	// group declaration must neither cancel the rule nor lend it permission.
+	if grants.group && !grants.ruleFirst {
+		issueProxyGroupGrant(t, f)
+	}
+	issueProxyRuleGrant(t, f, 1, !grants.denyDirect, !grants.denyHedge)
+	if grants.group && grants.ruleFirst {
+		issueProxyGroupGrant(t, f)
+	}
+	collection, learner := scopedMigrationRefresh(t, f, planning, nil)
+	var rule, group *ScopedEnhancementExecution
+	for _, s := range collection.private.set.sessions {
+		switch s.facts.ScopeKind {
+		case "rule":
+			rule = s
+		case "group":
+			group = s
+		}
+	}
+	if rule == nil || (group != nil) != grants.group {
+		t.Fatal("missing rule or unexpected group in the installed cohort")
+	}
+	if grants.denyDirect || grants.denyHedge {
+		m := request(host)
+		if m.RouteScopedExecution == nil || requests.Load() != 2 || m.RouteSelectionBasis == "" ||
+			m.RouteDirectCandidate == grants.denyDirect || m.RouteDirectRaced || m.RoutePlanWinnerAdapter == "DIRECT" ||
+			group.lastTLSHelloRace.Load() != nil || grants.denyHedge && (rule.lastTLSHelloRace.Load() != nil || m.RoutePlanHedged) {
+			t.Fatalf("wrong authority: scoped=%t direct=%t raced=%t hedged=%t winner=%q",
+				m.RouteScopedExecution != nil, m.RouteDirectCandidate, m.RouteDirectRaced, m.RoutePlanHedged, m.RoutePlanWinnerAdapter)
+		}
+		rows := DrainScopedEnhancementTCPOutcomes(64)
+		if len(rows) == 0 {
+			t.Fatal("no learning evidence for the rule")
+		}
+		for _, row := range rows {
+			if row.Lease() != rule.lease {
+				t.Fatal("learning used the broader group")
+			}
+		}
+		return
+	}
 	var firstAttempt string
 	for i := 0; i < 2; i++ {
 		m := request(host)
-		if m.RouteScopedExecution == nil || m.RoutePlanWinnerAdapter != "DIRECT" || requests.Load() != int32(2+i) {
-			t.Fatalf("request %d: winner %q, original %q, requests %d", i+1, m.RoutePlanWinnerAdapter, m.RouteOriginalAdapter, requests.Load())
+		if m.RouteScopedExecution == nil || m.RoutePlanWinnerAdapter != "DIRECT" || requests.Load() != int32(2+i) ||
+			m.RouteSource != "netpilot" || m.RouteGrantSHA256 != rule.facts.RecordSHA256 || !m.RouteDirectCandidate {
+			t.Fatalf("request %d: scoped=%v winner=%q original=%q source=%q direct_candidate=%v requests=%d", i+1,
+				m.RouteScopedExecution != nil, m.RoutePlanWinnerAdapter, m.RouteOriginalAdapter, m.RouteSource, m.RouteDirectCandidate, requests.Load())
 		}
-		race := collection.private.set.sessions[0].lastTLSHelloRace.Load()
+		if group != nil && group.lastTLSHelloRace.Load() != nil {
+			t.Fatal("also raced the group for one rule-owned request")
+		}
+		race := rule.lastTLSHelloRace.Load()
 		if i == 0 {
-			if race == nil || !race.Hedged() || race.WinnerIdentity() != race.CandidateIdentities()[1] {
+			if race == nil || !race.Hedged() || race.WinnerIdentity() != race.CandidateIdentities()[1] || !m.RouteDirectRaced {
 				t.Fatal("DIRECT did not beat the healthy original proxy in the first race")
 			}
 			firstAttempt = race.AttemptID()

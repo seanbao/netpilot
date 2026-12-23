@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 )
 
 type rankCandidate struct {
@@ -26,9 +27,29 @@ type normalizedFeatures struct {
 	throughput     uint16
 }
 
+// Index the already validated snapshot for the duration of this Rank
+// call. One large PathHealth copy per map entry would be individually
+// heap-allocated. No pointer is retained by the plan or prepared policy.
+type rankHealthIndex map[pathIdentity]*PathHealth
+
+func (h rankHealthIndex) lookup(key pathIdentity) (PathHealth, bool) {
+	if p := h[key]; p != nil {
+		return *p, true
+	}
+	return PathHealth{}, false
+}
+
+func (h rankHealthIndex) get(key pathIdentity) PathHealth {
+	v, _ := h.lookup(key)
+	return v
+}
+
+// The two flow filters and current health rows belong to one decision only.
+// Prepared policy state may be shared by concurrent connections.
 type rankValidation struct {
-	healthByPath map[pathIdentity]PathHealth
-	prepared     *PreparedRankContext
+	flowAllowed, flowForbidden map[pathIdentity]struct{}
+	healthByPath               rankHealthIndex
+	prepared                   *PreparedRankContext
 }
 
 // Rank is the only production adaptive-routing decision function. Every
@@ -36,6 +57,15 @@ type rankValidation struct {
 // hard-filter -> health -> normalize -> score -> stable order -> hysteresis ->
 // fallback pipeline through CanonicalPolicySpec.
 func Rank(input RankInput) (RoutePlan, error) {
+	validated, err := validateRankInput(&input)
+	if err != nil {
+		return RoutePlan{}, err
+	}
+	return validated.plan(input)
+}
+
+// Both ordinary ranking and plan verification use the same cold group membership.
+func (validated rankValidation) plan(input RankInput) (RoutePlan, error) {
 	var members []BoundPathRef
 	if original := input.ColdOriginalPath; original != nil && original.Type == PathTypeProxyGroup {
 		for _, root := range input.Prepared.graph.Roots {
@@ -45,45 +75,49 @@ func Rank(input RankInput) (RoutePlan, error) {
 			}
 		}
 	}
-	return rank(input, nil, members, "", nil)
+	return validated.decide(input, nil, scopedRankOptions{originalGroup: members})
 }
 
-func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPathRef, fallbackProtocol TargetProtocol, short *BoundPathRef) (RoutePlan, error) {
-	validated, err := validateRankInput(input)
+func rank(input RankInput, receipt *speedPriorDecision, opts scopedRankOptions) (RoutePlan, error) {
+	validated, err := validateRankInput(&input)
 	if err != nil {
 		return RoutePlan{}, err
 	}
+	return validated.decide(input, receipt, opts)
+}
+
+// Without measurements or speed priors only metered cost can vary.
+// If the filters removed nothing, start with the validated preference
+// order. Skip sorting only if those actual scores still agree with it.
+// Previous-plan penalties and all later decisions use the complete set.
+func (validated rankValidation) scoreCandidates(input *RankInput, eligible []BoundPathRef, candidates []rankCandidate, tie *scopedShortPath) (speedPriorDecision, bool) {
 	prepared := validated.prepared
-	policy := prepared.policy
-	eligible, err := eligibleRankPaths(input, *prepared, validated.healthByPath)
-	if err != nil {
-		return RoutePlan{}, err
-	}
-	// Keep a recently failed scoped target as a serial fallback. Rank the
-	// remaining paths normally, including hysteresis and transfer preferences.
-	var fallbackOnly []BoundPathRef
-	if prepared.scopedNative {
-		preferred := eligible[:0]
-		for _, path := range eligible {
-			h := validated.healthByPath[pathIdentityOf(path)]
-			if h.State == PathHealthDegraded && h.ConsecutiveFailures > 0 {
-				fallbackOnly = append(fallbackOnly, path)
-			} else {
-				preferred = append(preferred, path)
+	policy := &prepared.policy
+	if len(validated.healthByPath) == 0 && len(input.SpeedPriors) == 0 && len(eligible) == len(policy.PreferenceOrder) {
+		base := unobservedRankFeatures()
+		ordered := true
+		for i, path := range policy.PreferenceOrder {
+			base.meteredCost = meteredCostFeature(path, PathHealth{}, false, input.Network.Metered)
+			raw := weightedFeatureScore(policy.Weights, base)
+			if i > 0 && candidates[i-1].rawScore < raw {
+				ordered = false
 			}
+			candidates[i] = rankCandidate{path: path, preference: i, rawScore: raw, effectiveScore: raw, untried: true}
 		}
-		if len(preferred) > 0 {
-			eligible = preferred
-		} else {
-			eligible, fallbackOnly = fallbackOnly, nil
-		}
+		return speedPriorDecision{}, ordered
 	}
-	features := normalizeRankFeaturesWithHealth(eligible, validated.healthByPath, input.Network.Metered)
-	speed := applySpeedPriorFeatures(input, validated, eligible, features)
-	candidates := make([]rankCandidate, len(eligible))
+	features := normalizeRankFeatures(eligible, validated.healthByPath, input.Network.Metered)
+	if tie != nil && tie.against != nil {
+		validated.neutralizeUnpairedSetup(eligible, features, tie)
+	}
+	speed := applySpeedPriorFeatures(*input, validated, eligible, features)
+
+	var health PathHealth
 	for index, path := range eligible {
 		identity := pathIdentityOf(path)
-		health := validated.healthByPath[identity]
+		if len(validated.healthByPath) != 0 {
+			health = validated.healthByPath.get(identity)
+		}
 		raw := weightedFeatureScore(policy.Weights, features[index])
 		candidates[index] = rankCandidate{
 			availability:   health.AvailabilityConfidenceBPS,
@@ -97,6 +131,45 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 		}
 	}
 
+	return speed, false
+}
+
+func (validated rankValidation) decide(input RankInput, receipt *speedPriorDecision, opts scopedRankOptions) (RoutePlan, error) {
+	prepared := validated.prepared
+	policy := prepared.policy
+	eligible, err := validated.eligibleRankPaths(&input)
+	if err != nil {
+		return RoutePlan{}, err
+	}
+	// Keep a recently failed scoped target as a serial fallback. Rank the
+	// remaining paths normally, including hysteresis and transfer preferences.
+	var fallbackOnly []BoundPathRef
+	if prepared.scopedNative && len(validated.healthByPath) != 0 {
+		preferred := eligible[:0]
+		for _, path := range eligible {
+			h := validated.healthByPath.get(pathIdentityOf(path))
+			if h.State == PathHealthDegraded && h.ConsecutiveFailures > 0 {
+				fallbackOnly = append(fallbackOnly, path)
+			} else {
+				preferred = append(preferred, path)
+			}
+		}
+		if len(preferred) > 0 {
+			eligible = preferred
+		} else {
+			eligible, fallbackOnly = fallbackOnly, nil
+		}
+	}
+	// A native window has at most eight members. Keep its scratch space
+	// local to the call. Larger policy decisions still score every path.
+	var window [MaxRoutePlanCandidates]rankCandidate
+	var candidates []rankCandidate
+	if len(eligible) <= len(window) {
+		candidates = window[:len(eligible)]
+	} else {
+		candidates = make([]rankCandidate, len(eligible))
+	}
+	speed, orderedByPreference := validated.scoreCandidates(&input, eligible, candidates, opts.tie)
 	previousIndex := -1
 	if input.PreviousRoutePlan != nil && previousPlanApplies(input, *prepared, *input.PreviousRoutePlan) {
 		for index := range candidates {
@@ -106,8 +179,9 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 			}
 		}
 	}
-	rawBest := bestRankCandidate(candidates, false)
+	var rawBest rankCandidate
 	if previousIndex >= 0 {
+		rawBest = bestRankCandidate(candidates, false)
 		for index := range candidates {
 			if index == previousIndex {
 				continue
@@ -118,8 +192,10 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 			)
 		}
 	}
-	sortRankCandidates(candidates)
-	preferColdGroupBackups(candidates, originalGroup, input.ColdOriginalPath)
+	if !orderedByPreference || previousIndex >= 0 {
+		sortRankCandidates(candidates)
+	}
+	preferColdGroupBackups(candidates, opts.originalGroup, input.ColdOriginalPath)
 	reason := RoutePlanReasonWeightedScore
 	if len(candidates) == 1 {
 		if len(policy.AllowedPaths) == 1 {
@@ -129,6 +205,14 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 		}
 	} else if candidates[0].rawScore == candidates[1].rawScore {
 		reason = RoutePlanReasonPreferenceTieBreak
+		if opts.tie != nil && previousIndex < 0 && speed.tier == "" &&
+			input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil {
+			if !validated.preferMeasuredTie(candidates, opts.tie, input.NowUnixMS) && opts.tie.against != nil {
+				// Decline the optional rerank. Keep the original plan rather
+				// than crediting a different pair's tie to this trial.
+				return RoutePlan{}, ErrRankFence
+			}
+		}
 	}
 	if previousIndex >= 0 {
 		previous := input.PreviousRoutePlan.Primary
@@ -152,6 +236,22 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 		if _, eligible := findRankCandidate(candidates, *input.ColdOriginalPath); eligible {
 			moveRankCandidateFirst(candidates, *input.ColdOriginalPath)
 			reason = RoutePlanReasonOriginalPreferred
+		}
+	}
+	// Reopening a database can also recover passive availability, without
+	// the original I/O timings. Preserve it and any independently ranked third
+	// winner. History orders only this admitted pair, never supplies health.
+	if pair := opts.interaction; pair != nil && (candidates[0].path == *pair.against || candidates[0].path == pair.path) {
+		_, a := findRankCandidate(candidates, *pair.against)
+		_, b := findRankCandidate(candidates, pair.path)
+		original := validated.healthByPath.get(pathIdentityOf(*pair.against))
+		winner := validated.healthByPath.get(pathIdentityOf(pair.path))
+		if a && b && transferPathHasNoAvailabilityLoss(winner, validated, input.NowUnixMS) &&
+			transferPathHasNoAvailabilityLoss(original, validated, input.NowUnixMS) &&
+			!transferAvailabilityLower(winner, original) && !measuredDeliveryLead(original, winner) {
+			moveRankCandidateFirst(candidates, *pair.against)
+			moveRankCandidateFirst(candidates, pair.path)
+			reason = RoutePlanReasonInteractionHistory
 		}
 	}
 
@@ -190,33 +290,134 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 			}
 		}
 	}
-	// A spent one-shot offer may change only the first hop of a natural
-	// connection, after normal hard filters. Availability loss and established
-	// transfer evidence always take precedence over measuring a new branch.
-	if short != nil && input.ColdOriginalPath == nil && speed.tier == "" && speed.raceStrongExactUntil <= input.NowUnixMS && input.TransferComparison == nil &&
+	// Related sites and old transfers influence ordinary scores but cannot
+	// forbid the target's own measurement. Use the same protection horizon
+	// for an exact, decisive comparison in the serial and TLS lanes.
+	if short := opts.short; short != nil && input.ColdOriginalPath == nil && speed.raceStrongExactUntil <= input.NowUnixMS && input.TransferComparison == nil &&
 		input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil {
-		if _, eligible := findRankCandidate(candidates, *short); eligible &&
-			transferPathHasNoAvailabilityLoss(validated.healthByPath[pathIdentityOf(*short)], validated, input.NowUnixMS) &&
-			transferPathHasNoAvailabilityLoss(validated.healthByPath[pathIdentityOf(candidates[0].path)], validated, input.NowUnixMS) {
-			moveRankCandidateFirst(candidates, *short)
+		// The last slow socket of a burst can publish another offer
+		// after a peer earned its third reply. Once ordinary scoring
+		// chooses a different measured path, let that path establish
+		// its own demand. A tie or historical hint alone cannot veto a trial.
+		inPair := true
+		if from := short.source; from != nil && *from != candidates[0].path {
+			winner := validated.healthByPath.get(pathIdentityOf(candidates[0].path))
+			inPair = !winner.hasResponseStartTiming()
+		}
+		// A previous paid comparison can retain a prompt reply only in
+		// its original pair. Both paths must still be eligible.
+		if against := short.against; against != nil {
+			_, ok := findRankCandidate(candidates, *against)
+			inPair = ok && (candidates[0].path == *against || candidates[0].path == short.path)
+		}
+		if short.timeoutAt > 0 {
+			// An isolated timeout remains a fallback, even for scoring.
+			// Only a paid serial review can bring that exact path forward,
+			// retaining the healthy serving path as the first fallback.
+			// A filtered, quarantined or repeatedly failing path is absent.
+			leader := validated.healthByPath.get(pathIdentityOf(candidates[0].path))
+			other := validated.healthByPath.get(pathIdentityOf(short.path))
+			if i := slices.Index(fallbackOnly, short.path); i >= 0 && short.source != nil && candidates[0].path == *short.source &&
+				leader.hasResponseStartTiming() && transferPathHasNoAvailabilityLoss(leader, validated, input.NowUnixMS) &&
+				other.AllowsTimeoutReview(short.timeoutAt, input.NowUnixMS) {
+				fallbackOnly = slices.Delete(fallbackOnly, i, i+1)
+				candidates = append(candidates, rankCandidate{path: short.path})
+				moveRankCandidateFirst(candidates, short.path)
+				reason = RoutePlanReasonShortExploration
+			}
+		} else if _, eligible := findRankCandidate(candidates, short.path); inPair && eligible &&
+			transferPathHasNoAvailabilityLoss(validated.healthByPath.get(pathIdentityOf(short.path)), validated, input.NowUnixMS) &&
+			transferPathHasNoAvailabilityLoss(validated.healthByPath.get(pathIdentityOf(candidates[0].path)), validated, input.NowUnixMS) {
+			moveRankCandidateFirst(candidates, short.path)
 			reason = RoutePlanReasonShortExploration
+			if short.against != nil {
+				reason = RoutePlanReasonPostHelloReply
+			}
 		}
 	}
 	// A parallel handshake measures latency and can undo the chosen bulk
 	// route. Preserve ordered pre-business fallback without racing the choice.
-	canHedge := reason != RoutePlanReasonShortExploration && reason != RoutePlanReasonTransferConsistency &&
+	canHedge := reason != RoutePlanReasonShortExploration && reason != RoutePlanReasonPostHelloReply && reason != RoutePlanReasonTransferConsistency &&
 		policy.MaxParallelAttempts > 1 && policy.FallbackPermissions.AllowHedge
-	exploreDirect := false
+	exploreDirection := false
+	fallbackProtocol, challengers := opts.protocol, opts.challengers
 	if fallbackProtocol != "" && input.TransferComparison == nil && input.TransferTrialPreference == nil &&
 		speed.raceStrongExactUntil <= input.NowUnixMS {
 		switch {
+		case reason == RoutePlanReasonInteractionHistory:
+			// Verify the exact pair on a safe handshake. Even a consistent
+			// history must allow a recovered original to respond.
+			exploreDirection = canHedge
 		case fallbackProtocol == TargetTCP && canHedge:
-			exploreDirect = includeUntriedDirect(candidates, 1)
+			if len(challengers) > 0 && input.TransferCollectionPreference == nil {
+				// Keep an unmeasured DIRECT in the three-attempt prefix when
+				// a sibling is invited to the second handshake. A measured
+				// DIRECT or a new primary uses the ordinary order.
+				if slices.Contains(opts.originalGroup, challengers[0]) {
+					exploreDirection = includeUntriedDirect(candidates, 1)
+					if !exploreDirection {
+						break
+					}
+				}
+				// Challenge the normal winner one at a time, never promote a
+				// standby to primary or displace a failed path into the race.
+				for _, path := range challengers {
+					if path != candidates[0].path && transferPathHasNoAvailabilityLoss(validated.healthByPath.get(pathIdentityOf(path)), validated, input.NowUnixMS) {
+						if _, ok := findRankCandidate(candidates, path); ok {
+							moveRankCandidateFirst(candidates[1:], path)
+							exploreDirection = true
+							break
+						}
+					}
+				}
+			} else if input.ColdOriginalPath != nil && input.ColdOriginalPath.Type == PathTypeDirect && candidates[0].path == *input.ColdOriginalPath {
+				// Compare the original DIRECT with its backup at cold start.
+				// A learned DIRECT winner on a proxy rule must not cause
+				// every unmeasured proxy to get the shorter stagger.
+				exploreDirection = len(candidates) > 1 && candidates[1].untried
+			} else {
+				exploreDirection = includeUntriedDirect(candidates, 1)
+			}
+		case fallbackProtocol == TargetUDP && input.ColdOriginalPath != nil &&
+			input.ColdOriginalPath.Type == PathTypeDirect && candidates[0].path == *input.ColdOriginalPath:
+			// The serial budget may exclude the group's default merely because
+			// its opaque path hash sorts last. Break only an unmeasured tie,
+			// preserving DIRECT, learned order and the remaining fallback slot.
+			if len(challengers) == 1 && len(candidates) > 2 && speed.tier == "" &&
+				input.TransferCollectionPreference == nil && candidates[1].untried {
+				if c, ok := findRankCandidate(candidates[1:], challengers[0]); ok && c.untried &&
+					c.rawScore == candidates[1].rawScore && c.effectiveScore == candidates[1].effectiveScore {
+					moveRankCandidateFirst(candidates[1:], c.path)
+				}
+			}
+		case reason == RoutePlanReasonShortExploration && opts.short != nil && len(opts.short.quiet) > 0:
+			// Keep the paid comparison first. On pre-business failure, try
+			// an eligible sibling before the sockets that already waited.
+			// Preserve the order inside both sets and the ordinary attempt
+			// limit. A failed or quarantined path cannot move into this set.
+			next := 1
+			for i := 1; i < len(candidates); i++ {
+				if !slices.Contains(opts.short.quiet, candidates[i].path) {
+					moveRankCandidateFirst(candidates[next:i+1], candidates[i].path)
+					next++
+				}
+			}
 		case fallbackProtocol == TargetTCP || fallbackProtocol == TargetUDP:
-			// Serial TCP and UDP have three attempts. Keep the first backup
-			// and give the untried authorized direction the final slot.
+			// With a known Initial, a silent first relay already costs a
+			// full timeout. On an unmeasured tie prefer direction diversity
+			// for the next serial attempt. Ordinary UDP, measured backups
+			// and explicit rules retain their established order.
+			if opts.quicOpening && input.ColdOriginalPath != nil && candidates[0].path == *input.ColdOriginalPath &&
+				input.TransferCollectionPreference == nil && speed.tier == "" && preferUntriedQUICDirection(candidates) {
+				break
+			}
 			includeUntriedDirect(candidates, 2)
 		}
+	}
+	// Retain the proof and its lifetime only when it changed the actual
+	// order. No hint may change the chosen primary or the hedge budget.
+	if speed.recheckOnly && !preferColdSpeedRecheck(candidates, opts, canHedge, speed.winner) {
+		speed = speedPriorDecision{}
 	}
 	limit := min(len(candidates)+len(fallbackOnly), MaxRoutePlanCandidates)
 	ordered := make([]BoundPathRef, 0, limit)
@@ -231,10 +432,15 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 		value := ordered[1]
 		secondary = &value
 		hedgeDelay = calibratedHedgeDelay(policy.HedgeDelayMS, candidates[0].primaryP95MS)
-		if exploreDirect {
-			// A comparison of an unknown direction needs a chance to start before
-			// a healthy proxy returns. Normal hedging resumes once DIRECT is known.
+		if exploreDirection {
+			// Let the unmeasured path start before the primary returns.
+			// Once measured it gets the normal calibrated delay.
 			hedgeDelay = minimumHedgeDelayMS
+			if opts.fastOpening && fallbackProtocol == TargetTCP && input.ColdOriginalPath != nil &&
+				reason == RoutePlanReasonOriginalPreferred && speed.tier == "" && !speed.recheckOnly &&
+				input.TransferCollectionPreference == nil && (primary.Type == PathTypeDirect) != (value.Type == PathTypeDirect) {
+				hedgeDelay = OpeningHedgeDelayMS
+			}
 		}
 	}
 	deltaMS := int64(policy.PlanTTLSeconds) * 1_000
@@ -242,7 +448,7 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 		return RoutePlan{}, fmt.Errorf("%w: valid-until overflows", ErrInvalidRankInput)
 	}
 	validUntil := input.NowUnixMS + deltaMS
-	if speed.tier != "" {
+	if speed.tier != "" || speed.recheckOnly {
 		validUntil = min(validUntil, speed.until)
 	}
 	if collectionPreferred {
@@ -310,7 +516,7 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 }
 
 func ValidateRoutePlan(input RankInput, plan RoutePlan) error {
-	validated, err := validateRankInput(input)
+	validated, err := validateRankInput(&input)
 	if err != nil {
 		return err
 	}
@@ -334,7 +540,9 @@ func ValidateRoutePlan(input RankInput, plan RoutePlan) error {
 	if plan.ValidUntilUnixMS <= input.NowUnixMS {
 		return fmt.Errorf("%w: RoutePlan is expired", ErrInvalidRoutePlan)
 	}
-	expected, err := Rank(input)
+	// Recompute from the original input and its call-local validated
+	// constraints. No paths or scores are taken from the supplied plan.
+	expected, err := validated.plan(input)
 	if err != nil {
 		return err
 	}
@@ -344,7 +552,7 @@ func ValidateRoutePlan(input RankInput, plan RoutePlan) error {
 	return nil
 }
 
-func validateRankInput(input RankInput) (rankValidation, error) {
+func validateRankInput(input *RankInput) (rankValidation, error) {
 	if input.NowUnixMS <= 0 || input.PlanGeneration == 0 {
 		return rankValidation{}, fmt.Errorf("%w: time or generation is invalid", ErrInvalidRankInput)
 	}
@@ -352,13 +560,13 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		return rankValidation{}, err
 	}
 	prepared := &input.Prepared
-	if err := validateTargetTransferComparison(input, *prepared); err != nil {
+	if err := validateTargetTransferComparison(*input, *prepared); err != nil {
 		return rankValidation{}, err
 	}
-	if err := validateTransferTrialPreference(input, *prepared); err != nil {
+	if err := validateTransferTrialPreference(*input, *prepared); err != nil {
 		return rankValidation{}, err
 	}
-	if err := validateTransferCollectionPreference(input, *prepared); err != nil {
+	if err := validateTransferCollectionPreference(*input, *prepared); err != nil {
 		return rankValidation{}, err
 	}
 	if input.ColdOriginalPath != nil {
@@ -379,7 +587,12 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		len(input.Flow.ForbiddenPaths) > MaxPolicyPaths {
 		return rankValidation{}, fmt.Errorf("%w: FlowContext is invalid", ErrInvalidRankInput)
 	}
-	if err := validateFlowPathConstraints(*prepared, input.Flow); err != nil {
+	allowed, err := validateFlowPaths(prepared, input.Flow.AllowedPaths, "allowed")
+	if err != nil {
+		return rankValidation{}, err
+	}
+	forbidden, err := validateFlowPaths(prepared, input.Flow.ForbiddenPaths, "forbidden")
+	if err != nil {
 		return rankValidation{}, err
 	}
 	if !validNetworkContext(input.Network) {
@@ -394,9 +607,13 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		input.Health.ValidUntilUnixMS < 0 || input.Health.ValidUntilUnixMS > 0 && input.Health.ValidUntilUnixMS <= input.NowUnixMS {
 		return rankValidation{}, fmt.Errorf("%w: PathHealthSnapshot context is invalid", ErrRankFence)
 	}
-	healthByPath := make(map[pathIdentity]PathHealth, len(input.Health.Paths))
-	for _, health := range input.Health.Paths {
-		if err := validatePathHealth(*prepared, input.Network.OpaqueID, input.NowUnixMS, health); err != nil {
+	var healthByPath rankHealthIndex
+	if len(input.Health.Paths) != 0 {
+		healthByPath = make(rankHealthIndex, len(input.Health.Paths))
+	}
+	for i := range input.Health.Paths {
+		health := &input.Health.Paths[i]
+		if err := validatePathHealth(prepared, input.Network.OpaqueID, input.NowUnixMS, health); err != nil {
 			return rankValidation{}, err
 		}
 		key := pathIdentityOf(health.Path)
@@ -405,28 +622,27 @@ func validateRankInput(input RankInput) (rankValidation, error) {
 		}
 		// Retained diagnostic history is not indefinitely current evidence.
 		if health.EvidenceCount > 0 && input.NowUnixMS-health.LastObservedUnixMS >= int64(prepared.policy.PlanTTLSeconds)*1_000 {
-			health = PathHealth{Path: health.Path, ContextID: health.ContextID, State: PathHealthUnknown}
+			health = &PathHealth{Path: health.Path, ContextID: health.ContextID, State: PathHealthUnknown}
 		}
 		healthByPath[key] = health
 	}
-	return rankValidation{healthByPath: healthByPath, prepared: prepared}, nil
+	return rankValidation{flowAllowed: allowed, flowForbidden: forbidden, healthByPath: healthByPath, prepared: prepared}, nil
 }
 
-func eligibleRankPaths(
-	input RankInput,
-	prepared PreparedRankContext,
-	healthByPath map[pathIdentity]PathHealth,
-) ([]BoundPathRef, error) {
-	if !input.Network.IPv4Available && !input.Network.IPv6Available {
+func (v rankValidation) eligibleRankPaths(input *RankInput) ([]BoundPathRef, error) {
+	network, flow := &input.Network, &input.Flow
+	if !network.IPv4Available && !network.IPv6Available {
 		return nil, ErrNoEligiblePath
 	}
-	flowAllowed := pathSet(input.Flow.AllowedPaths)
-	forbidden := make(map[pathIdentity]struct{}, len(prepared.forbidden)+len(input.Flow.ForbiddenPaths))
-	for key := range prepared.forbidden {
-		forbidden[key] = struct{}{}
-	}
-	for key := range pathSet(input.Flow.ForbiddenPaths) {
-		forbidden[key] = struct{}{}
+	prepared := v.prepared
+	blockDirect := flow.RequireIPv4 && !network.IPv4Available ||
+		flow.RequireIPv6 && !network.IPv6Available
+	// With no flow filters or health rows the validated policy already
+	// contains the exact eligible set. Borrow its read-only slice. Only
+	// calls with health rows can partition out degraded fallback paths.
+	if !blockDirect && len(v.healthByPath) == 0 && len(prepared.forbidden) == 0 &&
+		len(v.flowAllowed) == 0 && len(v.flowForbidden) == 0 {
+		return prepared.allowed, nil
 	}
 	eligible := make([]BoundPathRef, 0, len(prepared.allowed))
 	for _, path := range prepared.allowed {
@@ -434,20 +650,22 @@ func eligibleRankPaths(
 		// differ. Only DIRECT requires that family on the physical underlay.
 		// A proxy remains an unverified candidate until its normal bounded
 		// attempt; this does not assert support at its remote endpoint.
-		if path.Type == PathTypeDirect && (input.Flow.RequireIPv4 && !input.Network.IPv4Available ||
-			input.Flow.RequireIPv6 && !input.Network.IPv6Available) {
+		if path.Type == PathTypeDirect && blockDirect {
 			continue
 		}
 		key := pathIdentityOf(path)
-		if len(flowAllowed) > 0 {
-			if _, allowed := flowAllowed[key]; !allowed {
+		if len(v.flowAllowed) > 0 {
+			if _, allowed := v.flowAllowed[key]; !allowed {
 				continue
 			}
 		}
-		if _, denied := forbidden[key]; denied {
+		if _, denied := prepared.forbidden[key]; denied {
 			continue
 		}
-		health, observed := healthByPath[key]
+		if _, denied := v.flowForbidden[key]; denied {
+			continue
+		}
+		health, observed := v.healthByPath.lookup(key)
 		if observed {
 			if health.State == PathHealthUnhealthy || health.State == PathHealthQuarantined ||
 				health.CircuitOpenUntilUnixMS > input.NowUnixMS ||

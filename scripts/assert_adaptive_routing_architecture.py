@@ -230,10 +230,43 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
     if not re.search(r"socket\s+C\.Conn,\s*hello\s+\*sealedClientHello\)\s+error", race) or not re.fullmatch(
         r"if!a\.authorized\(ctx\)\{returnC\.ErrScopedExecutionRevoked\}"
         r"n,err:=socket\.Write\(\[\]byte\(hello\.wire\)\)"
-        r"a\.helloWritten=time\.Now\(\)iferr!=nil\{returnerr\}"
+        r"a\.helloWritten=time\.Now\(\)ifa\.overlappedPeer&&n>0\{a\.overlapBytes=n"
+        r"reviews\.tcpHelloOverlapWrites\.Add\(1\)reviews\.tcpHelloOverlapBytes\.Add\(int64\(n\)\)\}"
+        r"iferr!=nil\{returnerr\}"
         r"ifn!=len\(hello\.wire\)\{returnio\.ErrShortWrite\}returnnil", compact(writer)
     ):
         violations.append(Violation(race_path, "pre-winner writer must accept and write only a sealed ClientHello"))
+
+    # Active measurements have no inbound stream. This metered writer is
+    # private to the one verified TLS client below. Never allow an equivalent
+    # writer to appear in a business handoff or on a speculative race socket.
+    background_path = tunnel / "route_scoped_background.go"
+    background = code(background_path)
+    bg_write = compact(_go_function_body(background, "Write"))
+    bg_read = compact(_go_function_body(background, "Read"))
+    bg_tls = compact(_go_function_body(background, "backgroundTLS"))
+    bg_pair = compact(_go_function_body(background, "CompareBackgroundTLS"))
+    if (bg_write != "ifint64(len(buf))>8<<10-c.upload{return0,io.ErrShortWrite}"
+                    "n,err:=c.Conn.Write(buf)c.upload+=int64(n)returnn,err"
+            or bg_read != "room:=int64(32<<10)-c.downloadifroom<=0{return0,io.ErrUnexpectedEOF}"
+                          "ifroom<int64(len(buf)){buf=buf[:room]}n,err:=c.Conn.Read(buf)c.download+=int64(n)returnn,err"
+            or "if!job.ClaimBackgroundPair(ctx,f,original,other){return}" not in bg_pair
+            or "roots,err:=x509.SystemCertPool()iferr!=nil||roots==nil||ctx.Err()!=nil||!job.BackgroundCurrent(ctx){return}" not in bg_pair
+            or "f.backgroundTLS(ctx,job,s.actor,ip,roots,&r)" not in bg_pair
+            or len(re.findall(r"\broots\b", background)) != 5
+            or "m:=f.metadata.WithFixedDialAddress(ip)" not in bg_tls
+            or bg_tls.count("actor.allocationCurrent(ctx,m)") != 3
+            or "if!actor.allocationCurrent(ctx,m){return}start:=time.Now()r.dialed=true"
+               "conn,err:=actor.entry.DialContext(ctx,m)" not in bg_tls
+            or "counted:=&backgroundTLSConn{Conn:conn}" not in bg_tls
+            or "client:=tls.Client(counted,&tls.Config{ServerName:name,MinVersion:tls.VersionTLS12,RootCAs:roots})"
+               "ifclient.HandshakeContext(ctx)!=nil{return}" not in bg_tls
+            or "state.HandshakeComplete&&len(state.VerifiedChains)>0&&!state.DidResume" not in bg_tls
+            or len(re.findall(r"\bbackgroundTLSConn\s*\{", background)) != 1
+            or len(re.findall(r"\bcounted\b", background)) != 4
+            or len(re.findall(r"\bclient\b", background)) != 3
+            or re.search(r"\b(?:inbound|sealedClientHello|InsecureSkipVerify|ClientSessionCache)\b", background)):
+        violations.append(Violation(background_path, "background TLS needs one bounded verified handshake without business data"))
 
     # Cover additional functions/files as well as the original two writers.
     # Hash inputs and the two post-handoff TCP wrapper methods are existing
@@ -243,6 +276,7 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
         "route_scoped_tls_race.go": [("writeSealedClientHello", "socket.Write([]byte(hello.wire))"),
                                      ("run", "inbound.Write(winner.response.wire)")],
         "route_scoped_tcp_outcome.go": [("Write", "c.Conn.Write(b)"), ("WriteBuffer", "c.Write(b.Bytes())")],
+        "route_scoped_background.go": [("Write", "c.Conn.Write(buf)")],
     }
     write_ref = re.compile(r"\.\s*(?:Write|WriteString|WriteBuffer|WriteTo|ReadFrom|Copy|CopyN|CopyBuffer)\b")
     seal_constructors = 0
@@ -250,6 +284,8 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
         if path.name.endswith("_test.go"):
             continue
         source = code(path)
+        if path != background_path and re.search(r"\bbackgroundTLSConn\b|\.\s*backgroundTLS\s*\(", source):
+            violations.append(Violation(path, "background TLS cannot be reused by general writers"))
         handshake_calls = len(re.findall(r"\bcompleteTCPRouteHandshake\s*\(", source))
         if handshake_calls != int(path.name in ("route_dial.go", "tunnel.go")):
             violations.append(Violation(path, "the sole general handshake writer requires one post-dial caller"))
@@ -272,14 +308,18 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
 
     hello_path = tunnel / "route_scoped_tls_hello.go"
     inspect = compact(_go_function_body(code(hello_path), "inspectScopedClientHello"))
-    sealed = "return&sealedClientHello{wire:string(record),offer:offer}"
-    if ("record:=peekBytes(size)ifrecord==nil||c.Buffered()!=size{returnnil}"
-            "offer,ok:=parseScopedClientHello(record[5:])if!ok{returnnil}" + sealed not in inspect
+    # _go_code masks the diagnostic string in the second return position.
+    sealed = 'return&sealedClientHello{wire:string(record),offer:offer},""'
+    if ('record:=peekBytes(size)ifrecord==nil{reviews.tcpHelloIncomplete.Add(1)returnnil,""}'
+            'ifc.Buffered()!=size{reviews.tcpHelloTrailing.Add(1)returnnil,""}'
+            'offer,ok:=parseScopedClientHello(record[5:])if!ok{reviews.declinedClientHello(offer.excludedExtension)returnnil,""}'
+            "reviews.tcpHelloReady.Add(1)" + sealed not in inspect
             or seal_constructors != 1):
         violations.append(Violation(hello_path, "only full wire inspection may seal a ClientHello"))
 
-    if ("c.SetReadDeadline(deadline)!=nil{returnnil}" not in inspect
-            or "buffered:=c.Buffered()>=nif!buffered&&!time.Now().Before(deadline){returnnil}b,err:=c.Peek(n)" not in inspect):
+    if ('c.SetReadDeadline(deadline)!=nil{reviews.tcpHelloIncomplete.Add(1)returnnil,""}' not in inspect
+            or "buffered:=c.Buffered()>=nif!buffered&&!time.Now().Before(deadline){returnnil}b,err:=c.Peek(n)"
+               "iferr!=nil||!buffered&&!time.Now().Before(deadline){returnnil}returnb" not in inspect):
         violations.append(Violation(hello_path, "ClientHello socket reads require the shared inspection deadline"))
 
     exchange = compact(_go_function_body(race, "exchange"))
@@ -289,6 +329,7 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
 
     run = compact(_go_function_body(race, "run"))
     cleanup = ("for_,a:=rangeattempts{ifa!=winner&&a.stopAndJoin()!=nil{cancel()}}"
+               "iflen(attempts)==1{reviews.tcpHelloStandby.idle.Add(1)}"
                "ifwinner==nil||ctx.Err()!=nil{winner.stopAndJoin()"
                "ifctx.Err()==nil&&failed==len(r.actors)&&r.current(ctx){returnnil,failed}returnnil,0}")
     publish = "inbound.Write(winner.response.wire)"
@@ -302,11 +343,25 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
     native = tunnel / "route_scoped_tcp_sequence.go"
     core = repository / "internal/appservice/enhancement_runtime_binding.go"
     selection = repository / "internal/appservice/enhancement_target_selection.go"
-    if ("!primary.execution.facts.Hedge||" not in compact(_go_function_body(code(native), "claimScopedTLSHelloRace"))
+    claim = compact(_go_function_body(code(native), "claimScopedTLSHelloRace"))
+    if ('case!primary.execution.facts.Hedge:returnnil,""' not in claim
+            or "ifcurrent==nil||delay!=scopedTLSOpeningDelay&&delay<50*time.Millisecond||delay>2*time.Second{returnnil,why}" not in claim
             or compact(_go_function_body(code(core), "allowsTLSHelloRace")) !=
             "returnb.Permissions.Hedge!=nil&&*b.Permissions.Hedge&&policy.MaxParallelAttempts==2&&policy.FallbackPermissions.AllowHedge"
-            or "!p.lease.private.binding.allowsTLSHelloRace(" not in compact(_go_function_body(code(selection), "ClaimTLSHelloRace"))):
+            or compact(_go_function_body(code(selection), "ClaimTLSHelloRace")) !=
+            "delay,current,_:=t.ClaimTLSHelloRaceWithReason(ctx,candidates)returndelay,current"
+            or "!p.lease.private.binding.allowsTLSHelloRace(p.learner.collection.private.planning.Behavior)||"
+            not in compact(_go_function_body(code(selection), "ClaimTLSHelloRaceWithReason"))):
         violations.append(Violation(core, "TLS race requires the winning grant Hedge permission and canonical parallelism"))
+    comparison = tunnel / "route_scoped_tls_comparison.go"
+    timer = compact(_go_function_body(code(comparison), "openingTimer"))
+    if (not timer.startswith("ifr.stagger!=scopedTLSOpeningDelay||len(r.actors)<2{returnr.stagger,nil}")
+            or "if!ok||!isRouteScopedCoreTicket(t){returnr.stagger,nil}" not in timer
+            or "if!suggested{returnr.stagger,nil}ifpilot{if!siblingPilotBudget.take(time.Since(siblingPilotStart))"
+               "{reviews.siblingDeferred.Add(1)returnr.stagger,nil}returnsiblingOpeningDelay,&reviews.siblingPilot}"
+               "returnr.stagger,&reviews.siblingControl" not in timer
+            or "delay,comparison:=r.openingTimer()" not in run or "timer:=time.NewTimer(delay)" not in run):
+        violations.append(Violation(comparison, "sibling timing requires a scoped opening, Core proposal and pilot budget"))
     return violations
 
 

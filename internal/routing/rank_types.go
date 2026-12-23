@@ -78,6 +78,10 @@ type PathHealth struct {
 	ProxySetupSampleCount     uint32          `json:"proxy_setup_sample_count,omitempty"`
 	ResponseStartWaitingP50MS uint32          `json:"response_start_waiting_p50_ms,omitempty"`
 	ResponseStartSampleCount  uint32          `json:"response_start_sample_count,omitempty"`
+	Initial64KiBWaitingP50MS  uint32          `json:"initial_64_kib_waiting_p50_ms,omitempty"`
+	Initial64KiBSampleCount   uint32          `json:"initial_64_kib_sample_count,omitempty"`
+	Initial512KiBWaitingP50MS uint32          `json:"initial_512_kib_waiting_p50_ms,omitempty"`
+	Initial512KiBSampleCount  uint32          `json:"initial_512_kib_sample_count,omitempty"`
 	ShortExchangeWaitingP50MS uint32          `json:"short_exchange_waiting_p50_ms,omitempty"`
 	ShortExchangeSampleCount  uint32          `json:"short_exchange_sample_count,omitempty"`
 	ConsecutiveFailures       uint16          `json:"consecutive_failures"`
@@ -105,6 +109,8 @@ type RoutePlanReasonCode string
 
 const (
 	RoutePlanReasonShortExploration         RoutePlanReasonCode = "short_connection_exploration"
+	RoutePlanReasonPostHelloReply           RoutePlanReasonCode = "post_hello_reply_preferred"
+	RoutePlanReasonInteractionHistory       RoutePlanReasonCode = "interaction_history_preferred"
 	RoutePlanReasonFixedPath                RoutePlanReasonCode = "fixed_path"
 	RoutePlanReasonOnlyEligible             RoutePlanReasonCode = "only_eligible_path"
 	RoutePlanReasonWeightedScore            RoutePlanReasonCode = "highest_weighted_score"
@@ -179,6 +185,7 @@ type SpeedPriorPair struct {
 type speedPriorDecision struct {
 	decisiveLiveBaseline bool
 	raceStrongExactUntil int64
+	recheckOnly          bool // No score or race veto. Only a tie between cold backups.
 	tier                 SpeedPriorTier
 	winner               BoundPathRef
 	observed, until      int64

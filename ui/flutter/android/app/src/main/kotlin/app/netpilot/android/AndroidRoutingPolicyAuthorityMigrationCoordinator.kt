@@ -43,6 +43,11 @@ internal class AndroidRoutingPolicyAuthorityMigrationCoordinator(
     private fun convergeLegacy(
         current: AndroidRoutingPolicyAuthorityHandoff,
     ) {
+        // Opening the database and loading native code can exceed the
+        // catalog request's deadline on first install. Do that work before
+        // stamping either envelope. A reserved mutation keeps its original
+        // logical ID, creation time and recovery horizon.
+        core.prepareCore()
         val reserved = if (current.reserved) {
             current
         } else {

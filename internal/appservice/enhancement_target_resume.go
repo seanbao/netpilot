@@ -11,7 +11,7 @@ import (
 // replacement source/receipt. Raw key, observations, expiry and transfer state
 // remain untouched. Old rows without trusted stable branch semantics stay cold.
 func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnhancementExecutionLease, key runtimeEnhancementLearningKey,
-	q RuntimeEnhancementTargetQuery, view *runtimeEnhancementTargetLearningView, now int64) (RuntimeEnhancementTargetHealth, bool) {
+	q RuntimeEnhancementTargetQuery, view *runtimeEnhancementTargetLearningView, now, through int64) (RuntimeEnhancementTargetHealth, bool) {
 	if lease == nil || lease.private == nil || !lease.private.anchor.ResumedConsent || len(view.entries) > maxRuntimeEnhancementTargetPairs {
 		return RuntimeEnhancementTargetHealth{}, false
 	}
@@ -82,7 +82,7 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 		if !known {
 			continue
 		}
-		evidence, err := runtimeEnhancementTargetEvidenceAt(qualified, now)
+		evidence, err := routing.ProjectTargetEvidence(qualified, now, through)
 		if err != nil {
 			continue
 		}
@@ -93,7 +93,8 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 				observed = max(observed, event.ObservedAtUnixMS)
 			}
 		}
-		value := RuntimeEnhancementTargetHealth{ObservedAtUnixMS: observed, ValidUntilUnixMS: projected.ValidUntilUnixMS}
+		cutoff := isolateSetupCooldown(&projected, evidence, key.Target, now, through)
+		value := RuntimeEnhancementTargetHealth{recheckAt: cutoff, ObservedAtUnixMS: observed, ValidUntilUnixMS: projected.ValidUntilUnixMS}
 		for _, row := range projected.Paths {
 			identity, exists := mapping[row.Path]
 			if !exists {
@@ -111,7 +112,7 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 			value.ValidUntilUnixMS = q.Target.DNSValidUntilUnixMS
 		}
 		if matched && value.ObservedAtUnixMS == result.ObservedAtUnixMS &&
-			(value.ValidUntilUnixMS != result.ValidUntilUnixMS || !slices.Equal(value.Health, result.Health)) {
+			(value.recheckAt != result.recheckAt || value.ValidUntilUnixMS != result.ValidUntilUnixMS || !slices.Equal(value.Health, result.Health)) {
 			return RuntimeEnhancementTargetHealth{}, false // Conflicting original observations at the same time.
 		}
 		// Each cohort retains its original facts. Prefer the latest usable

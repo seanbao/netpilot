@@ -25,6 +25,7 @@ internal object AndroidEnhancementGrantValidation {
         else -> false
     }
     private fun permissions(p: EnhancementGrantPermissions) = p.hasWithinOriginalGroup() && p.hasDirectToProxy() && p.hasProxyToDirect() && p.hasActiveProbe() && p.hasHedge() &&
+        (!p.backgroundHandshake || p.activeProbe && (p.proxyToDirect || p.directToProxy && p.otherGroupsCount == 1)) &&
         p.otherGroupsCount<=16 && p.otherGroupsList.all(::group) && p.otherGroupsList.map{it.name}.distinct().size==p.otherGroupsCount
     fun frozenReview(p: EnhancementGrantReview) {
         check(text(p.profileId) && text(p.reviewId) && listOf(p.reviewSha256,p.configurationRevision,p.collectionRevision,p.slotRevision,p.scopeSha256).all(hash::matches) &&
@@ -34,7 +35,9 @@ internal object AndroidEnhancementGrantValidation {
         check(p.schemaVersion==1 && text(p.recordId) && p.revision!=0L && hash.matches(p.identitySha256) && p.hasSource() && text(p.source.profileId) &&
             hash.matches(p.source.contentSha256) && hash.matches(p.source.configurationRevision) && p.hasScope() && scope(p.scope) && p.hasPermissions() && permissions(p.permissions), "pending.record")
     }
-    private fun intent(p: EnhancementGrantPermissionIntent) = p.hasWithinOriginalGroup() && p.hasDirectToProxy() && p.hasProxyToDirect() && p.hasActiveProbe() && p.hasHedge() && p.otherGroupNamesCount <= 64 && p.otherGroupNamesList.distinct().size == p.otherGroupNamesCount && p.otherGroupNamesList.all(::text)
+    private fun intent(p: EnhancementGrantPermissionIntent) = p.hasWithinOriginalGroup() && p.hasDirectToProxy() && p.hasProxyToDirect() && p.hasActiveProbe() && p.hasHedge() &&
+        (!p.backgroundHandshake || p.activeProbe && (p.proxyToDirect || p.directToProxy && p.otherGroupNamesCount == 1)) &&
+        p.otherGroupNamesCount <= 64 && p.otherGroupNamesList.distinct().size == p.otherGroupNamesCount && p.otherGroupNamesList.all(::text)
     fun request(r: ExecuteRequest) {
         when (r.operationCase) {
             ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANTS -> check(text(r.readEnhancementGrants.profileId), "read.profile")
@@ -99,7 +102,7 @@ internal object AndroidEnhancementGrantValidation {
                         RuntimeTargetIdentity.newBuilder().setKind(t.kind).setValue(t.value).setPort(t.port).setProtocol(t.protocol).setFamily(t.family).build()==c.target.target }
                     else -> false
                 }
-                check(p.profileId==c.profileId && p.configurationRevision==c.expectedConfigurationRevision && a.withinOriginalGroup==b.withinOriginalGroup && a.directToProxy==b.directToProxy && a.proxyToDirect==b.proxyToDirect && a.activeProbe==b.activeProbe && a.hedge==b.hedge && a.otherGroupsList.map{it.name}==b.otherGroupNamesList && sameScope, "preview.result")
+                check(p.profileId==c.profileId && p.configurationRevision==c.expectedConfigurationRevision && a.withinOriginalGroup==b.withinOriginalGroup && a.directToProxy==b.directToProxy && a.proxyToDirect==b.proxyToDirect && a.activeProbe==b.activeProbe && a.backgroundHandshake==b.backgroundHandshake && a.hedge==b.hedge && a.otherGroupsList.map{it.name}==b.otherGroupNamesList && sameScope, "preview.result")
             }
             ExecuteRequest.OperationCase.READ_ENHANCEMENT_GRANTS -> {
                 val p=v.readEnhancementGrants

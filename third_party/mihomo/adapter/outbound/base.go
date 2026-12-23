@@ -109,6 +109,16 @@ func (b *Base) RouteNativeBaseInspection() (BaseOption, bool) {
 	}, true
 }
 
+// MatchesRouteNativeBase compares every frozen constructor field in place.
+// An exact native adapter may have had its embedded Base replaced since it
+// was parsed. Never treat a matching name or settings as object identity.
+func (b *Base) MatchesRouteNativeBase(want *BaseOption, identity [16]byte) bool {
+	return b != nil && want != nil && b.id == identity &&
+		b.name == want.Name && b.addr == want.Addr && b.tp == want.Type && b.pdName == want.ProviderName &&
+		b.udp == want.UDP && b.xudp == want.XUDP && b.tfo == want.TFO && b.mpTcp == want.MPTCP &&
+		b.iface == want.Interface && b.rmark == want.RoutingMark && b.prefer == want.Prefer
+}
+
 func (b *Base) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, error) {
 	return nil, C.ErrNotSupport
 }
@@ -430,6 +440,31 @@ func (p *autoCloseProxyAdapter) DNSPublicationParticipant() *dnspublication.Part
 		return adapter.DNSPublicationParticipant()
 	}
 	return nil
+}
+
+// Parsed proxies hide optional pool operations behind ProxyAdapter. Do not
+// reset the mux itself: its Reset closes active streams, including new ones.
+func (p *autoCloseProxyAdapter) poolOwner() ProxyAdapter {
+	if mux, ok := p.ProxyAdapter.(*SingMux); ok {
+		return mux.ProxyAdapter
+	}
+	return p.ProxyAdapter
+}
+
+func (p *autoCloseProxyAdapter) CloseIdleConnections() {
+	switch pool := p.poolOwner().(type) {
+	case interface{ CloseIdleConnections() }:
+		pool.CloseIdleConnections()
+	case *TrustTunnel:
+		// TrustTunnel defers the reset while a CONNECT stream is active.
+		pool.ResetConnections()
+	}
+}
+
+func (p *autoCloseProxyAdapter) RetireUnderlayBefore(cutoff uint64) {
+	if pool, ok := p.poolOwner().(interface{ RetireUnderlayBefore(uint64) }); ok {
+		pool.RetireUnderlayBefore(cutoff)
+	}
 }
 
 func (p *autoCloseProxyAdapter) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {

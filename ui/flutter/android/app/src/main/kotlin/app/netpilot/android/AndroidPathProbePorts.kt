@@ -15,6 +15,7 @@ import java.util.UUID
 internal fun durablePathProbeRuntimeAccess(
     authority: AndroidPlatformStateAuthority?,
     resources: AndroidPlatformVpnServiceResourceEvidence?,
+    startupCheck: Boolean = false,
 ): PathProbeRuntimeAccess {
     fun unavailable() = PathProbeRuntimeAccess(
         vpnStatus = "stopped",
@@ -25,6 +26,9 @@ internal fun durablePathProbeRuntimeAccess(
     )
 
     val current = authority ?: return unavailable()
+    // Read the switch and VPN owner from one durable snapshot, including
+    // between requests if the user turns checks off during a multi-path run.
+    if (startupCheck && current.preferences?.startupSelfTestDisabled != false) return unavailable()
     val session = current.tunnelSession ?: return unavailable()
     val profileID = session.profileID?.takeIf { it.isNotBlank() && it == it.trim() }
         ?: return unavailable()
@@ -62,13 +66,17 @@ internal fun durablePathProbeRuntimeAccess(
 internal object AndroidPathProbeRuntimeAuthority : PathProbeRuntimeAuthority {
     override fun currentNetwork(): AndroidRoutingNetworkContext? = AndroidRoutingNetworkContextAuthority.snapshot()
 
-    override fun access(): PathProbeRuntimeAccess {
+    override fun access(): PathProbeRuntimeAccess = currentAccess(startupCheck = false)
+    override fun startupAccess(): PathProbeRuntimeAccess = currentAccess(startupCheck = true)
+
+    private fun currentAccess(startupCheck: Boolean): PathProbeRuntimeAccess {
         val authority = AndroidNetpilotPlatformStateProcessRuntime.acquiredOrNull()
             ?.repository
             ?.snapshotAuthority()
         return durablePathProbeRuntimeAccess(
             authority = authority,
             resources = AndroidVpnProcessController.nativeRuntimeResourceEvidence(),
+            startupCheck = startupCheck,
         )
     }
 

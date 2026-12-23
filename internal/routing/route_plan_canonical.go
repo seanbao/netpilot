@@ -66,7 +66,7 @@ func validateRoutePlanShape(plan RoutePlan) error {
 	}
 	switch plan.ReasonCode {
 	case RoutePlanReasonFixedPath, RoutePlanReasonOnlyEligible, RoutePlanReasonWeightedScore,
-		RoutePlanReasonShortExploration, RoutePlanReasonPreferenceTieBreak, RoutePlanReasonPreviousHysteresis, RoutePlanReasonOriginalPreferred, RoutePlanReasonTargetTransfer, RoutePlanReasonTransferConsistency, RoutePlanReasonTransferBaselineRetained, RoutePlanReasonTransferTrial, RoutePlanReasonTransferCollection, RoutePlanReasonTransferTrialEnded:
+		RoutePlanReasonShortExploration, RoutePlanReasonPostHelloReply, RoutePlanReasonInteractionHistory, RoutePlanReasonPreferenceTieBreak, RoutePlanReasonPreviousHysteresis, RoutePlanReasonOriginalPreferred, RoutePlanReasonTargetTransfer, RoutePlanReasonTransferConsistency, RoutePlanReasonTransferBaselineRetained, RoutePlanReasonTransferTrial, RoutePlanReasonTransferCollection, RoutePlanReasonTransferTrialEnded:
 		return nil
 	default:
 		return fmt.Errorf("%w: reason code is invalid", ErrInvalidRoutePlan)

@@ -35,14 +35,17 @@ class AndroidRuntimeDNSEvidencePumpTest {
         val f = Fixture((1..78).map { event(it) })
         assertFalse(f.drain())
         assertEquals(0, f.native.acks)
-        f.failAt = 6
+        f.failAt = 2
         assertThrows(IOException::class.java) { f.drain() }
         assertEquals(0, f.native.acks)
         assertFalse(f.drain())
         assertTrue(f.drain())
         assertEquals(1, f.native.acks)
-        assertTrue(f.requests.all { it.execute.reportRuntimeDnsEvidence.entriesCount <= 8 && it.serializedSize < AndroidControlV1Dispatcher.MAX_REQUEST_BYTES })
-        assertArrayEquals(f.wires[5], f.wires[6])
+        assertEquals(listOf(32, 32, 32, 14), f.requests.map { it.execute.reportRuntimeDnsEvidence.entriesCount })
+        assertTrue(f.requests.all { it.serializedSize < AndroidControlV1Dispatcher.MAX_REQUEST_BYTES })
+        assertArrayEquals(f.wires[1], f.wires[2])
+        assertEquals((1L..78L).toList(), f.requests.filterIndexed { index, _ -> index != 1 }
+            .flatMap { it.execute.reportRuntimeDnsEvidence.entriesList }.map { it.sequence })
         assertEquals(78L, f.pump.status().acknowledgedItems)
     }
     @Test fun `packs the maximum schema permitted rows and freezes one buffer identity`() {
@@ -53,7 +56,7 @@ class AndroidRuntimeDNSEvidencePumpTest {
         }
         assertTrue(f.drain())
         val chunks = f.requests.map { it.execute.reportRuntimeDnsEvidence }
-        assertEquals(List(16) { 8 }, chunks.map { it.entriesCount })
+        assertEquals(List(4) { 32 }, chunks.map { it.entriesCount })
         assertEquals(1, chunks.map { it.bufferSnapshot }.distinct().size)
         assertEquals((1L..128L).toList(), chunks.flatMap { it.entriesList }.map { it.sequence })
         assertTrue(f.requests.all { it.serializedSize < AndroidControlV1Dispatcher.MAX_REQUEST_BYTES })

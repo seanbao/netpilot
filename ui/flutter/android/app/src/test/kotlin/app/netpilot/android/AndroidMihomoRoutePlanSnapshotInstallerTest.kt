@@ -173,6 +173,29 @@ class AndroidMihomoRoutePlanSnapshotInstallerTest {
     }
 
     @Test
+    fun `setup review is optional and never becomes a validity extension`() {
+        val expected = expectation()
+        val native = FakeRoutePlanSnapshotNative(expected)
+        val reader = AndroidMihomoRoutePlanSnapshotInstaller(native)
+        val hard = reader.status().validUntilUnixMS
+        assertEquals(hard, reader.status().nextReviewAfter(1L))
+        val key = "scoped_review_at_unix_ms"
+        fun statusWith(x: Any): AndroidRoutePlanSnapshotStatus {
+            native.statusOverride = org.json.JSONObject(statusJSON(expected)).put(key, x).toString()
+            return reader.status()
+        }
+        val early = hard - 5_550L
+        val status = statusWith(early)
+        assertEquals(hard, status.validUntilUnixMS)
+        assertEquals(early, status.nextReviewAfter(early - 1L))
+        assertEquals(hard, status.nextReviewAfter(early))
+        assertEquals(hard, status.nextReviewAfter(early + 1L))
+        for (x in listOf(-1L, 0, hard, hard + 1L, "123", 1.25, org.json.JSONObject.NULL, true)) {
+            assertFails { statusWith(x) }
+        }
+    }
+
+    @Test
     fun `status and clear preserve a bounded no-plan projection`() {
         val expectation = expectation()
         val native = FakeRoutePlanSnapshotNative(expectation)

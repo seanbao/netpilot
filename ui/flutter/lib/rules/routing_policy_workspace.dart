@@ -28,6 +28,7 @@ class RoutingPolicyWorkspace extends StatelessWidget {
     final theme = Theme.of(context);
     final grants = AtlasEntry(
       buttonKey: const Key('original-rule-enhancement-entry'),
+      identifier: 'netpilot.routing.permissions',
       icon: Icons.verified_user_outlined,
       title: t.reroutingPermissionsTitle,
       description: zh

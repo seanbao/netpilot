@@ -36,3 +36,18 @@ NetPilot changes recorded through 2026-12-07:
 - Linux bounds its D-Bus calls and checks authorization without an interactive prompt where older systemd versions require it. It sets link DNS with `SetLinkDNS`, the route-only root domain `~.` with `SetLinkDomains`, and the default route with `SetLinkDefaultRoute`. It reports configuration errors and calls `RevertLink` during link cleanup. Android supplies a stub because `VpnService` owns its DNS settings. The fork adds `github.com/godbus/dbus/v5` for these calls.
 - Windows probes the embedded Wintun entry points for readiness without creating an adapter. StrictRoute’s Windows Filtering Platform DNS permits apply to the daemon process. The `internal/wintun/prebuilt-binaries-license.txt` notice accompanies the tracked 0.14.1 DLLs.
 - Regression tests run the Linux link operations against a private D-Bus service, exercise rejection, partial failure and cleanup, and check the descriptor’s close-on-exec flag. The Windows regression checks the process and DNS conditions of the StrictRoute permits.
+
+## TCP session ownership and batched forwarding, 2026-12-14
+
+- `stack_system_nat.go` publishes a single association per TCP tuple. The
+  reverse index uses lazy pages. Allocating and retiring an association requires
+  a short critical section. Accepted traffic looks up its existing association
+  without the allocator, a per-packet mutex or a time read. Wraparound skips
+  occupied ports. Exhaustion leaves all existing sessions intact.
+- `stack_system.go` starts both accept loops after NAT initialization, checks
+  the synthetic peer and address family, and retains the NAT association until
+  socket handling and close finish. Idle expiration still applies before accept
+  and after close. Both system and mixed Linux loops start with an empty batch.
+- The `TestNetpilotTCPNat` and `TestNetpilotSystemAccept` tests cover both IP
+  families, checksums and payloads, first-packet contention, wrap and exhaustion,
+  concurrent expiry, listener handoff, and cleanup. They run on the host.

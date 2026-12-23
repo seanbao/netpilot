@@ -132,7 +132,7 @@ func TestSchema13UpgradeRetainsExactBusinessPayloadAndRollsBackFailedMigration(t
 	if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton = 1").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if string(before) != string(preEnhancementMigrationProjection(t, after)) {
+	if string(before) != string(preEnhancementMigrationProjection(t, db, after)) {
 		t.Fatal("schema 13 migration rewrote profile settings")
 	}
 	var schema int

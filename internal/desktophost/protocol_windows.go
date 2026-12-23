@@ -212,8 +212,15 @@ func windowsProtocolHandlers(machine registry.Key, classes, associations, exe st
 	if enabled == nil {
 		return read(0)
 	}
+	// LazyProc.Call panics on a missing export. Resolve the whole write path
+	// before creating a transaction, while keeping read-only inspection usable.
+	for _, api := range []*windows.LazyProc{createTransaction, commitTransaction, openTransacted, createTransacted, deleteTransacted, notifyAssociations} {
+		if err := api.Find(); err != nil {
+			return status, err
+		}
+	}
 	handle, _, err := createTransaction.Call(0, 0, 0, 0, 0, 0, 0)
-	if windows.Handle(handle) == windows.InvalidHandle {
+	if windows.Handle(handle) == windows.InvalidHandle || handle == 0 {
 		return status, err
 	}
 	// Closing the last handle aborts an uncommitted transaction.

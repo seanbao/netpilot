@@ -8,6 +8,8 @@ import app.netpilot.contract.v1.RuntimeDNSReportScope
 import com.google.protobuf.CodedOutputStream
 import java.util.UUID
 
+private const val MAX_DNS_EVENTS_PER_TURN = 32
+
 internal data class AndroidRuntimeDNSPumpStatus(
     val pendingItems: Int = 0,
     val acknowledgedItems: Long = 0,
@@ -75,7 +77,9 @@ internal class AndroidRuntimeDNSEvidencePump(
             for (entry in batch.entries) {
                 val row = RuntimeDNSBufferedEvent.newBuilder().setSequence(entry.sequence).setEvent(entry.event).build()
                 val rowBytes = CodedOutputStream.computeMessageSize(ReportRuntimeDNSEvidenceRequest.ENTRIES_FIELD_NUMBER, row)
-                if (entries.size == MAX_RUNTIME_DNS_REPORT_ENTRIES || bytes + rowBytes > TARGET_REPORT_MAX_PAYLOAD_BYTES) {
+                if (entries.size == minOf(MAX_DNS_EVENTS_PER_TURN, MAX_RUNTIME_DNS_REPORT_ENTRIES) ||
+                    bytes + rowBytes > TARGET_REPORT_MAX_PAYLOAD_BYTES
+                ) {
                     require(entries.isNotEmpty()) { "single DNS event exceeds the control envelope budget" }
                     chunks += Chunk(chunkID(), entries)
                     entries = mutableListOf()
@@ -93,10 +97,15 @@ internal class AndroidRuntimeDNSEvidencePump(
         check(work.provenance == provenance) { "DNS reporter owner changed" }
         if (!isCurrent()) return false
         status = status.copy(nativeDropped = AndroidNativeDNSBatch.decodeLiveLoss(native.status(), work.batch.epoch))
+        // Preserve the previous 32-event work limit per turn even when
+        // many small rows fit into one transaction. Large rows may still
+        // need several envelopes. A retry starts at its exact frozen chunk.
         var attempts = 0
+        var remaining = MAX_DNS_EVENTS_PER_TURN
         for (chunk in work.chunks) {
             if (chunk.receipt != null) continue
-            if (!isCurrent() || attempts++ >= 4) return false
+            if (!isCurrent() || attempts++ >= 4 || chunk.entries.size > remaining) return false
+            remaining -= chunk.entries.size
             val call = chunk.call ?: core.prepareDNSEvidence(work.provenance, work.scope, work.buffer, chunk.entries, chunk.id).also { chunk.call = it }
             val receipt = try { call.execute(isCurrent) } catch (error: AndroidControlV1OperationException) {
                 if (error is AndroidDefinitiveHostInternalCoreException && error.code == ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED) chunk.call = null

@@ -375,6 +375,7 @@ class AndroidInstallDebugTestScriptTest(unittest.TestCase):
                 "--target-platform",
                 "android-arm64",
                 "--confirm-device-install-ui",
+                extra_env={"ANDROID_SERIAL": "", "ADB_SERIAL": ""},
             )
 
             self.assertEqual(2, result.returncode)

@@ -695,6 +695,11 @@ extension HomeProfileActions on HomeController {
       applyStartup: (update) => _commit(() {
         _smartRouting = update.smartRouting;
         _quickSettingsHintAcknowledged = update.quickSettingsHintAcknowledged;
+        if (!_savingStartupChecks &&
+            update.preferencesGeneration > _startupChecksGeneration) {
+          _acceptStartupChecks(
+              !update.startupSelfTestDisabled, update.preferencesGeneration);
+        }
         _setProfileEditorWorkspace(update.workspace);
         _restoreProfileIntroduction(update.profileIntroductionSha256);
       }),

@@ -63,20 +63,44 @@ func (o *nativeFakeIPMappingObservation) AcquirePin() (resolver.FakeIPMappingPin
 	}
 	return pin, nil
 }
-func (h *ResolverEnhancer) ObserveFakeIPMapping(ip netip.Addr) (resolver.FakeIPMappingObservation, error) {
-	if h == nil || !h.IsFakeIP(ip) || resolver.DefaultHostMapper != h {
-		return nil, resolver.ErrFakeIPMappingCustody
-	}
-	for _, pool := range []*fakeip.Pool{h.fakeIPPool, h.fakeIPPool6} {
-		if pool != nil && pool.IPNet().Contains(ip) {
-			observation, err := pool.ObserveMapping(ip)
-			if err != nil {
-				return nil, err
+func (h *ResolverEnhancer) mappingPool(ip netip.Addr) *fakeip.Pool {
+	if h != nil && resolver.DefaultHostMapper == h && h.IsFakeIP(ip) {
+		for _, pool := range []*fakeip.Pool{h.fakeIPPool, h.fakeIPPool6} {
+			if pool != nil && pool.IPNet().Contains(ip) {
+				return pool
 			}
-			return &nativeFakeIPMappingObservation{owner: h, native: observation}, nil
 		}
 	}
-	return nil, resolver.ErrFakeIPMappingCustody
+	return nil
+}
+
+func (h *ResolverEnhancer) ObserveFakeIPMapping(ip netip.Addr) (resolver.FakeIPMappingObservation, error) {
+	pool := h.mappingPool(ip)
+	if pool == nil {
+		return nil, resolver.ErrFakeIPMappingCustody
+	}
+	observation, err := pool.ObserveMapping(ip)
+	if err != nil {
+		return nil, err
+	}
+	return &nativeFakeIPMappingObservation{owner: h, native: observation}, nil
+}
+
+func (h *ResolverEnhancer) LookupFakeIPForUDP(ip netip.Addr) (resolver.FakeIPMappingObservation, resolver.FakeIPMappingPin) {
+	pool := h.mappingPool(ip)
+	if pool == nil {
+		return nil, nil
+	}
+	observation, pin, err := pool.LookupAndPin(ip)
+	if err != nil {
+		return nil, nil
+	}
+	m := &nativeFakeIPMappingObservation{owner: h, native: observation}
+	if !m.Current() {
+		pin.Release()
+		return nil, nil
+	}
+	return m, pin
 }
 
 // Native routing still uses the most recently written Host. The remaining

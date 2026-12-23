@@ -6,7 +6,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter"
 	C "github.com/metacubex/mihomo/constant"
-	"golang.org/x/exp/slices"
 )
 
 type nativeAutoChoiceState struct {
@@ -49,19 +48,20 @@ type nativeAutoHealth struct {
 // No filtering, cache warming, provider touches or URL tests happen here. The
 // ordinary native matcher must first have made its real effective cache ready.
 func (gb *GroupBase) tryCachedRouteMembers(ctx context.Context) ([]C.Proxy, error) {
-	if gb == nil || ctx == nil || ctx.Err() != nil || len(gb.providers) == 0 || len(gb.providers) > 8 || !gb.getProxiesMutex.TryLock() {
+	if gb == nil || ctx == nil || ctx.Err() != nil || len(gb.providers) == 0 || len(gb.providers) > 8 || !gb.getProxiesMutex.TryRLock() {
 		return nil, ErrRouteNativeGroupInspection
 	}
-	defer gb.getProxiesMutex.Unlock()
-	versions := make([]uint32, len(gb.providers))
+	defer gb.getProxiesMutex.RUnlock()
+	if len(gb.providers) != len(gb.providerVersions) || len(gb.providerProxies) == 0 || len(gb.providerProxies) > 64 {
+		return nil, ErrRouteNativeGroupInspection
+	}
 	for i, p := range gb.providers {
 		if _, err := routeInspectionProviderVehicle(p); err != nil {
 			return nil, err
 		}
-		versions[i] = p.Version()
-	}
-	if !slices.Equal(versions, gb.providerVersions) || len(gb.providerProxies) == 0 || len(gb.providerProxies) > 64 {
-		return nil, ErrRouteNativeGroupInspection
+		if p.Version() != gb.providerVersions[i] {
+			return nil, ErrRouteNativeGroupInspection
+		}
 	}
 	// GetProxies replaces this snapshot on publication. Choice readers never
 	// mutate it and URLTest uses its identity to fence the latency cache.
@@ -234,18 +234,27 @@ func (s *Selector) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, er
 	if err != nil || len(members) == 0 {
 		return nil, 0, err
 	}
-	choice := members[0]
-	for _, member := range members {
-		if member.Name() == s.selected.Load() {
-			choice = member
-			break
-		}
+	choice := s.selectionFrom(members)
+	if s.selected.Load() != inspection.RawSelected || ctx.Err() != nil {
+		return nil, 0, ErrRouteNativeGroupInspection
 	}
 	state, ok := s.choiceTracker.record(choice, true)
 	if !ok {
 		return nil, 0, ErrRouteNativeGroupInspection
 	}
 	return state.child, state.generation, nil
+}
+
+// MatchesNativeSelectorChoice verifies just the live selection version.
+// The binding validator has independently inspected and joined the original
+// ordered provider members and calculated their actual default in this call.
+// This method cannot select, refresh, install or return a proxy.
+func (s *Selector) MatchesNativeSelectorChoice(raw string, child C.Proxy, generation uint64) bool {
+	if s == nil || child == nil || generation == 0 {
+		return false
+	}
+	state := s.choiceTracker.state.Load()
+	return state != nil && state.child == child && state.generation == generation && s.selected.Load() == raw
 }
 
 // Pure readers are used while Core holds its store lock. They never refresh
@@ -263,12 +272,9 @@ func (s *Selector) ReadNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, b
 	if state == nil || err != nil || len(members) == 0 {
 		return nil, 0, false
 	}
-	choice := members[0]
-	for _, member := range members {
-		if member.Name() == s.selected.Load() {
-			choice = member
-			break
-		}
+	choice := s.selectionFrom(members)
+	if state.child != choice || state != s.choiceTracker.state.Load() || s.selected.Load() != inspection.RawSelected || ctx.Err() != nil {
+		return nil, 0, false
 	}
 	return choice, state.generation, true
 }

@@ -3440,6 +3440,10 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
                 "RuntimeConfigCache.kt"
             ),
+            "planning_port": (
+                "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
+                "AndroidHostInternalRuntimeCore.kt"
+            ),
             "event_buffer": (
                 "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/"
                 "RuntimeEventCoalescingBuffer.kt"
@@ -3588,11 +3592,9 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "event_buffer",
                 "    fun drain(\n"
                 "        claim: RuntimeEventDrainClaim,\n"
-                "        consume: (List<T>) -> Boolean,\n"
-                "    ) {",
+                "        consume: (List<T>) -> Boolean,\n",
                 "    fun drain(\n"
-                "        consume: (List<T>) -> Boolean,\n"
-                "    ) {",
+                "        consume: (List<T>) -> Boolean,\n",
                 "must require an exact RuntimeEventDrainClaim",
             ),
             (
@@ -3609,8 +3611,8 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "monitor",
-                "eventBuffer.drain(drainClaim) { batch ->",
-                "eventBuffer.drain { batch ->",
+                "eventBuffer.drainWithReceipt(drainClaim) { batch, acknowledge ->",
+                "eventBuffer.drainWithReceipt { batch, acknowledge ->",
                 "pass the exact drain claim through",
             ),
             (
@@ -3626,8 +3628,50 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "terminal callback must carry and release only its exact",
             ),
             (
+                "planning_port",
+                "const val MAX_ADDITIONAL_HOSTS = 16",
+                "const val MAX_ADDITIONAL_HOSTS = 32",
+                "16-item bounded claim",
+            ),
+            (
+                "planning_port",
+                "item.host == expected && item.hasPlan()",
+                "item.hasPlan()",
+                "all ordered leaf plans",
+            ),
+            (
+                "planning_port",
+                "item.plan.additionalPlansCount == 0",
+                "true",
+                "all ordered leaf plans",
+            ),
+            (
+                "event_buffer",
+                "if (!stopped && drainOwned && ownedDrainGeneration == claim.generation)",
+                "if (!stopped && drainOwned)",
+                "fence its exact claim before consume and acknowledgement",
+            ),
+            (
+                "event_buffer",
+                "if (acknowledged) {",
+                "if (completed) {",
+                "fence its exact claim before consume and acknowledgement",
+            ),
+            (
                 "monitor",
-                "const val MAX_EVENT_DRAIN_ITEMS = 16",
+                "processConnectionSnapshots(batch, claim, acknowledge)",
+                "processConnectionSnapshots(batch, claim) {}",
+                "pass the exact drain claim through",
+            ),
+            (
+                "monitor",
+                "acknowledge()\n        settleReportedConnectionSnapshots(snapshots)",
+                "settleReportedConnectionSnapshots(snapshots)\n        acknowledge()",
+                "observation receipt must precede follow-up work",
+            ),
+            (
+                "monitor",
+                "const val MAX_EVENT_DRAIN_ITEMS = AndroidRuntimePathPlanningPort.MAX_ADDITIONAL_HOSTS",
                 "const val MAX_EVENT_DRAIN_ITEMS = 32",
                 "16-item bounded claim",
             ),
@@ -3785,8 +3829,8 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             ),
             (
                 "monitor",
-                "val initialRuntimeData = runtimeConfigDataCovering(reportedCoreStateVersion)",
-                "val initialRuntimeData = runtimeConfigData()",
+                "val initial = runtimeConfigDataCovering(reportedCoreStateVersion)",
+                "val initial = runtimeConfigData()",
                 "runtime observation retry/settlement invariant",
             ),
             (
@@ -4849,7 +4893,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "type businessStateFile struct { Last string }\n"
                 "func businessStateFromState(state stateFile) businessStateFile { return businessStateFile{} }\n"
                 "func decode() error { return errors.New(\"runtime history reference is required\") }\n"
-                "func (s *stateStore) writeLockedFrom(before *stateFile) error {\n"
+                "func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRow) error {\n"
                 "  if pure { return s.runtimeHistory.Commit(reference, delta, nextVersion) }\n"
                 "  prepareErr = s.runtimeHistory.PrepareReset(reference, snapshot, nextVersion)\n"
                 "  prepareErr = s.runtimeHistory.Prepare(reference, delta, nextVersion)\n"
@@ -4973,13 +5017,13 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             state.write_text(state_source, encoding="utf-8")
             persistence = appservice / "state_persistence.go"
             persistence_source = (
-                "func (s *stateStore) writeLockedFrom(before *stateFile) error {\n"
+                "func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRow) error {\n"
                 "  if s.coreState != nil {\n"
-                "    return s.writeCoreStateLockedFrom(before)\n"
+                "    return s.writeCoreStateLockedFrom(before, updates)\n"
                 "  }\n"
                 "  return s.backend.Commit(encoded, s.committedSnapshot)\n"
                 "}\n"
-                "func (s *stateStore) writeCoreStateLockedFrom(before *stateFile) error {\n"
+                "func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates []interactionRow) error {\n"
                 "  s.ensureProfileContentBlobsLocked()\n"
                 "  return s.coreState.Commit(\n"
                 "}\n"
@@ -4988,7 +5032,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             persistence.write_text(persistence_source, encoding="utf-8")
             core = appservice / "core_state_sqlite.go"
             core_source = (
-                "const coreStateSQLiteStorageSchema         = 32\n"
+                "const coreStateSQLiteStorageSchema         = 33\n"
                 "type coreBusinessStateFile struct { Last string }\n"
                 "type sqliteCoreStateStore struct {\n"
                 "  history *sqliteRuntimeHistoryStore\n"
@@ -5005,7 +5049,8 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 "func (store *sqliteCoreStateStore) Commit() {\n"
                 "  store.history.beginWrite()\n"
                 "  captureCoreMutationGCHistory(tx, &gcDeletions)\n"
-                "  replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))\n"
+                "  replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions), expectedPayload)\n"
+                "  syncTargetEvidence(tx, previousRows, nextRows, known, &staged.image.inventory)\n"
                 "  tx.Exec(`UPDATE core_business_state`)\n"
                 "  syncCoreMutationJournal()\n"
                 "  applyRuntimeHistoryDelta(tx, historyDelta)\n"
@@ -5019,7 +5064,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             core.write_text(core_source, encoding="utf-8")
             sqlite = appservice / "runtime_history_sqlite.go"
             sqlite_source = (
-                "const runtimeHistoryDatabaseSchemaVersion  = 7\n"
+                "const runtimeHistoryDatabaseSchemaVersion  = 9\n"
                 "const maxCoreStateDatabaseOverheadBytes = 1\n"
                 "const maxCore = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes\n"
                 "// CREATE TABLE IF NOT EXISTS core_state_meta\n"
@@ -5071,7 +5116,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
 
             retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
             retention_test.parent.mkdir(parents=True, exist_ok=True)
-            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 32\n"
+            retention_source = "const val EXPECTED_CORE_STORAGE_SCHEMA = 33\n"
             retention_test.write_text(retention_source, encoding="utf-8")
 
             self.assertEqual([], check_core_state_sqlite_boundary(repository))
@@ -5079,7 +5124,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             mutations = {
                 "stale_android_upgrade_schema": (
                     retention_test,
-                    retention_source.replace("= 32", "= 31"),
+                    retention_source.replace("= 33", "= 32"),
                     "Android retained-upgrade schema expectation must match Core storage schema",
                 ),
                 "missing_android_upgrade_schema": (
@@ -5089,21 +5134,21 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                 ),
                 "previous_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*32", "coreStateSQLiteStorageSchema = 31", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 32",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*33", "coreStateSQLiteStorageSchema = 32", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 33",
                 ),
                 "unreviewed_future_state_schema": (
                     core,
-                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*32", "coreStateSQLiteStorageSchema = 33", core_source, count=1),
-                    "coreStateSQLiteStorageSchema = 32",
+                    re.sub(r"coreStateSQLiteStorageSchema\s*=\s*33", "coreStateSQLiteStorageSchema = 34", core_source, count=1),
+                    "coreStateSQLiteStorageSchema = 33",
                 ),
                 "previous_physical_schema": (
-                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 7", "runtimeHistoryDatabaseSchemaVersion  = 6"),
-                    "runtimeHistoryDatabaseSchemaVersion  = 7",
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 9", "runtimeHistoryDatabaseSchemaVersion  = 8"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 9",
                 ),
                 "future_physical_schema": (
-                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 7", "runtimeHistoryDatabaseSchemaVersion  = 8"),
-                    "runtimeHistoryDatabaseSchemaVersion  = 7",
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 9", "runtimeHistoryDatabaseSchemaVersion  = 10"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 9",
                 ),
                 "legacy_json_authority": (
                     persistence,
@@ -5128,6 +5173,11 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                         "  writeCoreStateMetadata(tx, coreStateMetadataFromState(after, targetVersion))\n"
                         "  writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))\n",
                     ),
+                    "one ordered SQLite transaction",
+                ),
+                "detached_scoped_evidence": (
+                    core,
+                    core_source.replace("  syncTargetEvidence(tx, previousRows, nextRows, known, &staged.image.inventory)\n", ""),
                     "one ordered SQLite transaction",
                 ),
                 "missing_gc_history_capture": (

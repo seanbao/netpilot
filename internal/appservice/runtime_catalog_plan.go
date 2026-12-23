@@ -2,7 +2,6 @@ package appservice
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 
@@ -34,7 +33,7 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 	if err := runtimeTargetClockLocked(store, req.NowUnixMS); err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, static, err := runtimeBindingInputsLocked(store, req.ProfileID, req.NowUnixMS)
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
@@ -42,25 +41,14 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
-	graph, err := routing.BuildPathGraph(config.Profile, runtimeProfileGraphGeneration(config.Profile.ContentSHA256))
+	compiled, err := static.compiled()
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
-	policy, err := runtimeCanonicalPolicy(config.Profile, graph, config.RuntimePolicy, nil)
-	if err != nil {
-		return RuntimeCatalogPlanResult{}, err
-	}
+	graph, policy, policyID, graphID := compiled.graph, compiled.policy, compiled.policyID, compiled.graphID
 	automaticState := runtimeAutomaticRoutingState()
 	automaticRouting := automaticState.GrantsAutomaticRouting()
-	policyID, err := routing.CanonicalPolicySHA256(policy)
-	if err != nil {
-		return RuntimeCatalogPlanResult{}, err
-	}
 	network, err := runtimeRankNetworkContext(config, policyID, req.NetworkContext)
-	if err != nil {
-		return RuntimeCatalogPlanResult{}, err
-	}
-	graphID, err := routing.PathGraphSHA256(graph)
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
@@ -75,7 +63,7 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 	if err := reconcileRuntimePersistentRepairProjectionLocked(ctx, store, routing.RouteColdTemplateContext{Graph: graph, Policy: policy, Catalog: accepted.Catalog, Network: network, NowUnixMS: req.NowUnixMS}, exclusions, accepted); err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
-	config, err = runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+	config, err = runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
 	}
@@ -110,7 +98,7 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 		}); err != nil {
 			return RuntimeCatalogPlanResult{}, err
 		}
-		config, err = runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+		config, err = runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 		if err != nil {
 			return RuntimeCatalogPlanResult{}, err
 		}
@@ -131,7 +119,7 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 		}
 	}
 	if config.StateVersion != store.versionLocked() {
-		config, err = runtimeTargetConfigLocked(store, req.ProfileID, req.NowUnixMS)
+		config, err = runtimeBindingConfigLocked(store, req.ProfileID, req.NowUnixMS)
 		if err != nil {
 			return RuntimeCatalogPlanResult{}, err
 		}
@@ -169,6 +157,12 @@ func (s *Service) buildRuntimeCatalogRoutePlansLocked(ctx context.Context, store
 	}
 	templateContext := routing.RouteColdTemplateContext{Graph: graph, Policy: policy, Catalog: accepted.Catalog,
 		Network: network, LearningScope: *ls, NowUnixMS: req.NowUnixMS}
+	if config.ConfigurationRevision != static.configurationRevision || config.Profile.ContentSHA256 != graph.ProfileIdentity.ContentSHA256 {
+		return RuntimeCatalogPlanResult{}, ErrRuntimeCatalogFence
+	}
+	if err := runtimeCatalogPlanEvidenceLocked(store, config); err != nil {
+		return RuntimeCatalogPlanResult{}, err
+	}
 	health, err := runtimeCatalogPathHealthSnapshot(policy, network, accepted.Catalog.Source, config.MetricSamples, req.NowUnixMS)
 	if err != nil {
 		return RuntimeCatalogPlanResult{}, err
@@ -460,16 +454,16 @@ func runtimeCatalogConstraint(ctx routing.RouteColdTemplateContext, space string
 	return routing.RuleConstraint{}, ErrRuntimeCatalogFence
 }
 
+// The diagnostic rows and the execution snapshot are independently
+// mutable copies, even when the input shared the same backing storage.
 func cloneRuntimeCatalogPlans(value RuntimeCatalogPlanResult) RuntimeCatalogPlanResult {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	var clone RuntimeCatalogPlanResult
-	if err := json.Unmarshal(encoded, &clone); err != nil {
-		panic(err)
-	}
-	return clone
+	value.Catalog = routing.CloneRouteCatalog(value.Catalog)
+	value.BaselineSnapshot = routing.ClonePublishedRoutePlanSnapshot(value.BaselineSnapshot)
+	rows := routing.CloneRouteCatalogExecution(routing.RouteCatalogExecution{
+		Templates: value.Templates, ExcludedBindings: value.ExcludedBindings, TargetPlans: value.TargetPlans,
+	})
+	value.Templates, value.ExcludedBindings, value.TargetPlans = rows.Templates, rows.ExcludedBindings, rows.TargetPlans
+	return value
 }
 
 // Hysteresis may compare only equally scoped target dial evidence. A previous

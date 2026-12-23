@@ -21,6 +21,7 @@ const (
 	defaultTransferMinWindows           = 3
 	closedBulkMinBytes                  = 8 << 20
 	closedBulkMinElapsedNS        int64 = 2_000_000_000
+	closedBulkMaxElapsedNS        int64 = 5_000_000_000
 	defaultTransferMinBytes       int64 = 64 << 10
 	defaultTransferMinElapsedNS   int64 = 3_000_000_000
 	defaultTransferSamplesPerPath       = 3
@@ -101,7 +102,7 @@ func validRuntimeTransferSampleDuration(sample runtimeTransferSample) bool {
 		if sample.DownloadBytes < closedBulkMinBytes || sample.Windows < defaultTransferMinWindows || sample.Windows > 8 {
 			return false
 		}
-		minElapsed, maxElapsed = closedBulkMinElapsedNS, 5_000_000_000
+		minElapsed, maxElapsed = closedBulkMinElapsedNS, closedBulkMaxElapsedNS
 	}
 	return sample.StartedUnixNS > 0 && sample.ObservedUnixNS > sample.StartedUnixNS &&
 		sample.ElapsedNS >= minElapsed && sample.ElapsedNS <= maxElapsed

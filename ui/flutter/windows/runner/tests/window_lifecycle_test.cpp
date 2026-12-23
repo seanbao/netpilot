@@ -214,8 +214,16 @@ bool TestLaunchHandoff() {
   window.accept_handoff = false;
   if (Win32Window::RaiseExisting(expected)) return false;
   window.accept_handoff = true;
-  if (!LaunchHandoffArguments({R"(\\\\host.invalid\share\external.yaml)", "file://host.invalid/x.yml"}, true).empty())
-    return false;
+  for (const bool relative : {false, true}) {
+    if (!LaunchHandoffArguments({R"(\\host.invalid\share\external.yaml)",
+                                 R"(\\\\host.invalid\share\external.yaml)",
+                                 R"(//host.invalid/share/other.yml)",
+                                 R"(/\host.invalid/share/mixed.yaml)",
+                                 R"(\\?\UNC\host.invalid\share\external.yaml)",
+                                 "file://host.invalid/x.yml"},
+                                relative).empty())
+      return false;
+  }
   for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
     const std::wstring drive = std::wstring(1, letter) + L":\\";
     const UINT type = GetDriveTypeW(drive.c_str());

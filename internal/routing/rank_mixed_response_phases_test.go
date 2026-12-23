@@ -14,6 +14,9 @@ func mixedPhaseHealth(early, full, count uint32) PathHealth {
 	return h
 }
 
+// Exact latency scores use a fixed relative penalty. Adding a remote
+// outlier can no longer stretch the interval of the measured pair.
+// The clocks, subset ordering and all non-latency features stay fixed.
 func TestMixedPhaseFeaturesKeepCommonClockPositions(t *testing.T) {
 	paths := []BoundPathRef{{Type: PathTypeNode, Name: "first", GraphGeneration: 1}, {Type: PathTypeNode, Name: "second", GraphGeneration: 1}, {Type: PathTypeNode, Name: "third", GraphGeneration: 1}, {Type: PathTypeNode, Name: "unmeasured", GraphGeneration: 1}}
 	for _, tc := range []struct {
@@ -21,12 +24,12 @@ func TestMixedPhaseFeaturesKeepCommonClockPositions(t *testing.T) {
 		early, late, counts []uint32
 		want                []uint16
 	}{
-		{"three-real-leaves", []uint32{281, 449, 605, 0}, []uint32{0, 917, 1166, 0}, []uint32{0, 5, 3, 0}, []uint16{10000, 3013, 0, 5000}},
-		{"reversed-complete-subset", []uint32{20, 50, 90, 0}, []uint32{190, 0, 110, 0}, []uint32{3, 0, 4, 0}, []uint16{0, 3571, 10000, 5000}},
-		{"equal-complete-keeps-early-order", []uint32{20, 50, 90, 0}, []uint32{190, 0, 190, 0}, []uint32{3, 0, 4, 0}, []uint16{10000, 3571, 0, 5000}},
-		{"all-comparable-use-real-later-scale", []uint32{20, 50, 90, 0}, []uint32{190, 150, 110, 0}, []uint32{4, 3, 4, 0}, []uint16{1578, 4666, 10000, 5000}},
+		{"three-real-leaves", []uint32{281, 449, 605, 0}, []uint32{0, 917, 1166, 0}, []uint32{0, 5, 3, 0}, []uint16{10000, 1488, 449, 5000}},
+		{"reversed-complete-subset", []uint32{20, 50, 90, 0}, []uint32{190, 0, 110, 0}, []uint32{3, 0, 4, 0}, []uint16{309, 1479, 10000, 5000}},
+		{"equal-complete-keeps-early-order", []uint32{20, 50, 90, 0}, []uint32{190, 0, 190, 0}, []uint32{3, 0, 4, 0}, []uint16{10000, 1479, 309, 5000}},
+		{"all-comparable-use-real-later-scale", []uint32{20, 50, 90, 0}, []uint32{190, 150, 110, 0}, []uint32{4, 3, 4, 0}, []uint16{1056, 3209, 10000, 5000}},
 		{"all-later-equal", []uint32{20, 50, 90, 0}, []uint32{190, 190, 190, 0}, []uint32{4, 3, 4, 0}, []uint16{10000, 10000, 10000, 5000}},
-		{"low-count-insufficient", []uint32{20, 50, 90, 0}, []uint32{190, 0, 110, 0}, []uint32{3, 0, 2, 0}, []uint16{10000, 3571, 0, 5000}},
+		{"low-count-insufficient", []uint32{20, 50, 90, 0}, []uint32{190, 0, 110, 0}, []uint32{3, 0, 2, 0}, []uint16{10000, 1479, 309, 5000}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cur := map[pathIdentity]PathHealth{}
@@ -205,6 +208,11 @@ func TestResponseWaitingScaleAndSwitchHysteresis(t *testing.T) {
 	}{
 		{"one-ms", "latency_first", 2, 1, 0, false, false},
 		{"near-first-byte", "latency_first", 41, 40, 0, false, false},
+		{"near-very-fast", "balanced", 36, 35, 110000, false, false},
+		{"consistent-lead", "balanced", 215, 155, 0, false, true},
+		{"same-lead-slow-third", "balanced", 215, 155, 480, false, true},
+		{"same-lead-outlier", "balanced", 215, 155, 30000, true, true},
+		{"stability-cost-still-applies", "sticky", 215, 155, 480, false, false},
 		{"near-complete", "latency_first", 122, 121, 0, true, false},
 		{"twice-as-fast", "balanced", 60, 30, 0, false, true},
 		{"twice-as-fast-complete", "balanced", 240, 120, 0, true, true},

@@ -1164,6 +1164,224 @@ func (RuntimeRouteChangeReason) EnumDescriptor() ([]byte, []int) {
 	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{20}
 }
 
+// Display-only evidence about the actor returned for one connection. A
+// candidate is not a dial. Only TLS_RACE implies overlapping handshakes.
+type RuntimeRouteSelectionBasis int32
+
+const (
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED   RuntimeRouteSelectionBasis = 0
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_SCOPED        RuntimeRouteSelectionBasis = 1
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL      RuntimeRouteSelectionBasis = 2
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE RuntimeRouteSelectionBasis = 3
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_RANKED        RuntimeRouteSelectionBasis = 4
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_STABLE        RuntimeRouteSelectionBasis = 5
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE      RuntimeRouteSelectionBasis = 6
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK      RuntimeRouteSelectionBasis = 7
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION   RuntimeRouteSelectionBasis = 8
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER      RuntimeRouteSelectionBasis = 9
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_FIXED         RuntimeRouteSelectionBasis = 10
+	// Download sampling, trial completion and comparison retention are
+	// distinct from score hysteresis. None implies a race on this connection.
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING        RuntimeRouteSelectionBasis = 11
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED       RuntimeRouteSelectionBasis = 12
+	RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED RuntimeRouteSelectionBasis = 13
+)
+
+// Enum value maps for RuntimeRouteSelectionBasis.
+var (
+	RuntimeRouteSelectionBasis_name = map[int32]string{
+		0:  "RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED",
+		1:  "RUNTIME_ROUTE_SELECTION_BASIS_SCOPED",
+		2:  "RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL",
+		3:  "RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE",
+		4:  "RUNTIME_ROUTE_SELECTION_BASIS_RANKED",
+		5:  "RUNTIME_ROUTE_SELECTION_BASIS_STABLE",
+		6:  "RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE",
+		7:  "RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK",
+		8:  "RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION",
+		9:  "RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER",
+		10: "RUNTIME_ROUTE_SELECTION_BASIS_FIXED",
+		11: "RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING",
+		12: "RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED",
+		13: "RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED",
+	}
+	RuntimeRouteSelectionBasis_value = map[string]int32{
+		"RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED":       0,
+		"RUNTIME_ROUTE_SELECTION_BASIS_SCOPED":            1,
+		"RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL":          2,
+		"RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE":     3,
+		"RUNTIME_ROUTE_SELECTION_BASIS_RANKED":            4,
+		"RUNTIME_ROUTE_SELECTION_BASIS_STABLE":            5,
+		"RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE":          6,
+		"RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK":          7,
+		"RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION":       8,
+		"RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER":          9,
+		"RUNTIME_ROUTE_SELECTION_BASIS_FIXED":             10,
+		"RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING":        11,
+		"RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED":       12,
+		"RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED": 13,
+	}
+)
+
+func (x RuntimeRouteSelectionBasis) Enum() *RuntimeRouteSelectionBasis {
+	p := new(RuntimeRouteSelectionBasis)
+	*p = x
+	return p
+}
+
+func (x RuntimeRouteSelectionBasis) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeRouteSelectionBasis) Descriptor() protoreflect.EnumDescriptor {
+	return file_netpilot_v1_read_models_proto_enumTypes[21].Descriptor()
+}
+
+func (RuntimeRouteSelectionBasis) Type() protoreflect.EnumType {
+	return &file_netpilot_v1_read_models_proto_enumTypes[21]
+}
+
+func (x RuntimeRouteSelectionBasis) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeRouteSelectionBasis.Descriptor instead.
+func (RuntimeRouteSelectionBasis) EnumDescriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{21}
+}
+
+// A closed, display-only description of the decision on the winning socket.
+// Absence (including older senders) never implies a comparison or a win.
+// No name, rule, key, time of day, peer address or raw native error is valid.
+type RuntimeSelectionDetail int32
+
+const (
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_UNSPECIFIED     RuntimeSelectionDetail = 0
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_COLD            RuntimeSelectionDetail = 1
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_LEARNING        RuntimeSelectionDetail = 2
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_WAITING         RuntimeSelectionDetail = 3
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_COOLDOWN        RuntimeSelectionDetail = 4
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_BUDGET          RuntimeSelectionDetail = 5
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_WINDOW          RuntimeSelectionDetail = 6
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_OPENING         RuntimeSelectionDetail = 7
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_DISCOVERY       RuntimeSelectionDetail = 8
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_CONFIRMATION    RuntimeSelectionDetail = 9
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_RECHECK         RuntimeSelectionDetail = 10
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_RECENT          RuntimeSelectionDetail = 11
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_HISTORY         RuntimeSelectionDetail = 12
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_SERVICE         RuntimeSelectionDetail = 13
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_STALLED         RuntimeSelectionDetail = 14
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_BULK            RuntimeSelectionDetail = 15
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_DATAGRAM        RuntimeSelectionDetail = 16
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_QUIC_TRIAL      RuntimeSelectionDetail = 17
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY   RuntimeSelectionDetail = 18
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON RuntimeSelectionDetail = 19
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_EARLY_REVIEW    RuntimeSelectionDetail = 20
+	// A paced measurement leaves the ordinary decision in place. No claim
+	// about the relative performance of an untested exit is implied.
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_BATCH_WAIT      RuntimeSelectionDetail = 21
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_COST_GUARD      RuntimeSelectionDetail = 22
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_SHORT_PAIR      RuntimeSelectionDetail = 23
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_INTERACTIVE     RuntimeSelectionDetail = 24
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_SEGMENTS        RuntimeSelectionDetail = 25
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED  RuntimeSelectionDetail = 26
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED RuntimeSelectionDetail = 27
+	RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT RuntimeSelectionDetail = 28
+)
+
+// Enum value maps for RuntimeSelectionDetail.
+var (
+	RuntimeSelectionDetail_name = map[int32]string{
+		0:  "RUNTIME_SELECTION_DETAIL_UNSPECIFIED",
+		1:  "RUNTIME_SELECTION_DETAIL_COLD",
+		2:  "RUNTIME_SELECTION_DETAIL_LEARNING",
+		3:  "RUNTIME_SELECTION_DETAIL_WAITING",
+		4:  "RUNTIME_SELECTION_DETAIL_COOLDOWN",
+		5:  "RUNTIME_SELECTION_DETAIL_BUDGET",
+		6:  "RUNTIME_SELECTION_DETAIL_WINDOW",
+		7:  "RUNTIME_SELECTION_DETAIL_OPENING",
+		8:  "RUNTIME_SELECTION_DETAIL_DISCOVERY",
+		9:  "RUNTIME_SELECTION_DETAIL_CONFIRMATION",
+		10: "RUNTIME_SELECTION_DETAIL_RECHECK",
+		11: "RUNTIME_SELECTION_DETAIL_RECENT",
+		12: "RUNTIME_SELECTION_DETAIL_HISTORY",
+		13: "RUNTIME_SELECTION_DETAIL_SERVICE",
+		14: "RUNTIME_SELECTION_DETAIL_STALLED",
+		15: "RUNTIME_SELECTION_DETAIL_BULK",
+		16: "RUNTIME_SELECTION_DETAIL_DATAGRAM",
+		17: "RUNTIME_SELECTION_DETAIL_QUIC_TRIAL",
+		18: "RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY",
+		19: "RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON",
+		20: "RUNTIME_SELECTION_DETAIL_EARLY_REVIEW",
+		21: "RUNTIME_SELECTION_DETAIL_BATCH_WAIT",
+		22: "RUNTIME_SELECTION_DETAIL_COST_GUARD",
+		23: "RUNTIME_SELECTION_DETAIL_SHORT_PAIR",
+		24: "RUNTIME_SELECTION_DETAIL_INTERACTIVE",
+		25: "RUNTIME_SELECTION_DETAIL_SEGMENTS",
+		26: "RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED",
+		27: "RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED",
+		28: "RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT",
+	}
+	RuntimeSelectionDetail_value = map[string]int32{
+		"RUNTIME_SELECTION_DETAIL_UNSPECIFIED":     0,
+		"RUNTIME_SELECTION_DETAIL_COLD":            1,
+		"RUNTIME_SELECTION_DETAIL_LEARNING":        2,
+		"RUNTIME_SELECTION_DETAIL_WAITING":         3,
+		"RUNTIME_SELECTION_DETAIL_COOLDOWN":        4,
+		"RUNTIME_SELECTION_DETAIL_BUDGET":          5,
+		"RUNTIME_SELECTION_DETAIL_WINDOW":          6,
+		"RUNTIME_SELECTION_DETAIL_OPENING":         7,
+		"RUNTIME_SELECTION_DETAIL_DISCOVERY":       8,
+		"RUNTIME_SELECTION_DETAIL_CONFIRMATION":    9,
+		"RUNTIME_SELECTION_DETAIL_RECHECK":         10,
+		"RUNTIME_SELECTION_DETAIL_RECENT":          11,
+		"RUNTIME_SELECTION_DETAIL_HISTORY":         12,
+		"RUNTIME_SELECTION_DETAIL_SERVICE":         13,
+		"RUNTIME_SELECTION_DETAIL_STALLED":         14,
+		"RUNTIME_SELECTION_DETAIL_BULK":            15,
+		"RUNTIME_SELECTION_DETAIL_DATAGRAM":        16,
+		"RUNTIME_SELECTION_DETAIL_QUIC_TRIAL":      17,
+		"RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY":   18,
+		"RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON": 19,
+		"RUNTIME_SELECTION_DETAIL_EARLY_REVIEW":    20,
+		"RUNTIME_SELECTION_DETAIL_BATCH_WAIT":      21,
+		"RUNTIME_SELECTION_DETAIL_COST_GUARD":      22,
+		"RUNTIME_SELECTION_DETAIL_SHORT_PAIR":      23,
+		"RUNTIME_SELECTION_DETAIL_INTERACTIVE":     24,
+		"RUNTIME_SELECTION_DETAIL_SEGMENTS":        25,
+		"RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED":  26,
+		"RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED": 27,
+		"RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT": 28,
+	}
+)
+
+func (x RuntimeSelectionDetail) Enum() *RuntimeSelectionDetail {
+	p := new(RuntimeSelectionDetail)
+	*p = x
+	return p
+}
+
+func (x RuntimeSelectionDetail) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeSelectionDetail) Descriptor() protoreflect.EnumDescriptor {
+	return file_netpilot_v1_read_models_proto_enumTypes[22].Descriptor()
+}
+
+func (RuntimeSelectionDetail) Type() protoreflect.EnumType {
+	return &file_netpilot_v1_read_models_proto_enumTypes[22]
+}
+
+func (x RuntimeSelectionDetail) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeSelectionDetail.Descriptor instead.
+func (RuntimeSelectionDetail) EnumDescriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{22}
+}
+
 type FlowAttemptSource int32
 
 const (
@@ -1203,11 +1421,11 @@ func (x FlowAttemptSource) String() string {
 }
 
 func (FlowAttemptSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[21].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[23].Descriptor()
 }
 
 func (FlowAttemptSource) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[21]
+	return &file_netpilot_v1_read_models_proto_enumTypes[23]
 }
 
 func (x FlowAttemptSource) Number() protoreflect.EnumNumber {
@@ -1216,7 +1434,7 @@ func (x FlowAttemptSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FlowAttemptSource.Descriptor instead.
 func (FlowAttemptSource) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{21}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{23}
 }
 
 type TunnelArtifactTarget int32
@@ -1253,11 +1471,11 @@ func (x TunnelArtifactTarget) String() string {
 }
 
 func (TunnelArtifactTarget) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[22].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[24].Descriptor()
 }
 
 func (TunnelArtifactTarget) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[22]
+	return &file_netpilot_v1_read_models_proto_enumTypes[24]
 }
 
 func (x TunnelArtifactTarget) Number() protoreflect.EnumNumber {
@@ -1266,7 +1484,7 @@ func (x TunnelArtifactTarget) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactTarget.Descriptor instead.
 func (TunnelArtifactTarget) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{22}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{24}
 }
 
 // TunnelArtifactTunExecutionMode identifies the owner of the platform TUN and
@@ -1304,11 +1522,11 @@ func (x TunnelArtifactTunExecutionMode) String() string {
 }
 
 func (TunnelArtifactTunExecutionMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[23].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[25].Descriptor()
 }
 
 func (TunnelArtifactTunExecutionMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[23]
+	return &file_netpilot_v1_read_models_proto_enumTypes[25]
 }
 
 func (x TunnelArtifactTunExecutionMode) Number() protoreflect.EnumNumber {
@@ -1317,7 +1535,7 @@ func (x TunnelArtifactTunExecutionMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactTunExecutionMode.Descriptor instead.
 func (TunnelArtifactTunExecutionMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{23}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{25}
 }
 
 // RuntimeMonitorConnectionState exposes the monitor's process-local lifecycle
@@ -1364,11 +1582,11 @@ func (x RuntimeMonitorConnectionState) String() string {
 }
 
 func (RuntimeMonitorConnectionState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[24].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[26].Descriptor()
 }
 
 func (RuntimeMonitorConnectionState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[24]
+	return &file_netpilot_v1_read_models_proto_enumTypes[26]
 }
 
 func (x RuntimeMonitorConnectionState) Number() protoreflect.EnumNumber {
@@ -1377,7 +1595,7 @@ func (x RuntimeMonitorConnectionState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeMonitorConnectionState.Descriptor instead.
 func (RuntimeMonitorConnectionState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{24}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{26}
 }
 
 // TunnelArtifactApplyState describes the Host-owned stage after a Core state
@@ -1421,11 +1639,11 @@ func (x TunnelArtifactApplyState) String() string {
 }
 
 func (TunnelArtifactApplyState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[25].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[27].Descriptor()
 }
 
 func (TunnelArtifactApplyState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[25]
+	return &file_netpilot_v1_read_models_proto_enumTypes[27]
 }
 
 func (x TunnelArtifactApplyState) Number() protoreflect.EnumNumber {
@@ -1434,7 +1652,7 @@ func (x TunnelArtifactApplyState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelArtifactApplyState.Descriptor instead.
 func (TunnelArtifactApplyState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{25}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{27}
 }
 
 // RuntimeEvidenceProducerKind identifies the exact Host producer generation.
@@ -1478,11 +1696,11 @@ func (x RuntimeEvidenceProducerKind) String() string {
 }
 
 func (RuntimeEvidenceProducerKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[26].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[28].Descriptor()
 }
 
 func (RuntimeEvidenceProducerKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[26]
+	return &file_netpilot_v1_read_models_proto_enumTypes[28]
 }
 
 func (x RuntimeEvidenceProducerKind) Number() protoreflect.EnumNumber {
@@ -1491,7 +1709,7 @@ func (x RuntimeEvidenceProducerKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeEvidenceProducerKind.Descriptor instead.
 func (RuntimeEvidenceProducerKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{26}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{28}
 }
 
 type TunnelTransitionPhase int32
@@ -1539,11 +1757,11 @@ func (x TunnelTransitionPhase) String() string {
 }
 
 func (TunnelTransitionPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[27].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[29].Descriptor()
 }
 
 func (TunnelTransitionPhase) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[27]
+	return &file_netpilot_v1_read_models_proto_enumTypes[29]
 }
 
 func (x TunnelTransitionPhase) Number() protoreflect.EnumNumber {
@@ -1552,7 +1770,7 @@ func (x TunnelTransitionPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelTransitionPhase.Descriptor instead.
 func (TunnelTransitionPhase) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{27}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{29}
 }
 
 type TunnelRuntimeEventKind int32
@@ -1615,11 +1833,11 @@ func (x TunnelRuntimeEventKind) String() string {
 }
 
 func (TunnelRuntimeEventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[28].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[30].Descriptor()
 }
 
 func (TunnelRuntimeEventKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[28]
+	return &file_netpilot_v1_read_models_proto_enumTypes[30]
 }
 
 func (x TunnelRuntimeEventKind) Number() protoreflect.EnumNumber {
@@ -1628,7 +1846,7 @@ func (x TunnelRuntimeEventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelRuntimeEventKind.Descriptor instead.
 func (TunnelRuntimeEventKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{28}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{30}
 }
 
 // UiTelemetryOwnerState describes the bounded Host lane that persists UI
@@ -1670,11 +1888,11 @@ func (x UiTelemetryOwnerState) String() string {
 }
 
 func (UiTelemetryOwnerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[29].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[31].Descriptor()
 }
 
 func (UiTelemetryOwnerState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[29]
+	return &file_netpilot_v1_read_models_proto_enumTypes[31]
 }
 
 func (x UiTelemetryOwnerState) Number() protoreflect.EnumNumber {
@@ -1683,7 +1901,7 @@ func (x UiTelemetryOwnerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryOwnerState.Descriptor instead.
 func (UiTelemetryOwnerState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{29}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{31}
 }
 
 type UiTelemetryTerminalKind int32
@@ -1752,11 +1970,11 @@ func (x UiTelemetryTerminalKind) String() string {
 }
 
 func (UiTelemetryTerminalKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[30].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[32].Descriptor()
 }
 
 func (UiTelemetryTerminalKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[30]
+	return &file_netpilot_v1_read_models_proto_enumTypes[32]
 }
 
 func (x UiTelemetryTerminalKind) Number() protoreflect.EnumNumber {
@@ -1765,7 +1983,7 @@ func (x UiTelemetryTerminalKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryTerminalKind.Descriptor instead.
 func (UiTelemetryTerminalKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{30}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{32}
 }
 
 type AndroidBatteryOptimizationState int32
@@ -1804,11 +2022,11 @@ func (x AndroidBatteryOptimizationState) String() string {
 }
 
 func (AndroidBatteryOptimizationState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[31].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[33].Descriptor()
 }
 
 func (AndroidBatteryOptimizationState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[31]
+	return &file_netpilot_v1_read_models_proto_enumTypes[33]
 }
 
 func (x AndroidBatteryOptimizationState) Number() protoreflect.EnumNumber {
@@ -1817,7 +2035,7 @@ func (x AndroidBatteryOptimizationState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AndroidBatteryOptimizationState.Descriptor instead.
 func (AndroidBatteryOptimizationState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{31}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{33}
 }
 
 type HostDiagnosticSection int32
@@ -1856,11 +2074,11 @@ func (x HostDiagnosticSection) String() string {
 }
 
 func (HostDiagnosticSection) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[32].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[34].Descriptor()
 }
 
 func (HostDiagnosticSection) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[32]
+	return &file_netpilot_v1_read_models_proto_enumTypes[34]
 }
 
 func (x HostDiagnosticSection) Number() protoreflect.EnumNumber {
@@ -1869,7 +2087,7 @@ func (x HostDiagnosticSection) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostDiagnosticSection.Descriptor instead.
 func (HostDiagnosticSection) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{32}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{34}
 }
 
 type ExperienceMode int32
@@ -1905,11 +2123,11 @@ func (x ExperienceMode) String() string {
 }
 
 func (ExperienceMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[33].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[35].Descriptor()
 }
 
 func (ExperienceMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[33]
+	return &file_netpilot_v1_read_models_proto_enumTypes[35]
 }
 
 func (x ExperienceMode) Number() protoreflect.EnumNumber {
@@ -1918,7 +2136,7 @@ func (x ExperienceMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ExperienceMode.Descriptor instead.
 func (ExperienceMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{33}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{35}
 }
 
 // HostCommandReceipt uses MutationRef only as a durable idempotency identity.
@@ -1963,11 +2181,11 @@ func (x HostCommandPhase) String() string {
 }
 
 func (HostCommandPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[34].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[36].Descriptor()
 }
 
 func (HostCommandPhase) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[34]
+	return &file_netpilot_v1_read_models_proto_enumTypes[36]
 }
 
 func (x HostCommandPhase) Number() protoreflect.EnumNumber {
@@ -1976,7 +2194,7 @@ func (x HostCommandPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HostCommandPhase.Descriptor instead.
 func (HostCommandPhase) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{34}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{36}
 }
 
 type TunnelStopReason int32
@@ -2015,11 +2233,11 @@ func (x TunnelStopReason) String() string {
 }
 
 func (TunnelStopReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[35].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[37].Descriptor()
 }
 
 func (TunnelStopReason) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[35]
+	return &file_netpilot_v1_read_models_proto_enumTypes[37]
 }
 
 func (x TunnelStopReason) Number() protoreflect.EnumNumber {
@@ -2028,7 +2246,7 @@ func (x TunnelStopReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use TunnelStopReason.Descriptor instead.
 func (TunnelStopReason) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{35}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{37}
 }
 
 // UiLifecycleState is the closed Flutter application lifecycle vocabulary.
@@ -2076,11 +2294,11 @@ func (x UiLifecycleState) String() string {
 }
 
 func (UiLifecycleState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[36].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[38].Descriptor()
 }
 
 func (UiLifecycleState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[36]
+	return &file_netpilot_v1_read_models_proto_enumTypes[38]
 }
 
 func (x UiLifecycleState) Number() protoreflect.EnumNumber {
@@ -2089,7 +2307,7 @@ func (x UiLifecycleState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiLifecycleState.Descriptor instead.
 func (UiLifecycleState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{36}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{38}
 }
 
 type UiPointerEventKind int32
@@ -2128,11 +2346,11 @@ func (x UiPointerEventKind) String() string {
 }
 
 func (UiPointerEventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[37].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[39].Descriptor()
 }
 
 func (UiPointerEventKind) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[37]
+	return &file_netpilot_v1_read_models_proto_enumTypes[39]
 }
 
 func (x UiPointerEventKind) Number() protoreflect.EnumNumber {
@@ -2141,7 +2359,7 @@ func (x UiPointerEventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiPointerEventKind.Descriptor instead.
 func (UiPointerEventKind) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{37}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{39}
 }
 
 type UiTelemetryDisposition int32
@@ -2192,11 +2410,11 @@ func (x UiTelemetryDisposition) String() string {
 }
 
 func (UiTelemetryDisposition) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[38].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[40].Descriptor()
 }
 
 func (UiTelemetryDisposition) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[38]
+	return &file_netpilot_v1_read_models_proto_enumTypes[40]
 }
 
 func (x UiTelemetryDisposition) Number() protoreflect.EnumNumber {
@@ -2205,7 +2423,7 @@ func (x UiTelemetryDisposition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use UiTelemetryDisposition.Descriptor instead.
 func (UiTelemetryDisposition) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{38}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{40}
 }
 
 type PathProbeSource int32
@@ -2253,11 +2471,11 @@ func (x PathProbeSource) String() string {
 }
 
 func (PathProbeSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[39].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[41].Descriptor()
 }
 
 func (PathProbeSource) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[39]
+	return &file_netpilot_v1_read_models_proto_enumTypes[41]
 }
 
 func (x PathProbeSource) Number() protoreflect.EnumNumber {
@@ -2266,7 +2484,7 @@ func (x PathProbeSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PathProbeSource.Descriptor instead.
 func (PathProbeSource) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{39}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{41}
 }
 
 type PathProbeSampleMode int32
@@ -2302,11 +2520,11 @@ func (x PathProbeSampleMode) String() string {
 }
 
 func (PathProbeSampleMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[40].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[42].Descriptor()
 }
 
 func (PathProbeSampleMode) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[40]
+	return &file_netpilot_v1_read_models_proto_enumTypes[42]
 }
 
 func (x PathProbeSampleMode) Number() protoreflect.EnumNumber {
@@ -2315,7 +2533,7 @@ func (x PathProbeSampleMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PathProbeSampleMode.Descriptor instead.
 func (PathProbeSampleMode) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{40}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{42}
 }
 
 type ActivityRequestState int32
@@ -2360,11 +2578,11 @@ func (x ActivityRequestState) String() string {
 }
 
 func (ActivityRequestState) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[41].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[43].Descriptor()
 }
 
 func (ActivityRequestState) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[41]
+	return &file_netpilot_v1_read_models_proto_enumTypes[43]
 }
 
 func (x ActivityRequestState) Number() protoreflect.EnumNumber {
@@ -2373,7 +2591,7 @@ func (x ActivityRequestState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ActivityRequestState.Descriptor instead.
 func (ActivityRequestState) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{41}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{43}
 }
 
 type SettingsDestination int32
@@ -2412,11 +2630,11 @@ func (x SettingsDestination) String() string {
 }
 
 func (SettingsDestination) Descriptor() protoreflect.EnumDescriptor {
-	return file_netpilot_v1_read_models_proto_enumTypes[42].Descriptor()
+	return file_netpilot_v1_read_models_proto_enumTypes[44].Descriptor()
 }
 
 func (SettingsDestination) Type() protoreflect.EnumType {
-	return &file_netpilot_v1_read_models_proto_enumTypes[42]
+	return &file_netpilot_v1_read_models_proto_enumTypes[44]
 }
 
 func (x SettingsDestination) Number() protoreflect.EnumNumber {
@@ -2425,7 +2643,85 @@ func (x SettingsDestination) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SettingsDestination.Descriptor instead.
 func (SettingsDestination) EnumDescriptor() ([]byte, []int) {
-	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{42}
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{44}
+}
+
+// No host, extension, application identity, payload or free-form error.
+// Never supplies route authority or a speed measurement.
+type RuntimeTLSRaceSkip int32
+
+const (
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_UNSPECIFIED       RuntimeTLSRaceSkip = 0
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_DISABLED          RuntimeTLSRaceSkip = 1
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_NO_STANDBY        RuntimeTLSRaceSkip = 2
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN       RuntimeTLSRaceSkip = 3
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE   RuntimeTLSRaceSkip = 4
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD     RuntimeTLSRaceSkip = 5
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH  RuntimeTLSRaceSkip = 6
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_NON_TLS           RuntimeTLSRaceSkip = 7
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_INCOMPLETE        RuntimeTLSRaceSkip = 8
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO RuntimeTLSRaceSkip = 9
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_TRAILING_DATA     RuntimeTLSRaceSkip = 10
+	RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_PRIMARY_READY     RuntimeTLSRaceSkip = 11
+)
+
+// Enum value maps for RuntimeTLSRaceSkip.
+var (
+	RuntimeTLSRaceSkip_name = map[int32]string{
+		0:  "RUNTIME_TLS_RACE_SKIP_UNSPECIFIED",
+		1:  "RUNTIME_TLS_RACE_SKIP_DISABLED",
+		2:  "RUNTIME_TLS_RACE_SKIP_NO_STANDBY",
+		3:  "RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN",
+		4:  "RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE",
+		5:  "RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD",
+		6:  "RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH",
+		7:  "RUNTIME_TLS_RACE_SKIP_NON_TLS",
+		8:  "RUNTIME_TLS_RACE_SKIP_INCOMPLETE",
+		9:  "RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO",
+		10: "RUNTIME_TLS_RACE_SKIP_TRAILING_DATA",
+		11: "RUNTIME_TLS_RACE_SKIP_PRIMARY_READY",
+	}
+	RuntimeTLSRaceSkip_value = map[string]int32{
+		"RUNTIME_TLS_RACE_SKIP_UNSPECIFIED":       0,
+		"RUNTIME_TLS_RACE_SKIP_DISABLED":          1,
+		"RUNTIME_TLS_RACE_SKIP_NO_STANDBY":        2,
+		"RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN":       3,
+		"RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE":   4,
+		"RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD":     5,
+		"RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH":  6,
+		"RUNTIME_TLS_RACE_SKIP_NON_TLS":           7,
+		"RUNTIME_TLS_RACE_SKIP_INCOMPLETE":        8,
+		"RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO": 9,
+		"RUNTIME_TLS_RACE_SKIP_TRAILING_DATA":     10,
+		"RUNTIME_TLS_RACE_SKIP_PRIMARY_READY":     11,
+	}
+)
+
+func (x RuntimeTLSRaceSkip) Enum() *RuntimeTLSRaceSkip {
+	p := new(RuntimeTLSRaceSkip)
+	*p = x
+	return p
+}
+
+func (x RuntimeTLSRaceSkip) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeTLSRaceSkip) Descriptor() protoreflect.EnumDescriptor {
+	return file_netpilot_v1_read_models_proto_enumTypes[45].Descriptor()
+}
+
+func (RuntimeTLSRaceSkip) Type() protoreflect.EnumType {
+	return &file_netpilot_v1_read_models_proto_enumTypes[45]
+}
+
+func (x RuntimeTLSRaceSkip) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeTLSRaceSkip.Descriptor instead.
+func (RuntimeTLSRaceSkip) EnumDescriptor() ([]byte, []int) {
+	return file_netpilot_v1_read_models_proto_rawDescGZIP(), []int{45}
 }
 
 type CompileSummary struct {
@@ -8286,9 +8582,27 @@ type RuntimeRouteDecision struct {
 	Reason          RuntimeRouteChangeReason `protobuf:"varint,3,opt,name=reason,proto3,enum=netpilot.v1.RuntimeRouteChangeReason" json:"reason,omitempty"`
 	// Identifies the permission used by this recorded connection. A fresh
 	// permission read and the normal revoke CAS are required before any edit.
-	GrantSha256   string `protobuf:"bytes,4,opt,name=grant_sha256,json=grantSha256,proto3" json:"grant_sha256,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	GrantSha256 string `protobuf:"bytes,4,opt,name=grant_sha256,json=grantSha256,proto3" json:"grant_sha256,omitempty"`
+	// These fields never authorize a dial or contribute to learning. Zero
+	// candidates means there is no record of the set on this connection.
+	SelectionBasis  RuntimeRouteSelectionBasis `protobuf:"varint,5,opt,name=selection_basis,json=selectionBasis,proto3,enum=netpilot.v1.RuntimeRouteSelectionBasis" json:"selection_basis,omitempty"`
+	CandidateCount  uint32                     `protobuf:"varint,6,opt,name=candidate_count,json=candidateCount,proto3" json:"candidate_count,omitempty"`
+	DirectCandidate bool                       `protobuf:"varint,7,opt,name=direct_candidate,json=directCandidate,proto3" json:"direct_candidate,omitempty"`
+	DirectRaced     bool                       `protobuf:"varint,8,opt,name=direct_raced,json=directRaced,proto3" json:"direct_raced,omitempty"`
+	// Winner only. Zero means no timing. No result for the losing path is implied.
+	ServerHelloUs uint64 `protobuf:"varint,9,opt,name=server_hello_us,json=serverHelloUs,proto3" json:"server_hello_us,omitempty"`
+	// 4 or 6 only if DIRECT was qualified but filtered by the network
+	// available to this selection. Zero gives no address-family explanation.
+	DirectMissingIpVersion uint32 `protobuf:"varint,10,opt,name=direct_missing_ip_version,json=directMissingIpVersion,proto3" json:"direct_missing_ip_version,omitempty"`
+	// Optional diagnostic from the selection or handshake on this TCP flow.
+	// Absence cannot establish why the candidate paths did not overlap.
+	TlsRaceSkip     RuntimeTLSRaceSkip     `protobuf:"varint,11,opt,name=tls_race_skip,json=tlsRaceSkip,proto3,enum=netpilot.v1.RuntimeTLSRaceSkip" json:"tls_race_skip,omitempty"`
+	SelectionDetail RuntimeSelectionDetail `protobuf:"varint,12,opt,name=selection_detail,json=selectionDetail,proto3,enum=netpilot.v1.RuntimeSelectionDetail" json:"selection_detail,omitempty"`
+	// Lower bound across the earlier independent short exchanges, in ms.
+	// Never a prediction, live saving, or route authorization. Zero = absent.
+	PriorDeliveryGapMs uint32 `protobuf:"varint,13,opt,name=prior_delivery_gap_ms,json=priorDeliveryGapMs,proto3" json:"prior_delivery_gap_ms,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RuntimeRouteDecision) Reset() {
@@ -8347,6 +8661,69 @@ func (x *RuntimeRouteDecision) GetGrantSha256() string {
 		return x.GrantSha256
 	}
 	return ""
+}
+
+func (x *RuntimeRouteDecision) GetSelectionBasis() RuntimeRouteSelectionBasis {
+	if x != nil {
+		return x.SelectionBasis
+	}
+	return RuntimeRouteSelectionBasis_RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED
+}
+
+func (x *RuntimeRouteDecision) GetCandidateCount() uint32 {
+	if x != nil {
+		return x.CandidateCount
+	}
+	return 0
+}
+
+func (x *RuntimeRouteDecision) GetDirectCandidate() bool {
+	if x != nil {
+		return x.DirectCandidate
+	}
+	return false
+}
+
+func (x *RuntimeRouteDecision) GetDirectRaced() bool {
+	if x != nil {
+		return x.DirectRaced
+	}
+	return false
+}
+
+func (x *RuntimeRouteDecision) GetServerHelloUs() uint64 {
+	if x != nil {
+		return x.ServerHelloUs
+	}
+	return 0
+}
+
+func (x *RuntimeRouteDecision) GetDirectMissingIpVersion() uint32 {
+	if x != nil {
+		return x.DirectMissingIpVersion
+	}
+	return 0
+}
+
+func (x *RuntimeRouteDecision) GetTlsRaceSkip() RuntimeTLSRaceSkip {
+	if x != nil {
+		return x.TlsRaceSkip
+	}
+	return RuntimeTLSRaceSkip_RUNTIME_TLS_RACE_SKIP_UNSPECIFIED
+}
+
+func (x *RuntimeRouteDecision) GetSelectionDetail() RuntimeSelectionDetail {
+	if x != nil {
+		return x.SelectionDetail
+	}
+	return RuntimeSelectionDetail_RUNTIME_SELECTION_DETAIL_UNSPECIFIED
+}
+
+func (x *RuntimeRouteDecision) GetPriorDeliveryGapMs() uint32 {
+	if x != nil {
+		return x.PriorDeliveryGapMs
+	}
+	return 0
 }
 
 type RuntimeObservation struct {
@@ -15643,8 +16020,11 @@ type UiPreferences struct {
 	// UI-only checkpoint for the last unfinished import guide. An empty value
 	// means there is no pending guide. No profile identifier or YAML is stored.
 	ProfileIntroductionSha256 *string `protobuf:"bytes,6,opt,name=profile_introduction_sha256,json=profileIntroductionSha256,proto3,oneof" json:"profile_introduction_sha256,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Local opt-out. An absent field on older hosts preserves automatic checks.
+	// This never controls manual tests, grant permissions, or traffic routing.
+	StartupSelfTestDisabled *bool `protobuf:"varint,7,opt,name=startup_self_test_disabled,json=startupSelfTestDisabled,proto3,oneof" json:"startup_self_test_disabled,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *UiPreferences) Reset() {
@@ -15717,6 +16097,13 @@ func (x *UiPreferences) GetProfileIntroductionSha256() string {
 		return *x.ProfileIntroductionSha256
 	}
 	return ""
+}
+
+func (x *UiPreferences) GetStartupSelfTestDisabled() bool {
+	if x != nil && x.StartupSelfTestDisabled != nil {
+		return *x.StartupSelfTestDisabled
+	}
+	return false
 }
 
 type LoadUiPreferencesResponse struct {
@@ -15891,8 +16278,10 @@ type UpdateUiPreferencesRequest struct {
 	QuickSettingsHintAcknowledged *bool                  `protobuf:"varint,5,opt,name=quick_settings_hint_acknowledged,json=quickSettingsHintAcknowledged,proto3,oneof" json:"quick_settings_hint_acknowledged,omitempty"`
 	// Omit to preserve the checkpoint, or set an empty string to clear it.
 	ProfileIntroductionSha256 *string `protobuf:"bytes,6,opt,name=profile_introduction_sha256,json=profileIntroductionSha256,proto3,oneof" json:"profile_introduction_sha256,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Missing = leave unchanged. Explicit false re-enables startup checks.
+	StartupSelfTestDisabled *bool `protobuf:"varint,7,opt,name=startup_self_test_disabled,json=startupSelfTestDisabled,proto3,oneof" json:"startup_self_test_disabled,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *UpdateUiPreferencesRequest) Reset() {
@@ -15965,6 +16354,13 @@ func (x *UpdateUiPreferencesRequest) GetProfileIntroductionSha256() string {
 		return *x.ProfileIntroductionSha256
 	}
 	return ""
+}
+
+func (x *UpdateUiPreferencesRequest) GetStartupSelfTestDisabled() bool {
+	if x != nil && x.StartupSelfTestDisabled != nil {
+		return *x.StartupSelfTestDisabled
+	}
+	return false
 }
 
 type UpdateUiPreferencesResponse struct {
@@ -20448,12 +20844,22 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x12native_owner_epoch\x18\x01 \x01(\tR\x10nativeOwnerEpoch\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12<\n" +
-	"\awindows\x18\x03 \x03(\v2\".netpilot.v1.RuntimeTransferWindowR\awindows\"\xc8\x01\n" +
+	"\awindows\x18\x03 \x03(\v2\".netpilot.v1.RuntimeTransferWindowR\awindows\"\xbc\x05\n" +
 	"\x14RuntimeRouteDecision\x12)\n" +
 	"\x10original_adapter\x18\x01 \x01(\tR\x0foriginalAdapter\x12#\n" +
 	"\roriginal_leaf\x18\x02 \x01(\tR\foriginalLeaf\x12=\n" +
 	"\x06reason\x18\x03 \x01(\x0e2%.netpilot.v1.RuntimeRouteChangeReasonR\x06reason\x12!\n" +
-	"\fgrant_sha256\x18\x04 \x01(\tR\vgrantSha256\"\xc1\x06\n" +
+	"\fgrant_sha256\x18\x04 \x01(\tR\vgrantSha256\x12P\n" +
+	"\x0fselection_basis\x18\x05 \x01(\x0e2'.netpilot.v1.RuntimeRouteSelectionBasisR\x0eselectionBasis\x12'\n" +
+	"\x0fcandidate_count\x18\x06 \x01(\rR\x0ecandidateCount\x12)\n" +
+	"\x10direct_candidate\x18\a \x01(\bR\x0fdirectCandidate\x12!\n" +
+	"\fdirect_raced\x18\b \x01(\bR\vdirectRaced\x12&\n" +
+	"\x0fserver_hello_us\x18\t \x01(\x04R\rserverHelloUs\x129\n" +
+	"\x19direct_missing_ip_version\x18\n" +
+	" \x01(\rR\x16directMissingIpVersion\x12C\n" +
+	"\rtls_race_skip\x18\v \x01(\x0e2\x1f.netpilot.v1.RuntimeTLSRaceSkipR\vtlsRaceSkip\x12N\n" +
+	"\x10selection_detail\x18\f \x01(\x0e2#.netpilot.v1.RuntimeSelectionDetailR\x0fselectionDetail\x121\n" +
+	"\x15prior_delivery_gap_ms\x18\r \x01(\rR\x12priorDeliveryGapMs\"\xc1\x06\n" +
 	"\x12RuntimeObservation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -21321,7 +21727,7 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x16HostDiagnosticsRequest\"a\n" +
 	"\x17HostDiagnosticsResponse\x12F\n" +
 	"\vdiagnostics\x18\x01 \x01(\v2$.netpilot.v1.HostDiagnosticsSnapshotR\vdiagnostics\"\x1a\n" +
-	"\x18LoadUiPreferencesRequest\"\xac\x03\n" +
+	"\x18LoadUiPreferencesRequest\"\x8d\x04\n" +
 	"\rUiPreferences\x12!\n" +
 	"\flanguage_tag\x18\x01 \x01(\tR\vlanguageTag\x12(\n" +
 	"\rsmart_routing\x18\x02 \x01(\bH\x00R\fsmartRouting\x88\x01\x01\x12\x1e\n" +
@@ -21330,10 +21736,12 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"generation\x12D\n" +
 	"\x0fexperience_mode\x18\x04 \x01(\x0e2\x1b.netpilot.v1.ExperienceModeR\x0eexperienceMode\x12L\n" +
 	" quick_settings_hint_acknowledged\x18\x05 \x01(\bH\x01R\x1dquickSettingsHintAcknowledged\x88\x01\x01\x12C\n" +
-	"\x1bprofile_introduction_sha256\x18\x06 \x01(\tH\x02R\x19profileIntroductionSha256\x88\x01\x01B\x10\n" +
+	"\x1bprofile_introduction_sha256\x18\x06 \x01(\tH\x02R\x19profileIntroductionSha256\x88\x01\x01\x12@\n" +
+	"\x1astartup_self_test_disabled\x18\a \x01(\bH\x03R\x17startupSelfTestDisabled\x88\x01\x01B\x10\n" +
 	"\x0e_smart_routingB#\n" +
 	"!_quick_settings_hint_acknowledgedB\x1e\n" +
-	"\x1c_profile_introduction_sha256\"Y\n" +
+	"\x1c_profile_introduction_sha256B\x1d\n" +
+	"\x1b_startup_self_test_disabled\"Y\n" +
 	"\x19LoadUiPreferencesResponse\x12<\n" +
 	"\vpreferences\x18\x01 \x01(\v2\x1a.netpilot.v1.UiPreferencesR\vpreferences\"\xf0\x03\n" +
 	"\x12HostCommandReceipt\x12*\n" +
@@ -21345,17 +21753,19 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"\x0fupdated_unix_ms\x18\x06 \x01(\x03R\rupdatedUnixMs\x12(\n" +
 	"\x10terminal_unix_ms\x18\a \x01(\x03R\x0eterminalUnixMs\x12C\n" +
 	"\x0eterminal_error\x18\b \x01(\v2\x1c.netpilot.v1.StructuredErrorR\rterminalError\x12K\n" +
-	"\x12host_state_version\x18\t \x01(\v2\x1d.netpilot.v1.HostStateVersionR\x10hostStateVersion\"\x82\x04\n" +
+	"\x12host_state_version\x18\t \x01(\v2\x1d.netpilot.v1.HostStateVersionR\x10hostStateVersion\"\xe3\x04\n" +
 	"\x1aUpdateUiPreferencesRequest\x12/\n" +
 	"\x13expected_generation\x18\x01 \x01(\x04R\x12expectedGeneration\x12&\n" +
 	"\flanguage_tag\x18\x02 \x01(\tH\x00R\vlanguageTag\x88\x01\x01\x12\\\n" +
 	"\x1bexpected_host_state_version\x18\x03 \x01(\v2\x1d.netpilot.v1.HostStateVersionR\x18expectedHostStateVersion\x12D\n" +
 	"\x0fexperience_mode\x18\x04 \x01(\x0e2\x1b.netpilot.v1.ExperienceModeR\x0eexperienceMode\x12L\n" +
 	" quick_settings_hint_acknowledged\x18\x05 \x01(\bH\x01R\x1dquickSettingsHintAcknowledged\x88\x01\x01\x12C\n" +
-	"\x1bprofile_introduction_sha256\x18\x06 \x01(\tH\x02R\x19profileIntroductionSha256\x88\x01\x01B\x0f\n" +
+	"\x1bprofile_introduction_sha256\x18\x06 \x01(\tH\x02R\x19profileIntroductionSha256\x88\x01\x01\x12@\n" +
+	"\x1astartup_self_test_disabled\x18\a \x01(\bH\x03R\x17startupSelfTestDisabled\x88\x01\x01B\x0f\n" +
 	"\r_language_tagB#\n" +
 	"!_quick_settings_hint_acknowledgedB\x1e\n" +
-	"\x1c_profile_introduction_sha256\"\x96\x01\n" +
+	"\x1c_profile_introduction_sha256B\x1d\n" +
+	"\x1b_startup_self_test_disabled\"\x96\x01\n" +
 	"\x1bUpdateUiPreferencesResponse\x12<\n" +
 	"\vpreferences\x18\x01 \x01(\v2\x1a.netpilot.v1.UiPreferencesR\vpreferences\x129\n" +
 	"\acommand\x18\x02 \x01(\v2\x1f.netpilot.v1.HostCommandReceiptR\acommand\"\xd1\x02\n" +
@@ -21892,7 +22302,54 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	"'RUNTIME_ROUTE_CHANGE_REASON_UNSPECIFIED\x10\x00\x12(\n" +
 	"$RUNTIME_ROUTE_CHANGE_REASON_FALLBACK\x10\x01\x123\n" +
 	"/RUNTIME_ROUTE_CHANGE_REASON_TRANSFER_COMPARISON\x10\x02\x12%\n" +
-	"!RUNTIME_ROUTE_CHANGE_REASON_TRIAL\x10\x03*\xc8\x01\n" +
+	"!RUNTIME_ROUTE_CHANGE_REASON_TRIAL\x10\x03*\x94\x05\n" +
+	"\x1aRuntimeRouteSelectionBasis\x12-\n" +
+	")RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED\x10\x00\x12(\n" +
+	"$RUNTIME_ROUTE_SELECTION_BASIS_SCOPED\x10\x01\x12*\n" +
+	"&RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL\x10\x02\x12/\n" +
+	"+RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE\x10\x03\x12(\n" +
+	"$RUNTIME_ROUTE_SELECTION_BASIS_RANKED\x10\x04\x12(\n" +
+	"$RUNTIME_ROUTE_SELECTION_BASIS_STABLE\x10\x05\x12*\n" +
+	"&RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE\x10\x06\x12*\n" +
+	"&RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK\x10\a\x12-\n" +
+	")RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION\x10\b\x12*\n" +
+	"&RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER\x10\t\x12'\n" +
+	"#RUNTIME_ROUTE_SELECTION_BASIS_FIXED\x10\n" +
+	"\x12,\n" +
+	"(RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING\x10\v\x12-\n" +
+	")RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED\x10\f\x123\n" +
+	"/RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED\x10\r*\xa6\t\n" +
+	"\x16RuntimeSelectionDetail\x12(\n" +
+	"$RUNTIME_SELECTION_DETAIL_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dRUNTIME_SELECTION_DETAIL_COLD\x10\x01\x12%\n" +
+	"!RUNTIME_SELECTION_DETAIL_LEARNING\x10\x02\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_WAITING\x10\x03\x12%\n" +
+	"!RUNTIME_SELECTION_DETAIL_COOLDOWN\x10\x04\x12#\n" +
+	"\x1fRUNTIME_SELECTION_DETAIL_BUDGET\x10\x05\x12#\n" +
+	"\x1fRUNTIME_SELECTION_DETAIL_WINDOW\x10\x06\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_OPENING\x10\a\x12&\n" +
+	"\"RUNTIME_SELECTION_DETAIL_DISCOVERY\x10\b\x12)\n" +
+	"%RUNTIME_SELECTION_DETAIL_CONFIRMATION\x10\t\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_RECHECK\x10\n" +
+	"\x12#\n" +
+	"\x1fRUNTIME_SELECTION_DETAIL_RECENT\x10\v\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_HISTORY\x10\f\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_SERVICE\x10\r\x12$\n" +
+	" RUNTIME_SELECTION_DETAIL_STALLED\x10\x0e\x12!\n" +
+	"\x1dRUNTIME_SELECTION_DETAIL_BULK\x10\x0f\x12%\n" +
+	"!RUNTIME_SELECTION_DETAIL_DATAGRAM\x10\x10\x12'\n" +
+	"#RUNTIME_SELECTION_DETAIL_QUIC_TRIAL\x10\x11\x12*\n" +
+	"&RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY\x10\x12\x12,\n" +
+	"(RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON\x10\x13\x12)\n" +
+	"%RUNTIME_SELECTION_DETAIL_EARLY_REVIEW\x10\x14\x12'\n" +
+	"#RUNTIME_SELECTION_DETAIL_BATCH_WAIT\x10\x15\x12'\n" +
+	"#RUNTIME_SELECTION_DETAIL_COST_GUARD\x10\x16\x12'\n" +
+	"#RUNTIME_SELECTION_DETAIL_SHORT_PAIR\x10\x17\x12(\n" +
+	"$RUNTIME_SELECTION_DETAIL_INTERACTIVE\x10\x18\x12%\n" +
+	"!RUNTIME_SELECTION_DETAIL_SEGMENTS\x10\x19\x12+\n" +
+	"'RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED\x10\x1a\x12,\n" +
+	"(RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED\x10\x1b\x12,\n" +
+	"(RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT\x10\x1c*\xc8\x01\n" +
 	"\x11FlowAttemptSource\x12#\n" +
 	"\x1fFLOW_ATTEMPT_SOURCE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bFLOW_ATTEMPT_SOURCE_PASSIVE\x10\x01\x12\"\n" +
@@ -22037,7 +22494,21 @@ const file_netpilot_v1_read_models_proto_rawDesc = "" +
 	" SETTINGS_DESTINATION_UNSPECIFIED\x10\x00\x12,\n" +
 	"(SETTINGS_DESTINATION_APPLICATION_DETAILS\x10\x01\x12 \n" +
 	"\x1cSETTINGS_DESTINATION_GENERAL\x10\x02\x12-\n" +
-	")SETTINGS_DESTINATION_BATTERY_OPTIMIZATION\x10\x03Bf\n" +
+	")SETTINGS_DESTINATION_BATTERY_OPTIMIZATION\x10\x03*\xf4\x03\n" +
+	"\x12RuntimeTLSRaceSkip\x12%\n" +
+	"!RUNTIME_TLS_RACE_SKIP_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eRUNTIME_TLS_RACE_SKIP_DISABLED\x10\x01\x12$\n" +
+	" RUNTIME_TLS_RACE_SKIP_NO_STANDBY\x10\x02\x12%\n" +
+	"!RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN\x10\x03\x12)\n" +
+	"%RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE\x10\x04\x12'\n" +
+	"#RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD\x10\x05\x12*\n" +
+	"&RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH\x10\x06\x12!\n" +
+	"\x1dRUNTIME_TLS_RACE_SKIP_NON_TLS\x10\a\x12$\n" +
+	" RUNTIME_TLS_RACE_SKIP_INCOMPLETE\x10\b\x12+\n" +
+	"'RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO\x10\t\x12'\n" +
+	"#RUNTIME_TLS_RACE_SKIP_TRAILING_DATA\x10\n" +
+	"\x12'\n" +
+	"#RUNTIME_TLS_RACE_SKIP_PRIMARY_READY\x10\vBf\n" +
 	"\x18app.netpilot.contract.v1P\x01ZHgithub.com/seanbao/netpilot/internal/contract/gen/netpilot/v1;contractv1b\x06proto3"
 
 var (
@@ -22052,7 +22523,7 @@ func file_netpilot_v1_read_models_proto_rawDescGZIP() []byte {
 	return file_netpilot_v1_read_models_proto_rawDescData
 }
 
-var file_netpilot_v1_read_models_proto_enumTypes = make([]protoimpl.EnumInfo, 43)
+var file_netpilot_v1_read_models_proto_enumTypes = make([]protoimpl.EnumInfo, 46)
 var file_netpilot_v1_read_models_proto_msgTypes = make([]protoimpl.MessageInfo, 222)
 var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(RuntimeStrategy)(0),                              // 0: netpilot.v1.RuntimeStrategy
@@ -22076,619 +22547,625 @@ var file_netpilot_v1_read_models_proto_goTypes = []any{
 	(SubscriptionCheckStatus)(0),                      // 18: netpilot.v1.SubscriptionCheckStatus
 	(RuntimeRouteSource)(0),                           // 19: netpilot.v1.RuntimeRouteSource
 	(RuntimeRouteChangeReason)(0),                     // 20: netpilot.v1.RuntimeRouteChangeReason
-	(FlowAttemptSource)(0),                            // 21: netpilot.v1.FlowAttemptSource
-	(TunnelArtifactTarget)(0),                         // 22: netpilot.v1.TunnelArtifactTarget
-	(TunnelArtifactTunExecutionMode)(0),               // 23: netpilot.v1.TunnelArtifactTunExecutionMode
-	(RuntimeMonitorConnectionState)(0),                // 24: netpilot.v1.RuntimeMonitorConnectionState
-	(TunnelArtifactApplyState)(0),                     // 25: netpilot.v1.TunnelArtifactApplyState
-	(RuntimeEvidenceProducerKind)(0),                  // 26: netpilot.v1.RuntimeEvidenceProducerKind
-	(TunnelTransitionPhase)(0),                        // 27: netpilot.v1.TunnelTransitionPhase
-	(TunnelRuntimeEventKind)(0),                       // 28: netpilot.v1.TunnelRuntimeEventKind
-	(UiTelemetryOwnerState)(0),                        // 29: netpilot.v1.UiTelemetryOwnerState
-	(UiTelemetryTerminalKind)(0),                      // 30: netpilot.v1.UiTelemetryTerminalKind
-	(AndroidBatteryOptimizationState)(0),              // 31: netpilot.v1.AndroidBatteryOptimizationState
-	(HostDiagnosticSection)(0),                        // 32: netpilot.v1.HostDiagnosticSection
-	(ExperienceMode)(0),                               // 33: netpilot.v1.ExperienceMode
-	(HostCommandPhase)(0),                             // 34: netpilot.v1.HostCommandPhase
-	(TunnelStopReason)(0),                             // 35: netpilot.v1.TunnelStopReason
-	(UiLifecycleState)(0),                             // 36: netpilot.v1.UiLifecycleState
-	(UiPointerEventKind)(0),                           // 37: netpilot.v1.UiPointerEventKind
-	(UiTelemetryDisposition)(0),                       // 38: netpilot.v1.UiTelemetryDisposition
-	(PathProbeSource)(0),                              // 39: netpilot.v1.PathProbeSource
-	(PathProbeSampleMode)(0),                          // 40: netpilot.v1.PathProbeSampleMode
-	(ActivityRequestState)(0),                         // 41: netpilot.v1.ActivityRequestState
-	(SettingsDestination)(0),                          // 42: netpilot.v1.SettingsDestination
-	(*CompileSummary)(nil),                            // 43: netpilot.v1.CompileSummary
-	(*ProfileSummary)(nil),                            // 44: netpilot.v1.ProfileSummary
-	(*ProfileNode)(nil),                               // 45: netpilot.v1.ProfileNode
-	(*ProfileProxyGroup)(nil),                         // 46: netpilot.v1.ProfileProxyGroup
-	(*ProfileRouteRule)(nil),                          // 47: netpilot.v1.ProfileRouteRule
-	(*Profile)(nil),                                   // 48: netpilot.v1.Profile
-	(*ProfileRecord)(nil),                             // 49: netpilot.v1.ProfileRecord
-	(*ProfileContentDescriptor)(nil),                  // 50: netpilot.v1.ProfileContentDescriptor
-	(*ProfileContentLease)(nil),                       // 51: netpilot.v1.ProfileContentLease
-	(*ImportProfileRequest)(nil),                      // 52: netpilot.v1.ImportProfileRequest
-	(*ImportProfileResponse)(nil),                     // 53: netpilot.v1.ImportProfileResponse
-	(*SaveProfileRequest)(nil),                        // 54: netpilot.v1.SaveProfileRequest
-	(*SaveProfileResponse)(nil),                       // 55: netpilot.v1.SaveProfileResponse
-	(*ListProfilesRequest)(nil),                       // 56: netpilot.v1.ListProfilesRequest
-	(*ListProfilesResponse)(nil),                      // 57: netpilot.v1.ListProfilesResponse
-	(*GetProfileContentRequest)(nil),                  // 58: netpilot.v1.GetProfileContentRequest
-	(*GetProfileContentResponse)(nil),                 // 59: netpilot.v1.GetProfileContentResponse
-	(*GetProfileDetailRequest)(nil),                   // 60: netpilot.v1.GetProfileDetailRequest
-	(*GetProfileDetailResponse)(nil),                  // 61: netpilot.v1.GetProfileDetailResponse
-	(*BeginPutProfileContentRequest)(nil),             // 62: netpilot.v1.BeginPutProfileContentRequest
-	(*AppendPutProfileContentRequest)(nil),            // 63: netpilot.v1.AppendPutProfileContentRequest
-	(*QueryPutProfileContentRequest)(nil),             // 64: netpilot.v1.QueryPutProfileContentRequest
-	(*FinalizePutProfileContentRequest)(nil),          // 65: netpilot.v1.FinalizePutProfileContentRequest
-	(*ReleasePutProfileContentRequest)(nil),           // 66: netpilot.v1.ReleasePutProfileContentRequest
-	(*PutProfileContentRequest)(nil),                  // 67: netpilot.v1.PutProfileContentRequest
-	(*PutProfileContentResponse)(nil),                 // 68: netpilot.v1.PutProfileContentResponse
-	(*ActivateProfileRequest)(nil),                    // 69: netpilot.v1.ActivateProfileRequest
-	(*ActivateProfileResponse)(nil),                   // 70: netpilot.v1.ActivateProfileResponse
-	(*ProfileCatalogMutationOwner)(nil),               // 71: netpilot.v1.ProfileCatalogMutationOwner
-	(*RenameProfileRequest)(nil),                      // 72: netpilot.v1.RenameProfileRequest
-	(*RenameProfileResponse)(nil),                     // 73: netpilot.v1.RenameProfileResponse
-	(*DeleteProfileRequest)(nil),                      // 74: netpilot.v1.DeleteProfileRequest
-	(*DeleteProfileResponse)(nil),                     // 75: netpilot.v1.DeleteProfileResponse
-	(*ProfileRevisionSummary)(nil),                    // 76: netpilot.v1.ProfileRevisionSummary
-	(*ProfileSubscriptionMetadata)(nil),               // 77: netpilot.v1.ProfileSubscriptionMetadata
-	(*GetProfileLifecycleRequest)(nil),                // 78: netpilot.v1.GetProfileLifecycleRequest
-	(*GetProfileLifecycleResponse)(nil),               // 79: netpilot.v1.GetProfileLifecycleResponse
-	(*GetProfileRevisionRequest)(nil),                 // 80: netpilot.v1.GetProfileRevisionRequest
-	(*GetProfileRevisionResponse)(nil),                // 81: netpilot.v1.GetProfileRevisionResponse
-	(*ProfileUpdateCommand)(nil),                      // 82: netpilot.v1.ProfileUpdateCommand
-	(*PreviewProfileUpdateRequest)(nil),               // 83: netpilot.v1.PreviewProfileUpdateRequest
-	(*PreviewProfileUpdateResponse)(nil),              // 84: netpilot.v1.PreviewProfileUpdateResponse
-	(*ProfileUpdateSettingsSummary)(nil),              // 85: netpilot.v1.ProfileUpdateSettingsSummary
-	(*ApplyProfileUpdateRequest)(nil),                 // 86: netpilot.v1.ApplyProfileUpdateRequest
-	(*UpdateProfileSubscriptionRequest)(nil),          // 87: netpilot.v1.UpdateProfileSubscriptionRequest
-	(*AppVpnScope)(nil),                               // 88: netpilot.v1.AppVpnScope
-	(*GetAppVpnScopeRequest)(nil),                     // 89: netpilot.v1.GetAppVpnScopeRequest
-	(*GetAppVpnScopeResponse)(nil),                    // 90: netpilot.v1.GetAppVpnScopeResponse
-	(*UpdateAppVpnScopeRequest)(nil),                  // 91: netpilot.v1.UpdateAppVpnScopeRequest
-	(*ListInstalledAppsRequest)(nil),                  // 92: netpilot.v1.ListInstalledAppsRequest
-	(*InstalledApp)(nil),                              // 93: netpilot.v1.InstalledApp
-	(*ListInstalledAppsResponse)(nil),                 // 94: netpilot.v1.ListInstalledAppsResponse
-	(*RuleDraftKey)(nil),                              // 95: netpilot.v1.RuleDraftKey
-	(*RuleDraftDocument)(nil),                         // 96: netpilot.v1.RuleDraftDocument
-	(*RuleDraftMetadata)(nil),                         // 97: netpilot.v1.RuleDraftMetadata
-	(*ReadRuleDraftRequest)(nil),                      // 98: netpilot.v1.ReadRuleDraftRequest
-	(*ReadRuleDraftResponse)(nil),                     // 99: netpilot.v1.ReadRuleDraftResponse
-	(*WriteRuleDraftRequest)(nil),                     // 100: netpilot.v1.WriteRuleDraftRequest
-	(*WriteRuleDraftResponse)(nil),                    // 101: netpilot.v1.WriteRuleDraftResponse
-	(*DeleteRuleDraftRequest)(nil),                    // 102: netpilot.v1.DeleteRuleDraftRequest
-	(*DeleteRuleDraftResponse)(nil),                   // 103: netpilot.v1.DeleteRuleDraftResponse
-	(*FetchProfileSubscriptionRequest)(nil),           // 104: netpilot.v1.FetchProfileSubscriptionRequest
-	(*FetchProfileSubscriptionResponse)(nil),          // 105: netpilot.v1.FetchProfileSubscriptionResponse
-	(*ProfileSubscriptionCheckSettingsRequest)(nil),   // 106: netpilot.v1.ProfileSubscriptionCheckSettingsRequest
-	(*ProfileSubscriptionCheckSettingsResponse)(nil),  // 107: netpilot.v1.ProfileSubscriptionCheckSettingsResponse
-	(*PathRef)(nil),                                   // 108: netpilot.v1.PathRef
-	(*RuntimePolicy)(nil),                             // 109: netpilot.v1.RuntimePolicy
-	(*BuiltInPolicyRef)(nil),                          // 110: netpilot.v1.BuiltInPolicyRef
-	(*RoutingPolicyIssue)(nil),                        // 111: netpilot.v1.RoutingPolicyIssue
-	(*RoutingPolicyBundle)(nil),                       // 112: netpilot.v1.RoutingPolicyBundle
-	(*AdaptiveRoutingPolicySummary)(nil),              // 113: netpilot.v1.AdaptiveRoutingPolicySummary
-	(*AdaptiveRoutingMigrationPreview)(nil),           // 114: netpilot.v1.AdaptiveRoutingMigrationPreview
-	(*AdaptiveRoutePlanStatus)(nil),                   // 115: netpilot.v1.AdaptiveRoutePlanStatus
-	(*AdaptiveRoutePlanOutcome)(nil),                  // 116: netpilot.v1.AdaptiveRoutePlanOutcome
-	(*RoutingPolicyEvidence)(nil),                     // 117: netpilot.v1.RoutingPolicyEvidence
-	(*RoutingPolicyImpact)(nil),                       // 118: netpilot.v1.RoutingPolicyImpact
-	(*RuleOverlay)(nil),                               // 119: netpilot.v1.RuleOverlay
-	(*DecisionCache)(nil),                             // 120: netpilot.v1.DecisionCache
-	(*RuntimeTransferWindow)(nil),                     // 121: netpilot.v1.RuntimeTransferWindow
-	(*RuntimeTransferObservation)(nil),                // 122: netpilot.v1.RuntimeTransferObservation
-	(*RuntimeRouteDecision)(nil),                      // 123: netpilot.v1.RuntimeRouteDecision
-	(*RuntimeObservation)(nil),                        // 124: netpilot.v1.RuntimeObservation
-	(*MetricSample)(nil),                              // 125: netpilot.v1.MetricSample
-	(*RuntimeChange)(nil),                             // 126: netpilot.v1.RuntimeChange
-	(*RuntimeConfigRequest)(nil),                      // 127: netpilot.v1.RuntimeConfigRequest
-	(*SelectorGroupSelection)(nil),                    // 128: netpilot.v1.SelectorGroupSelection
-	(*SelectorGroupOverridesSnapshot)(nil),            // 129: netpilot.v1.SelectorGroupOverridesSnapshot
-	(*LiveSelectorGroupState)(nil),                    // 130: netpilot.v1.LiveSelectorGroupState
-	(*RuntimeConfigResponse)(nil),                     // 131: netpilot.v1.RuntimeConfigResponse
-	(*MihomoExecutionSummary)(nil),                    // 132: netpilot.v1.MihomoExecutionSummary
-	(*TunnelArtifactExecutionSummary)(nil),            // 133: netpilot.v1.TunnelArtifactExecutionSummary
-	(*TunnelArtifactClashAPI)(nil),                    // 134: netpilot.v1.TunnelArtifactClashAPI
-	(*PrepareTunnelArtifactRequest)(nil),              // 135: netpilot.v1.PrepareTunnelArtifactRequest
-	(*PrepareTunnelArtifactResponse)(nil),             // 136: netpilot.v1.PrepareTunnelArtifactResponse
-	(*PreviewProfileArtifactRequest)(nil),             // 137: netpilot.v1.PreviewProfileArtifactRequest
-	(*PreviewProfileArtifactResponse)(nil),            // 138: netpilot.v1.PreviewProfileArtifactResponse
-	(*CompiledRuntimeRule)(nil),                       // 139: netpilot.v1.CompiledRuntimeRule
-	(*RuntimePolicyCommand)(nil),                      // 140: netpilot.v1.RuntimePolicyCommand
-	(*SelectBuiltInPolicyCommand)(nil),                // 141: netpilot.v1.SelectBuiltInPolicyCommand
-	(*UpsertCustomRoutingPolicyCommand)(nil),          // 142: netpilot.v1.UpsertCustomRoutingPolicyCommand
-	(*InitialRoutingPolicySelection)(nil),             // 143: netpilot.v1.InitialRoutingPolicySelection
-	(*RoutingPolicyReconcileDecision)(nil),            // 144: netpilot.v1.RoutingPolicyReconcileDecision
-	(*UpsertRuntimePolicyRequest)(nil),                // 145: netpilot.v1.UpsertRuntimePolicyRequest
-	(*ListBuiltInPoliciesRequest)(nil),                // 146: netpilot.v1.ListBuiltInPoliciesRequest
-	(*BuiltInPolicyResolution)(nil),                   // 147: netpilot.v1.BuiltInPolicyResolution
-	(*ListBuiltInPoliciesResponse)(nil),               // 148: netpilot.v1.ListBuiltInPoliciesResponse
-	(*AdoptLegacyRoutingPolicyAuthorityRequest)(nil),  // 149: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest
-	(*AdoptLegacyRoutingPolicyAuthorityResponse)(nil), // 150: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse
-	(*RuleOverlayCommand)(nil),                        // 151: netpilot.v1.RuleOverlayCommand
-	(*UpdateRuleOverlayCommand)(nil),                  // 152: netpilot.v1.UpdateRuleOverlayCommand
-	(*UpsertRuleOverlayRequest)(nil),                  // 153: netpilot.v1.UpsertRuleOverlayRequest
-	(*DeleteRuleOverlayRequest)(nil),                  // 154: netpilot.v1.DeleteRuleOverlayRequest
-	(*ClearAllDecisionCache)(nil),                     // 155: netpilot.v1.ClearAllDecisionCache
-	(*DecisionCacheMatch)(nil),                        // 156: netpilot.v1.DecisionCacheMatch
-	(*ClearDecisionCacheRequest)(nil),                 // 157: netpilot.v1.ClearDecisionCacheRequest
-	(*RestoreDecisionCacheRequest)(nil),               // 158: netpilot.v1.RestoreDecisionCacheRequest
-	(*ClearRuntimeDiagnosticsRequest)(nil),            // 159: netpilot.v1.ClearRuntimeDiagnosticsRequest
-	(*RuntimeMutationResponse)(nil),                   // 160: netpilot.v1.RuntimeMutationResponse
-	(*ReconcileExpiredDecisionCachesRequest)(nil),     // 161: netpilot.v1.ReconcileExpiredDecisionCachesRequest
-	(*ReconcileExpiredDecisionCachesResponse)(nil),    // 162: netpilot.v1.ReconcileExpiredDecisionCachesResponse
-	(*RuntimeNodeTraffic)(nil),                        // 163: netpilot.v1.RuntimeNodeTraffic
-	(*RuntimeSessionNodeTraffic)(nil),                 // 164: netpilot.v1.RuntimeSessionNodeTraffic
-	(*RuntimeMonitorStatus)(nil),                      // 165: netpilot.v1.RuntimeMonitorStatus
-	(*RouteAuthoritySource)(nil),                      // 166: netpilot.v1.RouteAuthoritySource
-	(*ScopedEnhancementExecutionStatus)(nil),          // 167: netpilot.v1.ScopedEnhancementExecutionStatus
-	(*TunnelSessionRef)(nil),                          // 168: netpilot.v1.TunnelSessionRef
-	(*TunnelSessionCursor)(nil),                       // 169: netpilot.v1.TunnelSessionCursor
-	(*TunnelSessionExpectation)(nil),                  // 170: netpilot.v1.TunnelSessionExpectation
-	(*TunnelArtifactIdentity)(nil),                    // 171: netpilot.v1.TunnelArtifactIdentity
-	(*RuntimeEvidenceProducerRef)(nil),                // 172: netpilot.v1.RuntimeEvidenceProducerRef
-	(*RuntimeEvidenceProvenance)(nil),                 // 173: netpilot.v1.RuntimeEvidenceProvenance
-	(*RuntimeEvidenceOwner)(nil),                      // 174: netpilot.v1.RuntimeEvidenceOwner
-	(*CorruptTunnelSnapshot)(nil),                     // 175: netpilot.v1.CorruptTunnelSnapshot
-	(*HostStateVersion)(nil),                          // 176: netpilot.v1.HostStateVersion
-	(*TunnelArtifactApplySnapshot)(nil),               // 177: netpilot.v1.TunnelArtifactApplySnapshot
-	(*TunnelLifecycleSnapshot)(nil),                   // 178: netpilot.v1.TunnelLifecycleSnapshot
-	(*TunnelControlEndpoint)(nil),                     // 179: netpilot.v1.TunnelControlEndpoint
-	(*TunnelTransitionSnapshot)(nil),                  // 180: netpilot.v1.TunnelTransitionSnapshot
-	(*TunnelRuntimeEvent)(nil),                        // 181: netpilot.v1.TunnelRuntimeEvent
-	(*TunnelRuntimeSnapshot)(nil),                     // 182: netpilot.v1.TunnelRuntimeSnapshot
-	(*TunnelStatusRequest)(nil),                       // 183: netpilot.v1.TunnelStatusRequest
-	(*TunnelStatusResponse)(nil),                      // 184: netpilot.v1.TunnelStatusResponse
-	(*HostApplicationDiagnostics)(nil),                // 185: netpilot.v1.HostApplicationDiagnostics
-	(*UiSessionDiagnostics)(nil),                      // 186: netpilot.v1.UiSessionDiagnostics
-	(*UiFrameDiagnostics)(nil),                        // 187: netpilot.v1.UiFrameDiagnostics
-	(*PointerInputDiagnostics)(nil),                   // 188: netpilot.v1.PointerInputDiagnostics
-	(*UiWatchdogDiagnostics)(nil),                     // 189: netpilot.v1.UiWatchdogDiagnostics
-	(*UiTelemetryOwnerDiagnostics)(nil),               // 190: netpilot.v1.UiTelemetryOwnerDiagnostics
-	(*UiHostDiagnostics)(nil),                         // 191: netpilot.v1.UiHostDiagnostics
-	(*AndroidOsDiagnostics)(nil),                      // 192: netpilot.v1.AndroidOsDiagnostics
-	(*AndroidDeviceDiagnostics)(nil),                  // 193: netpilot.v1.AndroidDeviceDiagnostics
-	(*AndroidMainLooperDiagnostics)(nil),              // 194: netpilot.v1.AndroidMainLooperDiagnostics
-	(*AndroidApplicationExitInfo)(nil),                // 195: netpilot.v1.AndroidApplicationExitInfo
-	(*AndroidVpnExactRouteDiagnostics)(nil),           // 196: netpilot.v1.AndroidVpnExactRouteDiagnostics
-	(*AndroidVpnServiceDiagnosticsBinding)(nil),       // 197: netpilot.v1.AndroidVpnServiceDiagnosticsBinding
-	(*AndroidVpnDataPlaneDiagnostics)(nil),            // 198: netpilot.v1.AndroidVpnDataPlaneDiagnostics
-	(*AndroidHostDiagnostics)(nil),                    // 199: netpilot.v1.AndroidHostDiagnostics
-	(*HostDiagnosticCollectionIssue)(nil),             // 200: netpilot.v1.HostDiagnosticCollectionIssue
-	(*HostDiagnosticsSnapshot)(nil),                   // 201: netpilot.v1.HostDiagnosticsSnapshot
-	(*HostDiagnosticsRequest)(nil),                    // 202: netpilot.v1.HostDiagnosticsRequest
-	(*HostDiagnosticsResponse)(nil),                   // 203: netpilot.v1.HostDiagnosticsResponse
-	(*LoadUiPreferencesRequest)(nil),                  // 204: netpilot.v1.LoadUiPreferencesRequest
-	(*UiPreferences)(nil),                             // 205: netpilot.v1.UiPreferences
-	(*LoadUiPreferencesResponse)(nil),                 // 206: netpilot.v1.LoadUiPreferencesResponse
-	(*HostCommandReceipt)(nil),                        // 207: netpilot.v1.HostCommandReceipt
-	(*UpdateUiPreferencesRequest)(nil),                // 208: netpilot.v1.UpdateUiPreferencesRequest
-	(*UpdateUiPreferencesResponse)(nil),               // 209: netpilot.v1.UpdateUiPreferencesResponse
-	(*ApplyTunnelPreferencesRequest)(nil),             // 210: netpilot.v1.ApplyTunnelPreferencesRequest
-	(*ApplyTunnelPreferencesResponse)(nil),            // 211: netpilot.v1.ApplyTunnelPreferencesResponse
-	(*StartTunnelRequest)(nil),                        // 212: netpilot.v1.StartTunnelRequest
-	(*StartTunnelResponse)(nil),                       // 213: netpilot.v1.StartTunnelResponse
-	(*StopTunnelRequest)(nil),                         // 214: netpilot.v1.StopTunnelRequest
-	(*StopTunnelResponse)(nil),                        // 215: netpilot.v1.StopTunnelResponse
-	(*RecoverTunnelSessionRequest)(nil),               // 216: netpilot.v1.RecoverTunnelSessionRequest
-	(*TunnelSessionRecoveryEvidence)(nil),             // 217: netpilot.v1.TunnelSessionRecoveryEvidence
-	(*RecoverTunnelSessionResponse)(nil),              // 218: netpilot.v1.RecoverTunnelSessionResponse
-	(*QueryHostCommandRequest)(nil),                   // 219: netpilot.v1.QueryHostCommandRequest
-	(*QueryHostCommandResponse)(nil),                  // 220: netpilot.v1.QueryHostCommandResponse
-	(*ListHostCommandsRequest)(nil),                   // 221: netpilot.v1.ListHostCommandsRequest
-	(*ListHostCommandsResponse)(nil),                  // 222: netpilot.v1.ListHostCommandsResponse
-	(*HostSnapshotRequest)(nil),                       // 223: netpilot.v1.HostSnapshotRequest
-	(*HostDurableSnapshot)(nil),                       // 224: netpilot.v1.HostDurableSnapshot
-	(*HostSnapshotResponse)(nil),                      // 225: netpilot.v1.HostSnapshotResponse
-	(*NotificationPermissionStatusRequest)(nil),       // 226: netpilot.v1.NotificationPermissionStatusRequest
-	(*NotificationPermissionStatusResponse)(nil),      // 227: netpilot.v1.NotificationPermissionStatusResponse
-	(*ReportUiHeartbeatRequest)(nil),                  // 228: netpilot.v1.ReportUiHeartbeatRequest
-	(*ReportUiSessionEndRequest)(nil),                 // 229: netpilot.v1.ReportUiSessionEndRequest
-	(*UiTelemetryReceipt)(nil),                        // 230: netpilot.v1.UiTelemetryReceipt
-	(*ReportUiHeartbeatResponse)(nil),                 // 231: netpilot.v1.ReportUiHeartbeatResponse
-	(*ReportUiSessionEndResponse)(nil),                // 232: netpilot.v1.ReportUiSessionEndResponse
-	(*ProbePathsRequest)(nil),                         // 233: netpilot.v1.ProbePathsRequest
-	(*PathProbeResult)(nil),                           // 234: netpilot.v1.PathProbeResult
-	(*ProbePathsResponse)(nil),                        // 235: netpilot.v1.ProbePathsResponse
-	(*ActivityRequestRef)(nil),                        // 236: netpilot.v1.ActivityRequestRef
-	(*ActivityResumeFence)(nil),                       // 237: netpilot.v1.ActivityResumeFence
-	(*ActivityRequestReceipt)(nil),                    // 238: netpilot.v1.ActivityRequestReceipt
-	(*QueryActivityRequest)(nil),                      // 239: netpilot.v1.QueryActivityRequest
-	(*ActivityRequestCancelled)(nil),                  // 240: netpilot.v1.ActivityRequestCancelled
-	(*ActivityRequestExpired)(nil),                    // 241: netpilot.v1.ActivityRequestExpired
-	(*BeginEnsureNotificationPermissionRequest)(nil),  // 242: netpilot.v1.BeginEnsureNotificationPermissionRequest
-	(*EnsureNotificationPermissionRequest)(nil),       // 243: netpilot.v1.EnsureNotificationPermissionRequest
-	(*EnsureNotificationPermissionResponse)(nil),      // 244: netpilot.v1.EnsureNotificationPermissionResponse
-	(*BeginOpenSettingsRequest)(nil),                  // 245: netpilot.v1.BeginOpenSettingsRequest
-	(*OpenSettingsRequest)(nil),                       // 246: netpilot.v1.OpenSettingsRequest
-	(*SettingsActivityStatus)(nil),                    // 247: netpilot.v1.SettingsActivityStatus
-	(*SettingsActivityCompleted)(nil),                 // 248: netpilot.v1.SettingsActivityCompleted
-	(*OpenSettingsResponse)(nil),                      // 249: netpilot.v1.OpenSettingsResponse
-	(*DiagnosticsExportManifest)(nil),                 // 250: netpilot.v1.DiagnosticsExportManifest
-	(*DiagnosticsExportChunk)(nil),                    // 251: netpilot.v1.DiagnosticsExportChunk
-	(*BeginExportDiagnosticsRequest)(nil),             // 252: netpilot.v1.BeginExportDiagnosticsRequest
-	(*AppendDiagnosticsExportChunkRequest)(nil),       // 253: netpilot.v1.AppendDiagnosticsExportChunkRequest
-	(*ExportDiagnosticsRequest)(nil),                  // 254: netpilot.v1.ExportDiagnosticsRequest
-	(*DiagnosticsExportProgress)(nil),                 // 255: netpilot.v1.DiagnosticsExportProgress
-	(*DiagnosticsExportCompleted)(nil),                // 256: netpilot.v1.DiagnosticsExportCompleted
-	(*ExportDiagnosticsResponse)(nil),                 // 257: netpilot.v1.ExportDiagnosticsResponse
-	(*BeginPickProfileFileRequest)(nil),               // 258: netpilot.v1.BeginPickProfileFileRequest
-	(*PickProfileFileRequest)(nil),                    // 259: netpilot.v1.PickProfileFileRequest
-	(*PickedProfileFile)(nil),                         // 260: netpilot.v1.PickedProfileFile
-	(*PickProfileFileResponse)(nil),                   // 261: netpilot.v1.PickProfileFileResponse
-	(*RuntimeEnhancementTLSHelloRace)(nil),            // 262: netpilot.v1.RuntimeEnhancementTLSHelloRace
-	nil,                                               // 263: netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
-	nil,                                               // 264: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
-	(*MutationReceipt)(nil),                           // 265: netpilot.v1.MutationReceipt
-	(*StateVersion)(nil),                              // 266: netpilot.v1.StateVersion
-	(*TunnelArtifactHostExecutionCapability)(nil),     // 267: netpilot.v1.TunnelArtifactHostExecutionCapability
-	(*StructuredError)(nil),                           // 268: netpilot.v1.StructuredError
-	(ErrorCode)(0),                                    // 269: netpilot.v1.ErrorCode
-	(*MutationRef)(nil),                               // 270: netpilot.v1.MutationRef
-	(MutationState)(0),                                // 271: netpilot.v1.MutationState
-	(Operation)(0),                                    // 272: netpilot.v1.Operation
+	(RuntimeRouteSelectionBasis)(0),                   // 21: netpilot.v1.RuntimeRouteSelectionBasis
+	(RuntimeSelectionDetail)(0),                       // 22: netpilot.v1.RuntimeSelectionDetail
+	(FlowAttemptSource)(0),                            // 23: netpilot.v1.FlowAttemptSource
+	(TunnelArtifactTarget)(0),                         // 24: netpilot.v1.TunnelArtifactTarget
+	(TunnelArtifactTunExecutionMode)(0),               // 25: netpilot.v1.TunnelArtifactTunExecutionMode
+	(RuntimeMonitorConnectionState)(0),                // 26: netpilot.v1.RuntimeMonitorConnectionState
+	(TunnelArtifactApplyState)(0),                     // 27: netpilot.v1.TunnelArtifactApplyState
+	(RuntimeEvidenceProducerKind)(0),                  // 28: netpilot.v1.RuntimeEvidenceProducerKind
+	(TunnelTransitionPhase)(0),                        // 29: netpilot.v1.TunnelTransitionPhase
+	(TunnelRuntimeEventKind)(0),                       // 30: netpilot.v1.TunnelRuntimeEventKind
+	(UiTelemetryOwnerState)(0),                        // 31: netpilot.v1.UiTelemetryOwnerState
+	(UiTelemetryTerminalKind)(0),                      // 32: netpilot.v1.UiTelemetryTerminalKind
+	(AndroidBatteryOptimizationState)(0),              // 33: netpilot.v1.AndroidBatteryOptimizationState
+	(HostDiagnosticSection)(0),                        // 34: netpilot.v1.HostDiagnosticSection
+	(ExperienceMode)(0),                               // 35: netpilot.v1.ExperienceMode
+	(HostCommandPhase)(0),                             // 36: netpilot.v1.HostCommandPhase
+	(TunnelStopReason)(0),                             // 37: netpilot.v1.TunnelStopReason
+	(UiLifecycleState)(0),                             // 38: netpilot.v1.UiLifecycleState
+	(UiPointerEventKind)(0),                           // 39: netpilot.v1.UiPointerEventKind
+	(UiTelemetryDisposition)(0),                       // 40: netpilot.v1.UiTelemetryDisposition
+	(PathProbeSource)(0),                              // 41: netpilot.v1.PathProbeSource
+	(PathProbeSampleMode)(0),                          // 42: netpilot.v1.PathProbeSampleMode
+	(ActivityRequestState)(0),                         // 43: netpilot.v1.ActivityRequestState
+	(SettingsDestination)(0),                          // 44: netpilot.v1.SettingsDestination
+	(RuntimeTLSRaceSkip)(0),                           // 45: netpilot.v1.RuntimeTLSRaceSkip
+	(*CompileSummary)(nil),                            // 46: netpilot.v1.CompileSummary
+	(*ProfileSummary)(nil),                            // 47: netpilot.v1.ProfileSummary
+	(*ProfileNode)(nil),                               // 48: netpilot.v1.ProfileNode
+	(*ProfileProxyGroup)(nil),                         // 49: netpilot.v1.ProfileProxyGroup
+	(*ProfileRouteRule)(nil),                          // 50: netpilot.v1.ProfileRouteRule
+	(*Profile)(nil),                                   // 51: netpilot.v1.Profile
+	(*ProfileRecord)(nil),                             // 52: netpilot.v1.ProfileRecord
+	(*ProfileContentDescriptor)(nil),                  // 53: netpilot.v1.ProfileContentDescriptor
+	(*ProfileContentLease)(nil),                       // 54: netpilot.v1.ProfileContentLease
+	(*ImportProfileRequest)(nil),                      // 55: netpilot.v1.ImportProfileRequest
+	(*ImportProfileResponse)(nil),                     // 56: netpilot.v1.ImportProfileResponse
+	(*SaveProfileRequest)(nil),                        // 57: netpilot.v1.SaveProfileRequest
+	(*SaveProfileResponse)(nil),                       // 58: netpilot.v1.SaveProfileResponse
+	(*ListProfilesRequest)(nil),                       // 59: netpilot.v1.ListProfilesRequest
+	(*ListProfilesResponse)(nil),                      // 60: netpilot.v1.ListProfilesResponse
+	(*GetProfileContentRequest)(nil),                  // 61: netpilot.v1.GetProfileContentRequest
+	(*GetProfileContentResponse)(nil),                 // 62: netpilot.v1.GetProfileContentResponse
+	(*GetProfileDetailRequest)(nil),                   // 63: netpilot.v1.GetProfileDetailRequest
+	(*GetProfileDetailResponse)(nil),                  // 64: netpilot.v1.GetProfileDetailResponse
+	(*BeginPutProfileContentRequest)(nil),             // 65: netpilot.v1.BeginPutProfileContentRequest
+	(*AppendPutProfileContentRequest)(nil),            // 66: netpilot.v1.AppendPutProfileContentRequest
+	(*QueryPutProfileContentRequest)(nil),             // 67: netpilot.v1.QueryPutProfileContentRequest
+	(*FinalizePutProfileContentRequest)(nil),          // 68: netpilot.v1.FinalizePutProfileContentRequest
+	(*ReleasePutProfileContentRequest)(nil),           // 69: netpilot.v1.ReleasePutProfileContentRequest
+	(*PutProfileContentRequest)(nil),                  // 70: netpilot.v1.PutProfileContentRequest
+	(*PutProfileContentResponse)(nil),                 // 71: netpilot.v1.PutProfileContentResponse
+	(*ActivateProfileRequest)(nil),                    // 72: netpilot.v1.ActivateProfileRequest
+	(*ActivateProfileResponse)(nil),                   // 73: netpilot.v1.ActivateProfileResponse
+	(*ProfileCatalogMutationOwner)(nil),               // 74: netpilot.v1.ProfileCatalogMutationOwner
+	(*RenameProfileRequest)(nil),                      // 75: netpilot.v1.RenameProfileRequest
+	(*RenameProfileResponse)(nil),                     // 76: netpilot.v1.RenameProfileResponse
+	(*DeleteProfileRequest)(nil),                      // 77: netpilot.v1.DeleteProfileRequest
+	(*DeleteProfileResponse)(nil),                     // 78: netpilot.v1.DeleteProfileResponse
+	(*ProfileRevisionSummary)(nil),                    // 79: netpilot.v1.ProfileRevisionSummary
+	(*ProfileSubscriptionMetadata)(nil),               // 80: netpilot.v1.ProfileSubscriptionMetadata
+	(*GetProfileLifecycleRequest)(nil),                // 81: netpilot.v1.GetProfileLifecycleRequest
+	(*GetProfileLifecycleResponse)(nil),               // 82: netpilot.v1.GetProfileLifecycleResponse
+	(*GetProfileRevisionRequest)(nil),                 // 83: netpilot.v1.GetProfileRevisionRequest
+	(*GetProfileRevisionResponse)(nil),                // 84: netpilot.v1.GetProfileRevisionResponse
+	(*ProfileUpdateCommand)(nil),                      // 85: netpilot.v1.ProfileUpdateCommand
+	(*PreviewProfileUpdateRequest)(nil),               // 86: netpilot.v1.PreviewProfileUpdateRequest
+	(*PreviewProfileUpdateResponse)(nil),              // 87: netpilot.v1.PreviewProfileUpdateResponse
+	(*ProfileUpdateSettingsSummary)(nil),              // 88: netpilot.v1.ProfileUpdateSettingsSummary
+	(*ApplyProfileUpdateRequest)(nil),                 // 89: netpilot.v1.ApplyProfileUpdateRequest
+	(*UpdateProfileSubscriptionRequest)(nil),          // 90: netpilot.v1.UpdateProfileSubscriptionRequest
+	(*AppVpnScope)(nil),                               // 91: netpilot.v1.AppVpnScope
+	(*GetAppVpnScopeRequest)(nil),                     // 92: netpilot.v1.GetAppVpnScopeRequest
+	(*GetAppVpnScopeResponse)(nil),                    // 93: netpilot.v1.GetAppVpnScopeResponse
+	(*UpdateAppVpnScopeRequest)(nil),                  // 94: netpilot.v1.UpdateAppVpnScopeRequest
+	(*ListInstalledAppsRequest)(nil),                  // 95: netpilot.v1.ListInstalledAppsRequest
+	(*InstalledApp)(nil),                              // 96: netpilot.v1.InstalledApp
+	(*ListInstalledAppsResponse)(nil),                 // 97: netpilot.v1.ListInstalledAppsResponse
+	(*RuleDraftKey)(nil),                              // 98: netpilot.v1.RuleDraftKey
+	(*RuleDraftDocument)(nil),                         // 99: netpilot.v1.RuleDraftDocument
+	(*RuleDraftMetadata)(nil),                         // 100: netpilot.v1.RuleDraftMetadata
+	(*ReadRuleDraftRequest)(nil),                      // 101: netpilot.v1.ReadRuleDraftRequest
+	(*ReadRuleDraftResponse)(nil),                     // 102: netpilot.v1.ReadRuleDraftResponse
+	(*WriteRuleDraftRequest)(nil),                     // 103: netpilot.v1.WriteRuleDraftRequest
+	(*WriteRuleDraftResponse)(nil),                    // 104: netpilot.v1.WriteRuleDraftResponse
+	(*DeleteRuleDraftRequest)(nil),                    // 105: netpilot.v1.DeleteRuleDraftRequest
+	(*DeleteRuleDraftResponse)(nil),                   // 106: netpilot.v1.DeleteRuleDraftResponse
+	(*FetchProfileSubscriptionRequest)(nil),           // 107: netpilot.v1.FetchProfileSubscriptionRequest
+	(*FetchProfileSubscriptionResponse)(nil),          // 108: netpilot.v1.FetchProfileSubscriptionResponse
+	(*ProfileSubscriptionCheckSettingsRequest)(nil),   // 109: netpilot.v1.ProfileSubscriptionCheckSettingsRequest
+	(*ProfileSubscriptionCheckSettingsResponse)(nil),  // 110: netpilot.v1.ProfileSubscriptionCheckSettingsResponse
+	(*PathRef)(nil),                                   // 111: netpilot.v1.PathRef
+	(*RuntimePolicy)(nil),                             // 112: netpilot.v1.RuntimePolicy
+	(*BuiltInPolicyRef)(nil),                          // 113: netpilot.v1.BuiltInPolicyRef
+	(*RoutingPolicyIssue)(nil),                        // 114: netpilot.v1.RoutingPolicyIssue
+	(*RoutingPolicyBundle)(nil),                       // 115: netpilot.v1.RoutingPolicyBundle
+	(*AdaptiveRoutingPolicySummary)(nil),              // 116: netpilot.v1.AdaptiveRoutingPolicySummary
+	(*AdaptiveRoutingMigrationPreview)(nil),           // 117: netpilot.v1.AdaptiveRoutingMigrationPreview
+	(*AdaptiveRoutePlanStatus)(nil),                   // 118: netpilot.v1.AdaptiveRoutePlanStatus
+	(*AdaptiveRoutePlanOutcome)(nil),                  // 119: netpilot.v1.AdaptiveRoutePlanOutcome
+	(*RoutingPolicyEvidence)(nil),                     // 120: netpilot.v1.RoutingPolicyEvidence
+	(*RoutingPolicyImpact)(nil),                       // 121: netpilot.v1.RoutingPolicyImpact
+	(*RuleOverlay)(nil),                               // 122: netpilot.v1.RuleOverlay
+	(*DecisionCache)(nil),                             // 123: netpilot.v1.DecisionCache
+	(*RuntimeTransferWindow)(nil),                     // 124: netpilot.v1.RuntimeTransferWindow
+	(*RuntimeTransferObservation)(nil),                // 125: netpilot.v1.RuntimeTransferObservation
+	(*RuntimeRouteDecision)(nil),                      // 126: netpilot.v1.RuntimeRouteDecision
+	(*RuntimeObservation)(nil),                        // 127: netpilot.v1.RuntimeObservation
+	(*MetricSample)(nil),                              // 128: netpilot.v1.MetricSample
+	(*RuntimeChange)(nil),                             // 129: netpilot.v1.RuntimeChange
+	(*RuntimeConfigRequest)(nil),                      // 130: netpilot.v1.RuntimeConfigRequest
+	(*SelectorGroupSelection)(nil),                    // 131: netpilot.v1.SelectorGroupSelection
+	(*SelectorGroupOverridesSnapshot)(nil),            // 132: netpilot.v1.SelectorGroupOverridesSnapshot
+	(*LiveSelectorGroupState)(nil),                    // 133: netpilot.v1.LiveSelectorGroupState
+	(*RuntimeConfigResponse)(nil),                     // 134: netpilot.v1.RuntimeConfigResponse
+	(*MihomoExecutionSummary)(nil),                    // 135: netpilot.v1.MihomoExecutionSummary
+	(*TunnelArtifactExecutionSummary)(nil),            // 136: netpilot.v1.TunnelArtifactExecutionSummary
+	(*TunnelArtifactClashAPI)(nil),                    // 137: netpilot.v1.TunnelArtifactClashAPI
+	(*PrepareTunnelArtifactRequest)(nil),              // 138: netpilot.v1.PrepareTunnelArtifactRequest
+	(*PrepareTunnelArtifactResponse)(nil),             // 139: netpilot.v1.PrepareTunnelArtifactResponse
+	(*PreviewProfileArtifactRequest)(nil),             // 140: netpilot.v1.PreviewProfileArtifactRequest
+	(*PreviewProfileArtifactResponse)(nil),            // 141: netpilot.v1.PreviewProfileArtifactResponse
+	(*CompiledRuntimeRule)(nil),                       // 142: netpilot.v1.CompiledRuntimeRule
+	(*RuntimePolicyCommand)(nil),                      // 143: netpilot.v1.RuntimePolicyCommand
+	(*SelectBuiltInPolicyCommand)(nil),                // 144: netpilot.v1.SelectBuiltInPolicyCommand
+	(*UpsertCustomRoutingPolicyCommand)(nil),          // 145: netpilot.v1.UpsertCustomRoutingPolicyCommand
+	(*InitialRoutingPolicySelection)(nil),             // 146: netpilot.v1.InitialRoutingPolicySelection
+	(*RoutingPolicyReconcileDecision)(nil),            // 147: netpilot.v1.RoutingPolicyReconcileDecision
+	(*UpsertRuntimePolicyRequest)(nil),                // 148: netpilot.v1.UpsertRuntimePolicyRequest
+	(*ListBuiltInPoliciesRequest)(nil),                // 149: netpilot.v1.ListBuiltInPoliciesRequest
+	(*BuiltInPolicyResolution)(nil),                   // 150: netpilot.v1.BuiltInPolicyResolution
+	(*ListBuiltInPoliciesResponse)(nil),               // 151: netpilot.v1.ListBuiltInPoliciesResponse
+	(*AdoptLegacyRoutingPolicyAuthorityRequest)(nil),  // 152: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest
+	(*AdoptLegacyRoutingPolicyAuthorityResponse)(nil), // 153: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse
+	(*RuleOverlayCommand)(nil),                        // 154: netpilot.v1.RuleOverlayCommand
+	(*UpdateRuleOverlayCommand)(nil),                  // 155: netpilot.v1.UpdateRuleOverlayCommand
+	(*UpsertRuleOverlayRequest)(nil),                  // 156: netpilot.v1.UpsertRuleOverlayRequest
+	(*DeleteRuleOverlayRequest)(nil),                  // 157: netpilot.v1.DeleteRuleOverlayRequest
+	(*ClearAllDecisionCache)(nil),                     // 158: netpilot.v1.ClearAllDecisionCache
+	(*DecisionCacheMatch)(nil),                        // 159: netpilot.v1.DecisionCacheMatch
+	(*ClearDecisionCacheRequest)(nil),                 // 160: netpilot.v1.ClearDecisionCacheRequest
+	(*RestoreDecisionCacheRequest)(nil),               // 161: netpilot.v1.RestoreDecisionCacheRequest
+	(*ClearRuntimeDiagnosticsRequest)(nil),            // 162: netpilot.v1.ClearRuntimeDiagnosticsRequest
+	(*RuntimeMutationResponse)(nil),                   // 163: netpilot.v1.RuntimeMutationResponse
+	(*ReconcileExpiredDecisionCachesRequest)(nil),     // 164: netpilot.v1.ReconcileExpiredDecisionCachesRequest
+	(*ReconcileExpiredDecisionCachesResponse)(nil),    // 165: netpilot.v1.ReconcileExpiredDecisionCachesResponse
+	(*RuntimeNodeTraffic)(nil),                        // 166: netpilot.v1.RuntimeNodeTraffic
+	(*RuntimeSessionNodeTraffic)(nil),                 // 167: netpilot.v1.RuntimeSessionNodeTraffic
+	(*RuntimeMonitorStatus)(nil),                      // 168: netpilot.v1.RuntimeMonitorStatus
+	(*RouteAuthoritySource)(nil),                      // 169: netpilot.v1.RouteAuthoritySource
+	(*ScopedEnhancementExecutionStatus)(nil),          // 170: netpilot.v1.ScopedEnhancementExecutionStatus
+	(*TunnelSessionRef)(nil),                          // 171: netpilot.v1.TunnelSessionRef
+	(*TunnelSessionCursor)(nil),                       // 172: netpilot.v1.TunnelSessionCursor
+	(*TunnelSessionExpectation)(nil),                  // 173: netpilot.v1.TunnelSessionExpectation
+	(*TunnelArtifactIdentity)(nil),                    // 174: netpilot.v1.TunnelArtifactIdentity
+	(*RuntimeEvidenceProducerRef)(nil),                // 175: netpilot.v1.RuntimeEvidenceProducerRef
+	(*RuntimeEvidenceProvenance)(nil),                 // 176: netpilot.v1.RuntimeEvidenceProvenance
+	(*RuntimeEvidenceOwner)(nil),                      // 177: netpilot.v1.RuntimeEvidenceOwner
+	(*CorruptTunnelSnapshot)(nil),                     // 178: netpilot.v1.CorruptTunnelSnapshot
+	(*HostStateVersion)(nil),                          // 179: netpilot.v1.HostStateVersion
+	(*TunnelArtifactApplySnapshot)(nil),               // 180: netpilot.v1.TunnelArtifactApplySnapshot
+	(*TunnelLifecycleSnapshot)(nil),                   // 181: netpilot.v1.TunnelLifecycleSnapshot
+	(*TunnelControlEndpoint)(nil),                     // 182: netpilot.v1.TunnelControlEndpoint
+	(*TunnelTransitionSnapshot)(nil),                  // 183: netpilot.v1.TunnelTransitionSnapshot
+	(*TunnelRuntimeEvent)(nil),                        // 184: netpilot.v1.TunnelRuntimeEvent
+	(*TunnelRuntimeSnapshot)(nil),                     // 185: netpilot.v1.TunnelRuntimeSnapshot
+	(*TunnelStatusRequest)(nil),                       // 186: netpilot.v1.TunnelStatusRequest
+	(*TunnelStatusResponse)(nil),                      // 187: netpilot.v1.TunnelStatusResponse
+	(*HostApplicationDiagnostics)(nil),                // 188: netpilot.v1.HostApplicationDiagnostics
+	(*UiSessionDiagnostics)(nil),                      // 189: netpilot.v1.UiSessionDiagnostics
+	(*UiFrameDiagnostics)(nil),                        // 190: netpilot.v1.UiFrameDiagnostics
+	(*PointerInputDiagnostics)(nil),                   // 191: netpilot.v1.PointerInputDiagnostics
+	(*UiWatchdogDiagnostics)(nil),                     // 192: netpilot.v1.UiWatchdogDiagnostics
+	(*UiTelemetryOwnerDiagnostics)(nil),               // 193: netpilot.v1.UiTelemetryOwnerDiagnostics
+	(*UiHostDiagnostics)(nil),                         // 194: netpilot.v1.UiHostDiagnostics
+	(*AndroidOsDiagnostics)(nil),                      // 195: netpilot.v1.AndroidOsDiagnostics
+	(*AndroidDeviceDiagnostics)(nil),                  // 196: netpilot.v1.AndroidDeviceDiagnostics
+	(*AndroidMainLooperDiagnostics)(nil),              // 197: netpilot.v1.AndroidMainLooperDiagnostics
+	(*AndroidApplicationExitInfo)(nil),                // 198: netpilot.v1.AndroidApplicationExitInfo
+	(*AndroidVpnExactRouteDiagnostics)(nil),           // 199: netpilot.v1.AndroidVpnExactRouteDiagnostics
+	(*AndroidVpnServiceDiagnosticsBinding)(nil),       // 200: netpilot.v1.AndroidVpnServiceDiagnosticsBinding
+	(*AndroidVpnDataPlaneDiagnostics)(nil),            // 201: netpilot.v1.AndroidVpnDataPlaneDiagnostics
+	(*AndroidHostDiagnostics)(nil),                    // 202: netpilot.v1.AndroidHostDiagnostics
+	(*HostDiagnosticCollectionIssue)(nil),             // 203: netpilot.v1.HostDiagnosticCollectionIssue
+	(*HostDiagnosticsSnapshot)(nil),                   // 204: netpilot.v1.HostDiagnosticsSnapshot
+	(*HostDiagnosticsRequest)(nil),                    // 205: netpilot.v1.HostDiagnosticsRequest
+	(*HostDiagnosticsResponse)(nil),                   // 206: netpilot.v1.HostDiagnosticsResponse
+	(*LoadUiPreferencesRequest)(nil),                  // 207: netpilot.v1.LoadUiPreferencesRequest
+	(*UiPreferences)(nil),                             // 208: netpilot.v1.UiPreferences
+	(*LoadUiPreferencesResponse)(nil),                 // 209: netpilot.v1.LoadUiPreferencesResponse
+	(*HostCommandReceipt)(nil),                        // 210: netpilot.v1.HostCommandReceipt
+	(*UpdateUiPreferencesRequest)(nil),                // 211: netpilot.v1.UpdateUiPreferencesRequest
+	(*UpdateUiPreferencesResponse)(nil),               // 212: netpilot.v1.UpdateUiPreferencesResponse
+	(*ApplyTunnelPreferencesRequest)(nil),             // 213: netpilot.v1.ApplyTunnelPreferencesRequest
+	(*ApplyTunnelPreferencesResponse)(nil),            // 214: netpilot.v1.ApplyTunnelPreferencesResponse
+	(*StartTunnelRequest)(nil),                        // 215: netpilot.v1.StartTunnelRequest
+	(*StartTunnelResponse)(nil),                       // 216: netpilot.v1.StartTunnelResponse
+	(*StopTunnelRequest)(nil),                         // 217: netpilot.v1.StopTunnelRequest
+	(*StopTunnelResponse)(nil),                        // 218: netpilot.v1.StopTunnelResponse
+	(*RecoverTunnelSessionRequest)(nil),               // 219: netpilot.v1.RecoverTunnelSessionRequest
+	(*TunnelSessionRecoveryEvidence)(nil),             // 220: netpilot.v1.TunnelSessionRecoveryEvidence
+	(*RecoverTunnelSessionResponse)(nil),              // 221: netpilot.v1.RecoverTunnelSessionResponse
+	(*QueryHostCommandRequest)(nil),                   // 222: netpilot.v1.QueryHostCommandRequest
+	(*QueryHostCommandResponse)(nil),                  // 223: netpilot.v1.QueryHostCommandResponse
+	(*ListHostCommandsRequest)(nil),                   // 224: netpilot.v1.ListHostCommandsRequest
+	(*ListHostCommandsResponse)(nil),                  // 225: netpilot.v1.ListHostCommandsResponse
+	(*HostSnapshotRequest)(nil),                       // 226: netpilot.v1.HostSnapshotRequest
+	(*HostDurableSnapshot)(nil),                       // 227: netpilot.v1.HostDurableSnapshot
+	(*HostSnapshotResponse)(nil),                      // 228: netpilot.v1.HostSnapshotResponse
+	(*NotificationPermissionStatusRequest)(nil),       // 229: netpilot.v1.NotificationPermissionStatusRequest
+	(*NotificationPermissionStatusResponse)(nil),      // 230: netpilot.v1.NotificationPermissionStatusResponse
+	(*ReportUiHeartbeatRequest)(nil),                  // 231: netpilot.v1.ReportUiHeartbeatRequest
+	(*ReportUiSessionEndRequest)(nil),                 // 232: netpilot.v1.ReportUiSessionEndRequest
+	(*UiTelemetryReceipt)(nil),                        // 233: netpilot.v1.UiTelemetryReceipt
+	(*ReportUiHeartbeatResponse)(nil),                 // 234: netpilot.v1.ReportUiHeartbeatResponse
+	(*ReportUiSessionEndResponse)(nil),                // 235: netpilot.v1.ReportUiSessionEndResponse
+	(*ProbePathsRequest)(nil),                         // 236: netpilot.v1.ProbePathsRequest
+	(*PathProbeResult)(nil),                           // 237: netpilot.v1.PathProbeResult
+	(*ProbePathsResponse)(nil),                        // 238: netpilot.v1.ProbePathsResponse
+	(*ActivityRequestRef)(nil),                        // 239: netpilot.v1.ActivityRequestRef
+	(*ActivityResumeFence)(nil),                       // 240: netpilot.v1.ActivityResumeFence
+	(*ActivityRequestReceipt)(nil),                    // 241: netpilot.v1.ActivityRequestReceipt
+	(*QueryActivityRequest)(nil),                      // 242: netpilot.v1.QueryActivityRequest
+	(*ActivityRequestCancelled)(nil),                  // 243: netpilot.v1.ActivityRequestCancelled
+	(*ActivityRequestExpired)(nil),                    // 244: netpilot.v1.ActivityRequestExpired
+	(*BeginEnsureNotificationPermissionRequest)(nil),  // 245: netpilot.v1.BeginEnsureNotificationPermissionRequest
+	(*EnsureNotificationPermissionRequest)(nil),       // 246: netpilot.v1.EnsureNotificationPermissionRequest
+	(*EnsureNotificationPermissionResponse)(nil),      // 247: netpilot.v1.EnsureNotificationPermissionResponse
+	(*BeginOpenSettingsRequest)(nil),                  // 248: netpilot.v1.BeginOpenSettingsRequest
+	(*OpenSettingsRequest)(nil),                       // 249: netpilot.v1.OpenSettingsRequest
+	(*SettingsActivityStatus)(nil),                    // 250: netpilot.v1.SettingsActivityStatus
+	(*SettingsActivityCompleted)(nil),                 // 251: netpilot.v1.SettingsActivityCompleted
+	(*OpenSettingsResponse)(nil),                      // 252: netpilot.v1.OpenSettingsResponse
+	(*DiagnosticsExportManifest)(nil),                 // 253: netpilot.v1.DiagnosticsExportManifest
+	(*DiagnosticsExportChunk)(nil),                    // 254: netpilot.v1.DiagnosticsExportChunk
+	(*BeginExportDiagnosticsRequest)(nil),             // 255: netpilot.v1.BeginExportDiagnosticsRequest
+	(*AppendDiagnosticsExportChunkRequest)(nil),       // 256: netpilot.v1.AppendDiagnosticsExportChunkRequest
+	(*ExportDiagnosticsRequest)(nil),                  // 257: netpilot.v1.ExportDiagnosticsRequest
+	(*DiagnosticsExportProgress)(nil),                 // 258: netpilot.v1.DiagnosticsExportProgress
+	(*DiagnosticsExportCompleted)(nil),                // 259: netpilot.v1.DiagnosticsExportCompleted
+	(*ExportDiagnosticsResponse)(nil),                 // 260: netpilot.v1.ExportDiagnosticsResponse
+	(*BeginPickProfileFileRequest)(nil),               // 261: netpilot.v1.BeginPickProfileFileRequest
+	(*PickProfileFileRequest)(nil),                    // 262: netpilot.v1.PickProfileFileRequest
+	(*PickedProfileFile)(nil),                         // 263: netpilot.v1.PickedProfileFile
+	(*PickProfileFileResponse)(nil),                   // 264: netpilot.v1.PickProfileFileResponse
+	(*RuntimeEnhancementTLSHelloRace)(nil),            // 265: netpilot.v1.RuntimeEnhancementTLSHelloRace
+	nil,                                               // 266: netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
+	nil,                                               // 267: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	(*MutationReceipt)(nil),                           // 268: netpilot.v1.MutationReceipt
+	(*StateVersion)(nil),                              // 269: netpilot.v1.StateVersion
+	(*TunnelArtifactHostExecutionCapability)(nil),     // 270: netpilot.v1.TunnelArtifactHostExecutionCapability
+	(*StructuredError)(nil),                           // 271: netpilot.v1.StructuredError
+	(ErrorCode)(0),                                    // 272: netpilot.v1.ErrorCode
+	(*MutationRef)(nil),                               // 273: netpilot.v1.MutationRef
+	(MutationState)(0),                                // 274: netpilot.v1.MutationState
+	(Operation)(0),                                    // 275: netpilot.v1.Operation
 }
 var file_netpilot_v1_read_models_proto_depIdxs = []int32{
-	45,  // 0: netpilot.v1.Profile.nodes:type_name -> netpilot.v1.ProfileNode
-	46,  // 1: netpilot.v1.Profile.proxy_groups:type_name -> netpilot.v1.ProfileProxyGroup
-	47,  // 2: netpilot.v1.Profile.rules:type_name -> netpilot.v1.ProfileRouteRule
-	48,  // 3: netpilot.v1.ProfileRecord.profile:type_name -> netpilot.v1.Profile
-	43,  // 4: netpilot.v1.ProfileRecord.compile_summary:type_name -> netpilot.v1.CompileSummary
-	50,  // 5: netpilot.v1.ProfileContentLease.descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	50,  // 6: netpilot.v1.ImportProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	48,  // 7: netpilot.v1.ImportProfileResponse.profile:type_name -> netpilot.v1.Profile
-	50,  // 8: netpilot.v1.SaveProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	143, // 9: netpilot.v1.SaveProfileRequest.initial_routing_policy:type_name -> netpilot.v1.InitialRoutingPolicySelection
-	144, // 10: netpilot.v1.SaveProfileRequest.routing_policy_reconcile:type_name -> netpilot.v1.RoutingPolicyReconcileDecision
-	265, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	266, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	44,  // 13: netpilot.v1.ListProfilesResponse.profiles:type_name -> netpilot.v1.ProfileSummary
-	266, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	266, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
-	266, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	48,  // 17: netpilot.v1.GetProfileDetailResponse.profile:type_name -> netpilot.v1.Profile
-	266, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
-	51,  // 19: netpilot.v1.BeginPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	51,  // 20: netpilot.v1.AppendPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	51,  // 21: netpilot.v1.QueryPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	51,  // 22: netpilot.v1.FinalizePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	51,  // 23: netpilot.v1.ReleasePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
-	62,  // 24: netpilot.v1.PutProfileContentRequest.begin:type_name -> netpilot.v1.BeginPutProfileContentRequest
-	63,  // 25: netpilot.v1.PutProfileContentRequest.append:type_name -> netpilot.v1.AppendPutProfileContentRequest
-	64,  // 26: netpilot.v1.PutProfileContentRequest.query:type_name -> netpilot.v1.QueryPutProfileContentRequest
-	65,  // 27: netpilot.v1.PutProfileContentRequest.finalize:type_name -> netpilot.v1.FinalizePutProfileContentRequest
-	66,  // 28: netpilot.v1.PutProfileContentRequest.release:type_name -> netpilot.v1.ReleasePutProfileContentRequest
-	51,  // 29: netpilot.v1.PutProfileContentResponse.lease:type_name -> netpilot.v1.ProfileContentLease
+	48,  // 0: netpilot.v1.Profile.nodes:type_name -> netpilot.v1.ProfileNode
+	49,  // 1: netpilot.v1.Profile.proxy_groups:type_name -> netpilot.v1.ProfileProxyGroup
+	50,  // 2: netpilot.v1.Profile.rules:type_name -> netpilot.v1.ProfileRouteRule
+	51,  // 3: netpilot.v1.ProfileRecord.profile:type_name -> netpilot.v1.Profile
+	46,  // 4: netpilot.v1.ProfileRecord.compile_summary:type_name -> netpilot.v1.CompileSummary
+	53,  // 5: netpilot.v1.ProfileContentLease.descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	53,  // 6: netpilot.v1.ImportProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	51,  // 7: netpilot.v1.ImportProfileResponse.profile:type_name -> netpilot.v1.Profile
+	53,  // 8: netpilot.v1.SaveProfileRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	146, // 9: netpilot.v1.SaveProfileRequest.initial_routing_policy:type_name -> netpilot.v1.InitialRoutingPolicySelection
+	147, // 10: netpilot.v1.SaveProfileRequest.routing_policy_reconcile:type_name -> netpilot.v1.RoutingPolicyReconcileDecision
+	268, // 11: netpilot.v1.SaveProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	269, // 12: netpilot.v1.ListProfilesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	47,  // 13: netpilot.v1.ListProfilesResponse.profiles:type_name -> netpilot.v1.ProfileSummary
+	269, // 14: netpilot.v1.ListProfilesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	269, // 15: netpilot.v1.GetProfileContentResponse.state_version:type_name -> netpilot.v1.StateVersion
+	269, // 16: netpilot.v1.GetProfileDetailRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	51,  // 17: netpilot.v1.GetProfileDetailResponse.profile:type_name -> netpilot.v1.Profile
+	269, // 18: netpilot.v1.GetProfileDetailResponse.state_version:type_name -> netpilot.v1.StateVersion
+	54,  // 19: netpilot.v1.BeginPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	54,  // 20: netpilot.v1.AppendPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	54,  // 21: netpilot.v1.QueryPutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	54,  // 22: netpilot.v1.FinalizePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	54,  // 23: netpilot.v1.ReleasePutProfileContentRequest.lease:type_name -> netpilot.v1.ProfileContentLease
+	65,  // 24: netpilot.v1.PutProfileContentRequest.begin:type_name -> netpilot.v1.BeginPutProfileContentRequest
+	66,  // 25: netpilot.v1.PutProfileContentRequest.append:type_name -> netpilot.v1.AppendPutProfileContentRequest
+	67,  // 26: netpilot.v1.PutProfileContentRequest.query:type_name -> netpilot.v1.QueryPutProfileContentRequest
+	68,  // 27: netpilot.v1.PutProfileContentRequest.finalize:type_name -> netpilot.v1.FinalizePutProfileContentRequest
+	69,  // 28: netpilot.v1.PutProfileContentRequest.release:type_name -> netpilot.v1.ReleasePutProfileContentRequest
+	54,  // 29: netpilot.v1.PutProfileContentResponse.lease:type_name -> netpilot.v1.ProfileContentLease
 	15,  // 30: netpilot.v1.PutProfileContentResponse.state:type_name -> netpilot.v1.PutProfileContentState
-	265, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	266, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
-	44,  // 33: netpilot.v1.ProfileCatalogMutationOwner.summary:type_name -> netpilot.v1.ProfileSummary
-	71,  // 34: netpilot.v1.RenameProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	265, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	71,  // 36: netpilot.v1.DeleteProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
-	265, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	76,  // 38: netpilot.v1.GetProfileLifecycleResponse.revisions:type_name -> netpilot.v1.ProfileRevisionSummary
-	77,  // 39: netpilot.v1.GetProfileLifecycleResponse.subscription:type_name -> netpilot.v1.ProfileSubscriptionMetadata
-	50,  // 40: netpilot.v1.GetProfileRevisionResponse.backup_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	268, // 31: netpilot.v1.ActivateProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	269, // 32: netpilot.v1.ProfileCatalogMutationOwner.catalog_state_version:type_name -> netpilot.v1.StateVersion
+	47,  // 33: netpilot.v1.ProfileCatalogMutationOwner.summary:type_name -> netpilot.v1.ProfileSummary
+	74,  // 34: netpilot.v1.RenameProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
+	268, // 35: netpilot.v1.RenameProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	74,  // 36: netpilot.v1.DeleteProfileRequest.owner:type_name -> netpilot.v1.ProfileCatalogMutationOwner
+	268, // 37: netpilot.v1.DeleteProfileResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	79,  // 38: netpilot.v1.GetProfileLifecycleResponse.revisions:type_name -> netpilot.v1.ProfileRevisionSummary
+	80,  // 39: netpilot.v1.GetProfileLifecycleResponse.subscription:type_name -> netpilot.v1.ProfileSubscriptionMetadata
+	53,  // 40: netpilot.v1.GetProfileRevisionResponse.backup_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
 	16,  // 41: netpilot.v1.ProfileUpdateCommand.kind:type_name -> netpilot.v1.ProfileUpdateKind
-	50,  // 42: netpilot.v1.ProfileUpdateCommand.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	82,  // 43: netpilot.v1.PreviewProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
-	48,  // 44: netpilot.v1.PreviewProfileUpdateResponse.profile:type_name -> netpilot.v1.Profile
-	85,  // 45: netpilot.v1.PreviewProfileUpdateResponse.current_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
-	85,  // 46: netpilot.v1.PreviewProfileUpdateResponse.candidate_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
-	112, // 47: netpilot.v1.ProfileUpdateSettingsSummary.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
+	53,  // 42: netpilot.v1.ProfileUpdateCommand.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	85,  // 43: netpilot.v1.PreviewProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
+	51,  // 44: netpilot.v1.PreviewProfileUpdateResponse.profile:type_name -> netpilot.v1.Profile
+	88,  // 45: netpilot.v1.PreviewProfileUpdateResponse.current_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
+	88,  // 46: netpilot.v1.PreviewProfileUpdateResponse.candidate_settings:type_name -> netpilot.v1.ProfileUpdateSettingsSummary
+	115, // 47: netpilot.v1.ProfileUpdateSettingsSummary.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
 	17,  // 48: netpilot.v1.ProfileUpdateSettingsSummary.app_scope_mode:type_name -> netpilot.v1.AppVpnScopeMode
-	82,  // 49: netpilot.v1.ApplyProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
+	85,  // 49: netpilot.v1.ApplyProfileUpdateRequest.command:type_name -> netpilot.v1.ProfileUpdateCommand
 	17,  // 50: netpilot.v1.AppVpnScope.mode:type_name -> netpilot.v1.AppVpnScopeMode
-	88,  // 51: netpilot.v1.GetAppVpnScopeResponse.scope:type_name -> netpilot.v1.AppVpnScope
-	88,  // 52: netpilot.v1.UpdateAppVpnScopeRequest.scope:type_name -> netpilot.v1.AppVpnScope
-	93,  // 53: netpilot.v1.ListInstalledAppsResponse.apps:type_name -> netpilot.v1.InstalledApp
-	96,  // 54: netpilot.v1.ReadRuleDraftResponse.documents:type_name -> netpilot.v1.RuleDraftDocument
-	97,  // 55: netpilot.v1.ReadRuleDraftResponse.metadata:type_name -> netpilot.v1.RuleDraftMetadata
-	96,  // 56: netpilot.v1.WriteRuleDraftRequest.document:type_name -> netpilot.v1.RuleDraftDocument
-	96,  // 57: netpilot.v1.WriteRuleDraftResponse.document:type_name -> netpilot.v1.RuleDraftDocument
-	95,  // 58: netpilot.v1.DeleteRuleDraftRequest.key:type_name -> netpilot.v1.RuleDraftKey
-	51,  // 59: netpilot.v1.FetchProfileSubscriptionResponse.lease:type_name -> netpilot.v1.ProfileContentLease
+	91,  // 51: netpilot.v1.GetAppVpnScopeResponse.scope:type_name -> netpilot.v1.AppVpnScope
+	91,  // 52: netpilot.v1.UpdateAppVpnScopeRequest.scope:type_name -> netpilot.v1.AppVpnScope
+	96,  // 53: netpilot.v1.ListInstalledAppsResponse.apps:type_name -> netpilot.v1.InstalledApp
+	99,  // 54: netpilot.v1.ReadRuleDraftResponse.documents:type_name -> netpilot.v1.RuleDraftDocument
+	100, // 55: netpilot.v1.ReadRuleDraftResponse.metadata:type_name -> netpilot.v1.RuleDraftMetadata
+	99,  // 56: netpilot.v1.WriteRuleDraftRequest.document:type_name -> netpilot.v1.RuleDraftDocument
+	99,  // 57: netpilot.v1.WriteRuleDraftResponse.document:type_name -> netpilot.v1.RuleDraftDocument
+	98,  // 58: netpilot.v1.DeleteRuleDraftRequest.key:type_name -> netpilot.v1.RuleDraftKey
+	54,  // 59: netpilot.v1.FetchProfileSubscriptionResponse.lease:type_name -> netpilot.v1.ProfileContentLease
 	18,  // 60: netpilot.v1.ProfileSubscriptionCheckSettingsResponse.status:type_name -> netpilot.v1.SubscriptionCheckStatus
 	2,   // 61: netpilot.v1.PathRef.type:type_name -> netpilot.v1.PathType
-	108, // 62: netpilot.v1.RuntimePolicy.candidate_paths:type_name -> netpilot.v1.PathRef
+	111, // 62: netpilot.v1.RuntimePolicy.candidate_paths:type_name -> netpilot.v1.PathRef
 	0,   // 63: netpilot.v1.RuntimePolicy.strategy:type_name -> netpilot.v1.RuntimeStrategy
 	1,   // 64: netpilot.v1.RuntimePolicy.log_level:type_name -> netpilot.v1.RuntimeLogLevel
-	108, // 65: netpilot.v1.RoutingPolicyIssue.path:type_name -> netpilot.v1.PathRef
+	111, // 65: netpilot.v1.RoutingPolicyIssue.path:type_name -> netpilot.v1.PathRef
 	3,   // 66: netpilot.v1.RoutingPolicyBundle.mode:type_name -> netpilot.v1.RoutingPolicyMode
-	110, // 67: netpilot.v1.RoutingPolicyBundle.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
-	109, // 68: netpilot.v1.RoutingPolicyBundle.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	113, // 67: netpilot.v1.RoutingPolicyBundle.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	112, // 68: netpilot.v1.RoutingPolicyBundle.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
 	5,   // 69: netpilot.v1.RoutingPolicyBundle.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	111, // 70: netpilot.v1.RoutingPolicyBundle.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	114, // 70: netpilot.v1.RoutingPolicyBundle.issues:type_name -> netpilot.v1.RoutingPolicyIssue
 	4,   // 71: netpilot.v1.RoutingPolicyBundle.migration_state:type_name -> netpilot.v1.RoutingPolicyMigrationState
 	6,   // 72: netpilot.v1.AdaptiveRoutingPolicySummary.adaptive_scope:type_name -> netpilot.v1.AdaptiveRoutingScope
 	7,   // 73: netpilot.v1.AdaptiveRoutingPolicySummary.enforcement_mode:type_name -> netpilot.v1.AdaptiveRoutingEnforcementMode
 	8,   // 74: netpilot.v1.AdaptiveRoutingMigrationPreview.state:type_name -> netpilot.v1.AdaptiveRoutingMigrationState
-	110, // 75: netpilot.v1.AdaptiveRoutingMigrationPreview.target_built_in:type_name -> netpilot.v1.BuiltInPolicyRef
-	108, // 76: netpilot.v1.AdaptiveRoutingMigrationPreview.selected_proxy_path:type_name -> netpilot.v1.PathRef
-	108, // 77: netpilot.v1.AdaptiveRoutePlanStatus.primary:type_name -> netpilot.v1.PathRef
-	108, // 78: netpilot.v1.AdaptiveRoutePlanStatus.secondary:type_name -> netpilot.v1.PathRef
+	113, // 75: netpilot.v1.AdaptiveRoutingMigrationPreview.target_built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	111, // 76: netpilot.v1.AdaptiveRoutingMigrationPreview.selected_proxy_path:type_name -> netpilot.v1.PathRef
+	111, // 77: netpilot.v1.AdaptiveRoutePlanStatus.primary:type_name -> netpilot.v1.PathRef
+	111, // 78: netpilot.v1.AdaptiveRoutePlanStatus.secondary:type_name -> netpilot.v1.PathRef
 	10,  // 79: netpilot.v1.AdaptiveRoutePlanStatus.constraint_class:type_name -> netpilot.v1.AdaptiveRouteConstraintClass
 	11,  // 80: netpilot.v1.AdaptiveRoutePlanStatus.constraint_source:type_name -> netpilot.v1.AdaptiveRouteConstraintSource
 	7,   // 81: netpilot.v1.AdaptiveRoutePlanStatus.enforcement_mode:type_name -> netpilot.v1.AdaptiveRoutingEnforcementMode
 	9,   // 82: netpilot.v1.AdaptiveRoutePlanStatus.reason:type_name -> netpilot.v1.AdaptiveRoutePlanReason
 	3,   // 83: netpilot.v1.RoutingPolicyEvidence.mode:type_name -> netpilot.v1.RoutingPolicyMode
-	110, // 84: netpilot.v1.RoutingPolicyEvidence.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
+	113, // 84: netpilot.v1.RoutingPolicyEvidence.built_in:type_name -> netpilot.v1.BuiltInPolicyRef
 	5,   // 85: netpilot.v1.RoutingPolicyImpact.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	111, // 86: netpilot.v1.RoutingPolicyImpact.issues:type_name -> netpilot.v1.RoutingPolicyIssue
-	108, // 87: netpilot.v1.RuleOverlay.candidate_paths:type_name -> netpilot.v1.PathRef
+	114, // 86: netpilot.v1.RoutingPolicyImpact.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	111, // 87: netpilot.v1.RuleOverlay.candidate_paths:type_name -> netpilot.v1.PathRef
 	0,   // 88: netpilot.v1.RuleOverlay.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	108, // 89: netpilot.v1.RuleOverlay.fixed_path:type_name -> netpilot.v1.PathRef
-	108, // 90: netpilot.v1.DecisionCache.selected_path:type_name -> netpilot.v1.PathRef
+	111, // 89: netpilot.v1.RuleOverlay.fixed_path:type_name -> netpilot.v1.PathRef
+	111, // 90: netpilot.v1.DecisionCache.selected_path:type_name -> netpilot.v1.PathRef
 	0,   // 91: netpilot.v1.DecisionCache.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	121, // 92: netpilot.v1.RuntimeTransferObservation.windows:type_name -> netpilot.v1.RuntimeTransferWindow
+	124, // 92: netpilot.v1.RuntimeTransferObservation.windows:type_name -> netpilot.v1.RuntimeTransferWindow
 	20,  // 93: netpilot.v1.RuntimeRouteDecision.reason:type_name -> netpilot.v1.RuntimeRouteChangeReason
-	173, // 94: netpilot.v1.RuntimeObservation.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	122, // 95: netpilot.v1.RuntimeObservation.transfer:type_name -> netpilot.v1.RuntimeTransferObservation
-	19,  // 96: netpilot.v1.RuntimeObservation.route_source:type_name -> netpilot.v1.RuntimeRouteSource
-	123, // 97: netpilot.v1.RuntimeObservation.route_decision:type_name -> netpilot.v1.RuntimeRouteDecision
-	108, // 98: netpilot.v1.MetricSample.path:type_name -> netpilot.v1.PathRef
-	173, // 99: netpilot.v1.MetricSample.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	21,  // 100: netpilot.v1.MetricSample.attempt_source:type_name -> netpilot.v1.FlowAttemptSource
-	109, // 101: netpilot.v1.RuntimeChange.previous_runtime_policy:type_name -> netpilot.v1.RuntimePolicy
-	119, // 102: netpilot.v1.RuntimeChange.previous_rule_overlay:type_name -> netpilot.v1.RuleOverlay
-	120, // 103: netpilot.v1.RuntimeChange.previous_decision_cache:type_name -> netpilot.v1.DecisionCache
-	125, // 104: netpilot.v1.RuntimeChange.previous_metric_samples:type_name -> netpilot.v1.MetricSample
-	128, // 105: netpilot.v1.SelectorGroupOverridesSnapshot.selections:type_name -> netpilot.v1.SelectorGroupSelection
-	263, // 106: netpilot.v1.LiveSelectorGroupState.member_latency_ms:type_name -> netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
-	109, // 107: netpilot.v1.RuntimeConfigResponse.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
-	108, // 108: netpilot.v1.RuntimeConfigResponse.available_paths:type_name -> netpilot.v1.PathRef
-	119, // 109: netpilot.v1.RuntimeConfigResponse.rule_overlays:type_name -> netpilot.v1.RuleOverlay
-	120, // 110: netpilot.v1.RuntimeConfigResponse.decision_cache:type_name -> netpilot.v1.DecisionCache
-	124, // 111: netpilot.v1.RuntimeConfigResponse.observations:type_name -> netpilot.v1.RuntimeObservation
-	125, // 112: netpilot.v1.RuntimeConfigResponse.metric_samples:type_name -> netpilot.v1.MetricSample
-	126, // 113: netpilot.v1.RuntimeConfigResponse.change_history:type_name -> netpilot.v1.RuntimeChange
-	266, // 114: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
-	112, // 115: netpilot.v1.RuntimeConfigResponse.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
-	113, // 116: netpilot.v1.RuntimeConfigResponse.adaptive_routing_policy:type_name -> netpilot.v1.AdaptiveRoutingPolicySummary
-	114, // 117: netpilot.v1.RuntimeConfigResponse.adaptive_routing_migration:type_name -> netpilot.v1.AdaptiveRoutingMigrationPreview
-	129, // 118: netpilot.v1.RuntimeConfigResponse.selector_overrides:type_name -> netpilot.v1.SelectorGroupOverridesSnapshot
-	23,  // 119: netpilot.v1.MihomoExecutionSummary.tun_execution_mode:type_name -> netpilot.v1.TunnelArtifactTunExecutionMode
-	132, // 120: netpilot.v1.TunnelArtifactExecutionSummary.mihomo:type_name -> netpilot.v1.MihomoExecutionSummary
-	266, // 121: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	22,  // 122: netpilot.v1.PrepareTunnelArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	134, // 123: netpilot.v1.PrepareTunnelArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	267, // 124: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	266, // 125: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
-	22,  // 126: netpilot.v1.PrepareTunnelArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	139, // 127: netpilot.v1.PrepareTunnelArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	267, // 128: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	133, // 129: netpilot.v1.PrepareTunnelArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
-	117, // 130: netpilot.v1.PrepareTunnelArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
-	88,  // 131: netpilot.v1.PrepareTunnelArtifactResponse.app_scope:type_name -> netpilot.v1.AppVpnScope
-	50,  // 132: netpilot.v1.PreviewProfileArtifactRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	266, // 133: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	22,  // 134: netpilot.v1.PreviewProfileArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	134, // 135: netpilot.v1.PreviewProfileArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
-	267, // 136: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	50,  // 137: netpilot.v1.PreviewProfileArtifactResponse.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
-	266, // 138: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
-	22,  // 139: netpilot.v1.PreviewProfileArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
-	139, // 140: netpilot.v1.PreviewProfileArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
-	267, // 141: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
-	133, // 142: netpilot.v1.PreviewProfileArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
-	117, // 143: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
-	118, // 144: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_impact:type_name -> netpilot.v1.RoutingPolicyImpact
-	108, // 145: netpilot.v1.CompiledRuntimeRule.path:type_name -> netpilot.v1.PathRef
-	108, // 146: netpilot.v1.RuntimePolicyCommand.candidate_paths:type_name -> netpilot.v1.PathRef
-	0,   // 147: netpilot.v1.RuntimePolicyCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	1,   // 148: netpilot.v1.RuntimePolicyCommand.log_level:type_name -> netpilot.v1.RuntimeLogLevel
-	110, // 149: netpilot.v1.SelectBuiltInPolicyCommand.ref:type_name -> netpilot.v1.BuiltInPolicyRef
-	108, // 150: netpilot.v1.SelectBuiltInPolicyCommand.selected_proxy_path:type_name -> netpilot.v1.PathRef
-	140, // 151: netpilot.v1.UpsertCustomRoutingPolicyCommand.runtime_policy:type_name -> netpilot.v1.RuntimePolicyCommand
-	141, // 152: netpilot.v1.InitialRoutingPolicySelection.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	142, // 153: netpilot.v1.InitialRoutingPolicySelection.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
-	141, // 154: netpilot.v1.RoutingPolicyReconcileDecision.accept_builtin_resolution:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	140, // 155: netpilot.v1.UpsertRuntimePolicyRequest.policy:type_name -> netpilot.v1.RuntimePolicyCommand
-	141, // 156: netpilot.v1.UpsertRuntimePolicyRequest.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
-	142, // 157: netpilot.v1.UpsertRuntimePolicyRequest.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
-	266, // 158: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
-	110, // 159: netpilot.v1.BuiltInPolicyResolution.ref:type_name -> netpilot.v1.BuiltInPolicyRef
-	5,   // 160: netpilot.v1.BuiltInPolicyResolution.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
-	112, // 161: netpilot.v1.BuiltInPolicyResolution.resolved:type_name -> netpilot.v1.RoutingPolicyBundle
-	111, // 162: netpilot.v1.BuiltInPolicyResolution.issues:type_name -> netpilot.v1.RoutingPolicyIssue
-	147, // 163: netpilot.v1.ListBuiltInPoliciesResponse.policies:type_name -> netpilot.v1.BuiltInPolicyResolution
-	266, // 164: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	266, // 165: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
-	176, // 166: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.legacy_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	265, // 167: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	13,  // 168: netpilot.v1.RuleOverlayCommand.kind:type_name -> netpilot.v1.RuntimeMatchKind
-	108, // 169: netpilot.v1.RuleOverlayCommand.candidate_paths:type_name -> netpilot.v1.PathRef
-	0,   // 170: netpilot.v1.RuleOverlayCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
-	108, // 171: netpilot.v1.RuleOverlayCommand.fixed_path:type_name -> netpilot.v1.PathRef
-	151, // 172: netpilot.v1.UpdateRuleOverlayCommand.rule:type_name -> netpilot.v1.RuleOverlayCommand
-	151, // 173: netpilot.v1.UpsertRuleOverlayRequest.create:type_name -> netpilot.v1.RuleOverlayCommand
-	152, // 174: netpilot.v1.UpsertRuleOverlayRequest.update:type_name -> netpilot.v1.UpdateRuleOverlayCommand
-	13,  // 175: netpilot.v1.DecisionCacheMatch.match_kind:type_name -> netpilot.v1.RuntimeMatchKind
-	155, // 176: netpilot.v1.ClearDecisionCacheRequest.all:type_name -> netpilot.v1.ClearAllDecisionCache
-	156, // 177: netpilot.v1.ClearDecisionCacheRequest.match:type_name -> netpilot.v1.DecisionCacheMatch
-	265, // 178: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
-	266, // 179: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
-	264, // 180: netpilot.v1.RuntimeSessionNodeTraffic.nodes:type_name -> netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
-	24,  // 181: netpilot.v1.RuntimeMonitorStatus.connection_state:type_name -> netpilot.v1.RuntimeMonitorConnectionState
-	115, // 182: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan:type_name -> netpilot.v1.AdaptiveRoutePlanStatus
-	116, // 183: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_outcome:type_name -> netpilot.v1.AdaptiveRoutePlanOutcome
-	12,  // 184: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_refresh_state:type_name -> netpilot.v1.AdaptiveRoutePlanRefreshState
-	167, // 185: netpilot.v1.RuntimeMonitorStatus.scoped_enhancement:type_name -> netpilot.v1.ScopedEnhancementExecutionStatus
-	166, // 186: netpilot.v1.RuntimeMonitorStatus.route_authority_source:type_name -> netpilot.v1.RouteAuthoritySource
-	164, // 187: netpilot.v1.RuntimeMonitorStatus.session_node_traffic:type_name -> netpilot.v1.RuntimeSessionNodeTraffic
-	168, // 188: netpilot.v1.TunnelSessionCursor.ref:type_name -> netpilot.v1.TunnelSessionRef
-	169, // 189: netpilot.v1.TunnelSessionExpectation.session:type_name -> netpilot.v1.TunnelSessionCursor
-	175, // 190: netpilot.v1.TunnelSessionExpectation.corrupt:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	266, // 191: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
-	26,  // 192: netpilot.v1.RuntimeEvidenceProducerRef.kind:type_name -> netpilot.v1.RuntimeEvidenceProducerKind
-	169, // 193: netpilot.v1.RuntimeEvidenceProvenance.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	171, // 194: netpilot.v1.RuntimeEvidenceProvenance.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	172, // 195: netpilot.v1.RuntimeEvidenceProvenance.producer:type_name -> netpilot.v1.RuntimeEvidenceProducerRef
-	169, // 196: netpilot.v1.RuntimeEvidenceOwner.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	171, // 197: netpilot.v1.RuntimeEvidenceOwner.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	25,  // 198: netpilot.v1.TunnelArtifactApplySnapshot.state:type_name -> netpilot.v1.TunnelArtifactApplyState
-	266, // 199: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
-	266, // 200: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
-	171, // 201: netpilot.v1.TunnelArtifactApplySnapshot.desired_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	171, // 202: netpilot.v1.TunnelArtifactApplySnapshot.applied_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
-	268, // 203: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
-	14,  // 204: netpilot.v1.TunnelLifecycleSnapshot.state:type_name -> netpilot.v1.TunnelLifecycleState
-	170, // 205: netpilot.v1.TunnelLifecycleSnapshot.session:type_name -> netpilot.v1.TunnelSessionExpectation
-	176, // 206: netpilot.v1.TunnelLifecycleSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	177, // 207: netpilot.v1.TunnelLifecycleSnapshot.artifact_apply:type_name -> netpilot.v1.TunnelArtifactApplySnapshot
-	268, // 208: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
-	27,  // 209: netpilot.v1.TunnelTransitionSnapshot.phase:type_name -> netpilot.v1.TunnelTransitionPhase
-	28,  // 210: netpilot.v1.TunnelRuntimeEvent.kind:type_name -> netpilot.v1.TunnelRuntimeEventKind
-	14,  // 211: netpilot.v1.TunnelRuntimeEvent.lifecycle_state:type_name -> netpilot.v1.TunnelLifecycleState
-	179, // 212: netpilot.v1.TunnelRuntimeSnapshot.control_endpoint:type_name -> netpilot.v1.TunnelControlEndpoint
-	165, // 213: netpilot.v1.TunnelRuntimeSnapshot.monitor:type_name -> netpilot.v1.RuntimeMonitorStatus
-	181, // 214: netpilot.v1.TunnelRuntimeSnapshot.events:type_name -> netpilot.v1.TunnelRuntimeEvent
-	180, // 215: netpilot.v1.TunnelRuntimeSnapshot.transition:type_name -> netpilot.v1.TunnelTransitionSnapshot
-	178, // 216: netpilot.v1.TunnelStatusResponse.lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
-	182, // 217: netpilot.v1.TunnelStatusResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
-	36,  // 218: netpilot.v1.UiSessionDiagnostics.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 219: netpilot.v1.UiSessionDiagnostics.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	37,  // 220: netpilot.v1.PointerInputDiagnostics.last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
-	36,  // 221: netpilot.v1.UiWatchdogDiagnostics.last_stall_lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 222: netpilot.v1.UiWatchdogDiagnostics.last_stall_tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	29,  // 223: netpilot.v1.UiTelemetryOwnerDiagnostics.state:type_name -> netpilot.v1.UiTelemetryOwnerState
-	30,  // 224: netpilot.v1.UiTelemetryOwnerDiagnostics.last_terminal:type_name -> netpilot.v1.UiTelemetryTerminalKind
-	186, // 225: netpilot.v1.UiHostDiagnostics.current_session:type_name -> netpilot.v1.UiSessionDiagnostics
-	187, // 226: netpilot.v1.UiHostDiagnostics.current_frames:type_name -> netpilot.v1.UiFrameDiagnostics
-	188, // 227: netpilot.v1.UiHostDiagnostics.current_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	186, // 228: netpilot.v1.UiHostDiagnostics.previous_session:type_name -> netpilot.v1.UiSessionDiagnostics
-	187, // 229: netpilot.v1.UiHostDiagnostics.previous_frames:type_name -> netpilot.v1.UiFrameDiagnostics
-	188, // 230: netpilot.v1.UiHostDiagnostics.previous_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	189, // 231: netpilot.v1.UiHostDiagnostics.watchdog:type_name -> netpilot.v1.UiWatchdogDiagnostics
-	190, // 232: netpilot.v1.UiHostDiagnostics.telemetry_owner:type_name -> netpilot.v1.UiTelemetryOwnerDiagnostics
-	169, // 233: netpilot.v1.AndroidVpnServiceDiagnosticsBinding.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	196, // 234: netpilot.v1.AndroidVpnDataPlaneDiagnostics.exact_physical_route:type_name -> netpilot.v1.AndroidVpnExactRouteDiagnostics
-	197, // 235: netpilot.v1.AndroidVpnDataPlaneDiagnostics.service_binding:type_name -> netpilot.v1.AndroidVpnServiceDiagnosticsBinding
-	192, // 236: netpilot.v1.AndroidHostDiagnostics.os:type_name -> netpilot.v1.AndroidOsDiagnostics
-	193, // 237: netpilot.v1.AndroidHostDiagnostics.device:type_name -> netpilot.v1.AndroidDeviceDiagnostics
-	31,  // 238: netpilot.v1.AndroidHostDiagnostics.battery_optimization:type_name -> netpilot.v1.AndroidBatteryOptimizationState
-	194, // 239: netpilot.v1.AndroidHostDiagnostics.main_looper:type_name -> netpilot.v1.AndroidMainLooperDiagnostics
-	188, // 240: netpilot.v1.AndroidHostDiagnostics.native_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	188, // 241: netpilot.v1.AndroidHostDiagnostics.previous_native_input:type_name -> netpilot.v1.PointerInputDiagnostics
-	195, // 242: netpilot.v1.AndroidHostDiagnostics.recent_application_exits:type_name -> netpilot.v1.AndroidApplicationExitInfo
-	198, // 243: netpilot.v1.AndroidHostDiagnostics.vpn_data_plane:type_name -> netpilot.v1.AndroidVpnDataPlaneDiagnostics
-	32,  // 244: netpilot.v1.HostDiagnosticCollectionIssue.section:type_name -> netpilot.v1.HostDiagnosticSection
-	269, // 245: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
-	185, // 246: netpilot.v1.HostDiagnosticsSnapshot.app:type_name -> netpilot.v1.HostApplicationDiagnostics
-	191, // 247: netpilot.v1.HostDiagnosticsSnapshot.ui:type_name -> netpilot.v1.UiHostDiagnostics
-	200, // 248: netpilot.v1.HostDiagnosticsSnapshot.collection_issues:type_name -> netpilot.v1.HostDiagnosticCollectionIssue
-	199, // 249: netpilot.v1.HostDiagnosticsSnapshot.android:type_name -> netpilot.v1.AndroidHostDiagnostics
-	201, // 250: netpilot.v1.HostDiagnosticsResponse.diagnostics:type_name -> netpilot.v1.HostDiagnosticsSnapshot
-	33,  // 251: netpilot.v1.UiPreferences.experience_mode:type_name -> netpilot.v1.ExperienceMode
-	205, // 252: netpilot.v1.LoadUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	270, // 253: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
-	271, // 254: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
-	34,  // 255: netpilot.v1.HostCommandReceipt.phase:type_name -> netpilot.v1.HostCommandPhase
-	169, // 256: netpilot.v1.HostCommandReceipt.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
-	268, // 257: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
-	176, // 258: netpilot.v1.HostCommandReceipt.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	176, // 259: netpilot.v1.UpdateUiPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	33,  // 260: netpilot.v1.UpdateUiPreferencesRequest.experience_mode:type_name -> netpilot.v1.ExperienceMode
-	205, // 261: netpilot.v1.UpdateUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	207, // 262: netpilot.v1.UpdateUiPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	170, // 263: netpilot.v1.ApplyTunnelPreferencesRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
-	176, // 264: netpilot.v1.ApplyTunnelPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	205, // 265: netpilot.v1.ApplyTunnelPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
-	207, // 266: netpilot.v1.ApplyTunnelPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	184, // 267: netpilot.v1.ApplyTunnelPreferencesResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	170, // 268: netpilot.v1.StartTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
-	176, // 269: netpilot.v1.StartTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	207, // 270: netpilot.v1.StartTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	184, // 271: netpilot.v1.StartTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	169, // 272: netpilot.v1.StopTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionCursor
-	35,  // 273: netpilot.v1.StopTunnelRequest.reason:type_name -> netpilot.v1.TunnelStopReason
-	176, // 274: netpilot.v1.StopTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
-	207, // 275: netpilot.v1.StopTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	184, // 276: netpilot.v1.StopTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	175, // 277: netpilot.v1.RecoverTunnelSessionRequest.expected_corrupt_snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	175, // 278: netpilot.v1.TunnelSessionRecoveryEvidence.snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
-	207, // 279: netpilot.v1.RecoverTunnelSessionResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	184, // 280: netpilot.v1.RecoverTunnelSessionResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
-	217, // 281: netpilot.v1.RecoverTunnelSessionResponse.evidence:type_name -> netpilot.v1.TunnelSessionRecoveryEvidence
-	270, // 282: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
-	207, // 283: netpilot.v1.QueryHostCommandResponse.command:type_name -> netpilot.v1.HostCommandReceipt
-	271, // 284: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
-	207, // 285: netpilot.v1.ListHostCommandsResponse.commands:type_name -> netpilot.v1.HostCommandReceipt
-	176, // 286: netpilot.v1.ListHostCommandsResponse.snapshot_version:type_name -> netpilot.v1.HostStateVersion
-	176, // 287: netpilot.v1.HostDurableSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
-	205, // 288: netpilot.v1.HostDurableSnapshot.preferences:type_name -> netpilot.v1.UiPreferences
-	178, // 289: netpilot.v1.HostDurableSnapshot.tunnel_lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
-	207, // 290: netpilot.v1.HostDurableSnapshot.nonterminal_public_commands:type_name -> netpilot.v1.HostCommandReceipt
-	224, // 291: netpilot.v1.HostSnapshotResponse.durable:type_name -> netpilot.v1.HostDurableSnapshot
-	182, // 292: netpilot.v1.HostSnapshotResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
-	36,  // 293: netpilot.v1.ReportUiHeartbeatRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 294: netpilot.v1.ReportUiHeartbeatRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	37,  // 295: netpilot.v1.ReportUiHeartbeatRequest.input_last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
-	36,  // 296: netpilot.v1.ReportUiSessionEndRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
-	14,  // 297: netpilot.v1.ReportUiSessionEndRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
-	38,  // 298: netpilot.v1.UiTelemetryReceipt.disposition:type_name -> netpilot.v1.UiTelemetryDisposition
-	230, // 299: netpilot.v1.ReportUiHeartbeatResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
-	230, // 300: netpilot.v1.ReportUiSessionEndResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
-	108, // 301: netpilot.v1.PathProbeResult.path:type_name -> netpilot.v1.PathRef
-	39,  // 302: netpilot.v1.ProbePathsResponse.path_source:type_name -> netpilot.v1.PathProbeSource
-	40,  // 303: netpilot.v1.ProbePathsResponse.sample_mode:type_name -> netpilot.v1.PathProbeSampleMode
-	234, // 304: netpilot.v1.ProbePathsResponse.results:type_name -> netpilot.v1.PathProbeResult
-	173, // 305: netpilot.v1.ProbePathsResponse.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
-	272, // 306: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
-	236, // 307: netpilot.v1.ActivityRequestReceipt.ref:type_name -> netpilot.v1.ActivityRequestRef
-	41,  // 308: netpilot.v1.ActivityRequestReceipt.state:type_name -> netpilot.v1.ActivityRequestState
-	268, // 309: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
-	236, // 310: netpilot.v1.QueryActivityRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	236, // 311: netpilot.v1.BeginEnsureNotificationPermissionRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	242, // 312: netpilot.v1.EnsureNotificationPermissionRequest.begin:type_name -> netpilot.v1.BeginEnsureNotificationPermissionRequest
-	239, // 313: netpilot.v1.EnsureNotificationPermissionRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	238, // 314: netpilot.v1.EnsureNotificationPermissionResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	227, // 315: netpilot.v1.EnsureNotificationPermissionResponse.completed:type_name -> netpilot.v1.NotificationPermissionStatusResponse
-	240, // 316: netpilot.v1.EnsureNotificationPermissionResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	241, // 317: netpilot.v1.EnsureNotificationPermissionResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	236, // 318: netpilot.v1.BeginOpenSettingsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	42,  // 319: netpilot.v1.BeginOpenSettingsRequest.destination:type_name -> netpilot.v1.SettingsDestination
-	245, // 320: netpilot.v1.OpenSettingsRequest.begin:type_name -> netpilot.v1.BeginOpenSettingsRequest
-	239, // 321: netpilot.v1.OpenSettingsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	42,  // 322: netpilot.v1.SettingsActivityStatus.requested_destination:type_name -> netpilot.v1.SettingsDestination
-	42,  // 323: netpilot.v1.SettingsActivityStatus.launched_destination:type_name -> netpilot.v1.SettingsDestination
-	237, // 324: netpilot.v1.SettingsActivityStatus.launch_fence:type_name -> netpilot.v1.ActivityResumeFence
-	237, // 325: netpilot.v1.SettingsActivityStatus.resumed_fence:type_name -> netpilot.v1.ActivityResumeFence
-	238, // 326: netpilot.v1.OpenSettingsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	247, // 327: netpilot.v1.OpenSettingsResponse.activity:type_name -> netpilot.v1.SettingsActivityStatus
-	248, // 328: netpilot.v1.OpenSettingsResponse.completed:type_name -> netpilot.v1.SettingsActivityCompleted
-	240, // 329: netpilot.v1.OpenSettingsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	241, // 330: netpilot.v1.OpenSettingsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	236, // 331: netpilot.v1.BeginExportDiagnosticsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	250, // 332: netpilot.v1.BeginExportDiagnosticsRequest.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
-	251, // 333: netpilot.v1.BeginExportDiagnosticsRequest.first_chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
-	236, // 334: netpilot.v1.AppendDiagnosticsExportChunkRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	251, // 335: netpilot.v1.AppendDiagnosticsExportChunkRequest.chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
-	252, // 336: netpilot.v1.ExportDiagnosticsRequest.begin:type_name -> netpilot.v1.BeginExportDiagnosticsRequest
-	253, // 337: netpilot.v1.ExportDiagnosticsRequest.append_chunk:type_name -> netpilot.v1.AppendDiagnosticsExportChunkRequest
-	239, // 338: netpilot.v1.ExportDiagnosticsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	250, // 339: netpilot.v1.DiagnosticsExportProgress.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
-	238, // 340: netpilot.v1.ExportDiagnosticsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	255, // 341: netpilot.v1.ExportDiagnosticsResponse.progress:type_name -> netpilot.v1.DiagnosticsExportProgress
-	256, // 342: netpilot.v1.ExportDiagnosticsResponse.completed:type_name -> netpilot.v1.DiagnosticsExportCompleted
-	240, // 343: netpilot.v1.ExportDiagnosticsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	241, // 344: netpilot.v1.ExportDiagnosticsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	236, // 345: netpilot.v1.BeginPickProfileFileRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
-	258, // 346: netpilot.v1.PickProfileFileRequest.begin:type_name -> netpilot.v1.BeginPickProfileFileRequest
-	239, // 347: netpilot.v1.PickProfileFileRequest.query:type_name -> netpilot.v1.QueryActivityRequest
-	51,  // 348: netpilot.v1.PickedProfileFile.content_lease:type_name -> netpilot.v1.ProfileContentLease
-	238, // 349: netpilot.v1.PickProfileFileResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
-	260, // 350: netpilot.v1.PickProfileFileResponse.completed:type_name -> netpilot.v1.PickedProfileFile
-	240, // 351: netpilot.v1.PickProfileFileResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
-	241, // 352: netpilot.v1.PickProfileFileResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
-	163, // 353: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry.value:type_name -> netpilot.v1.RuntimeNodeTraffic
-	354, // [354:354] is the sub-list for method output_type
-	354, // [354:354] is the sub-list for method input_type
-	354, // [354:354] is the sub-list for extension type_name
-	354, // [354:354] is the sub-list for extension extendee
-	0,   // [0:354] is the sub-list for field type_name
+	21,  // 94: netpilot.v1.RuntimeRouteDecision.selection_basis:type_name -> netpilot.v1.RuntimeRouteSelectionBasis
+	45,  // 95: netpilot.v1.RuntimeRouteDecision.tls_race_skip:type_name -> netpilot.v1.RuntimeTLSRaceSkip
+	22,  // 96: netpilot.v1.RuntimeRouteDecision.selection_detail:type_name -> netpilot.v1.RuntimeSelectionDetail
+	176, // 97: netpilot.v1.RuntimeObservation.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	125, // 98: netpilot.v1.RuntimeObservation.transfer:type_name -> netpilot.v1.RuntimeTransferObservation
+	19,  // 99: netpilot.v1.RuntimeObservation.route_source:type_name -> netpilot.v1.RuntimeRouteSource
+	126, // 100: netpilot.v1.RuntimeObservation.route_decision:type_name -> netpilot.v1.RuntimeRouteDecision
+	111, // 101: netpilot.v1.MetricSample.path:type_name -> netpilot.v1.PathRef
+	176, // 102: netpilot.v1.MetricSample.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	23,  // 103: netpilot.v1.MetricSample.attempt_source:type_name -> netpilot.v1.FlowAttemptSource
+	112, // 104: netpilot.v1.RuntimeChange.previous_runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	122, // 105: netpilot.v1.RuntimeChange.previous_rule_overlay:type_name -> netpilot.v1.RuleOverlay
+	123, // 106: netpilot.v1.RuntimeChange.previous_decision_cache:type_name -> netpilot.v1.DecisionCache
+	128, // 107: netpilot.v1.RuntimeChange.previous_metric_samples:type_name -> netpilot.v1.MetricSample
+	131, // 108: netpilot.v1.SelectorGroupOverridesSnapshot.selections:type_name -> netpilot.v1.SelectorGroupSelection
+	266, // 109: netpilot.v1.LiveSelectorGroupState.member_latency_ms:type_name -> netpilot.v1.LiveSelectorGroupState.MemberLatencyMsEntry
+	112, // 110: netpilot.v1.RuntimeConfigResponse.runtime_policy:type_name -> netpilot.v1.RuntimePolicy
+	111, // 111: netpilot.v1.RuntimeConfigResponse.available_paths:type_name -> netpilot.v1.PathRef
+	122, // 112: netpilot.v1.RuntimeConfigResponse.rule_overlays:type_name -> netpilot.v1.RuleOverlay
+	123, // 113: netpilot.v1.RuntimeConfigResponse.decision_cache:type_name -> netpilot.v1.DecisionCache
+	127, // 114: netpilot.v1.RuntimeConfigResponse.observations:type_name -> netpilot.v1.RuntimeObservation
+	128, // 115: netpilot.v1.RuntimeConfigResponse.metric_samples:type_name -> netpilot.v1.MetricSample
+	129, // 116: netpilot.v1.RuntimeConfigResponse.change_history:type_name -> netpilot.v1.RuntimeChange
+	269, // 117: netpilot.v1.RuntimeConfigResponse.state_version:type_name -> netpilot.v1.StateVersion
+	115, // 118: netpilot.v1.RuntimeConfigResponse.routing_policy:type_name -> netpilot.v1.RoutingPolicyBundle
+	116, // 119: netpilot.v1.RuntimeConfigResponse.adaptive_routing_policy:type_name -> netpilot.v1.AdaptiveRoutingPolicySummary
+	117, // 120: netpilot.v1.RuntimeConfigResponse.adaptive_routing_migration:type_name -> netpilot.v1.AdaptiveRoutingMigrationPreview
+	132, // 121: netpilot.v1.RuntimeConfigResponse.selector_overrides:type_name -> netpilot.v1.SelectorGroupOverridesSnapshot
+	25,  // 122: netpilot.v1.MihomoExecutionSummary.tun_execution_mode:type_name -> netpilot.v1.TunnelArtifactTunExecutionMode
+	135, // 123: netpilot.v1.TunnelArtifactExecutionSummary.mihomo:type_name -> netpilot.v1.MihomoExecutionSummary
+	269, // 124: netpilot.v1.PrepareTunnelArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	24,  // 125: netpilot.v1.PrepareTunnelArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	137, // 126: netpilot.v1.PrepareTunnelArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
+	270, // 127: netpilot.v1.PrepareTunnelArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	269, // 128: netpilot.v1.PrepareTunnelArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	24,  // 129: netpilot.v1.PrepareTunnelArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	142, // 130: netpilot.v1.PrepareTunnelArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
+	270, // 131: netpilot.v1.PrepareTunnelArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	136, // 132: netpilot.v1.PrepareTunnelArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
+	120, // 133: netpilot.v1.PrepareTunnelArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
+	91,  // 134: netpilot.v1.PrepareTunnelArtifactResponse.app_scope:type_name -> netpilot.v1.AppVpnScope
+	53,  // 135: netpilot.v1.PreviewProfileArtifactRequest.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	269, // 136: netpilot.v1.PreviewProfileArtifactRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	24,  // 137: netpilot.v1.PreviewProfileArtifactRequest.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	137, // 138: netpilot.v1.PreviewProfileArtifactRequest.clash_api:type_name -> netpilot.v1.TunnelArtifactClashAPI
+	270, // 139: netpilot.v1.PreviewProfileArtifactRequest.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	53,  // 140: netpilot.v1.PreviewProfileArtifactResponse.content_descriptor:type_name -> netpilot.v1.ProfileContentDescriptor
+	269, // 141: netpilot.v1.PreviewProfileArtifactResponse.source_state_version:type_name -> netpilot.v1.StateVersion
+	24,  // 142: netpilot.v1.PreviewProfileArtifactResponse.target:type_name -> netpilot.v1.TunnelArtifactTarget
+	142, // 143: netpilot.v1.PreviewProfileArtifactResponse.runtime_rules_applied:type_name -> netpilot.v1.CompiledRuntimeRule
+	270, // 144: netpilot.v1.PreviewProfileArtifactResponse.host_execution_capability:type_name -> netpilot.v1.TunnelArtifactHostExecutionCapability
+	136, // 145: netpilot.v1.PreviewProfileArtifactResponse.execution_summary:type_name -> netpilot.v1.TunnelArtifactExecutionSummary
+	120, // 146: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_evidence:type_name -> netpilot.v1.RoutingPolicyEvidence
+	121, // 147: netpilot.v1.PreviewProfileArtifactResponse.routing_policy_impact:type_name -> netpilot.v1.RoutingPolicyImpact
+	111, // 148: netpilot.v1.CompiledRuntimeRule.path:type_name -> netpilot.v1.PathRef
+	111, // 149: netpilot.v1.RuntimePolicyCommand.candidate_paths:type_name -> netpilot.v1.PathRef
+	0,   // 150: netpilot.v1.RuntimePolicyCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
+	1,   // 151: netpilot.v1.RuntimePolicyCommand.log_level:type_name -> netpilot.v1.RuntimeLogLevel
+	113, // 152: netpilot.v1.SelectBuiltInPolicyCommand.ref:type_name -> netpilot.v1.BuiltInPolicyRef
+	111, // 153: netpilot.v1.SelectBuiltInPolicyCommand.selected_proxy_path:type_name -> netpilot.v1.PathRef
+	143, // 154: netpilot.v1.UpsertCustomRoutingPolicyCommand.runtime_policy:type_name -> netpilot.v1.RuntimePolicyCommand
+	144, // 155: netpilot.v1.InitialRoutingPolicySelection.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	145, // 156: netpilot.v1.InitialRoutingPolicySelection.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
+	144, // 157: netpilot.v1.RoutingPolicyReconcileDecision.accept_builtin_resolution:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	143, // 158: netpilot.v1.UpsertRuntimePolicyRequest.policy:type_name -> netpilot.v1.RuntimePolicyCommand
+	144, // 159: netpilot.v1.UpsertRuntimePolicyRequest.built_in:type_name -> netpilot.v1.SelectBuiltInPolicyCommand
+	145, // 160: netpilot.v1.UpsertRuntimePolicyRequest.custom:type_name -> netpilot.v1.UpsertCustomRoutingPolicyCommand
+	269, // 161: netpilot.v1.ListBuiltInPoliciesRequest.minimum_state_version:type_name -> netpilot.v1.StateVersion
+	113, // 162: netpilot.v1.BuiltInPolicyResolution.ref:type_name -> netpilot.v1.BuiltInPolicyRef
+	5,   // 163: netpilot.v1.BuiltInPolicyResolution.compatibility:type_name -> netpilot.v1.RoutingPolicyCompatibility
+	115, // 164: netpilot.v1.BuiltInPolicyResolution.resolved:type_name -> netpilot.v1.RoutingPolicyBundle
+	114, // 165: netpilot.v1.BuiltInPolicyResolution.issues:type_name -> netpilot.v1.RoutingPolicyIssue
+	150, // 166: netpilot.v1.ListBuiltInPoliciesResponse.policies:type_name -> netpilot.v1.BuiltInPolicyResolution
+	269, // 167: netpilot.v1.ListBuiltInPoliciesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	269, // 168: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.expected_catalog_state_version:type_name -> netpilot.v1.StateVersion
+	179, // 169: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityRequest.legacy_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	268, // 170: netpilot.v1.AdoptLegacyRoutingPolicyAuthorityResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	13,  // 171: netpilot.v1.RuleOverlayCommand.kind:type_name -> netpilot.v1.RuntimeMatchKind
+	111, // 172: netpilot.v1.RuleOverlayCommand.candidate_paths:type_name -> netpilot.v1.PathRef
+	0,   // 173: netpilot.v1.RuleOverlayCommand.strategy:type_name -> netpilot.v1.RuntimeStrategy
+	111, // 174: netpilot.v1.RuleOverlayCommand.fixed_path:type_name -> netpilot.v1.PathRef
+	154, // 175: netpilot.v1.UpdateRuleOverlayCommand.rule:type_name -> netpilot.v1.RuleOverlayCommand
+	154, // 176: netpilot.v1.UpsertRuleOverlayRequest.create:type_name -> netpilot.v1.RuleOverlayCommand
+	155, // 177: netpilot.v1.UpsertRuleOverlayRequest.update:type_name -> netpilot.v1.UpdateRuleOverlayCommand
+	13,  // 178: netpilot.v1.DecisionCacheMatch.match_kind:type_name -> netpilot.v1.RuntimeMatchKind
+	158, // 179: netpilot.v1.ClearDecisionCacheRequest.all:type_name -> netpilot.v1.ClearAllDecisionCache
+	159, // 180: netpilot.v1.ClearDecisionCacheRequest.match:type_name -> netpilot.v1.DecisionCacheMatch
+	268, // 181: netpilot.v1.RuntimeMutationResponse.mutation:type_name -> netpilot.v1.MutationReceipt
+	269, // 182: netpilot.v1.ReconcileExpiredDecisionCachesResponse.state_version:type_name -> netpilot.v1.StateVersion
+	267, // 183: netpilot.v1.RuntimeSessionNodeTraffic.nodes:type_name -> netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry
+	26,  // 184: netpilot.v1.RuntimeMonitorStatus.connection_state:type_name -> netpilot.v1.RuntimeMonitorConnectionState
+	118, // 185: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan:type_name -> netpilot.v1.AdaptiveRoutePlanStatus
+	119, // 186: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_outcome:type_name -> netpilot.v1.AdaptiveRoutePlanOutcome
+	12,  // 187: netpilot.v1.RuntimeMonitorStatus.adaptive_route_plan_refresh_state:type_name -> netpilot.v1.AdaptiveRoutePlanRefreshState
+	170, // 188: netpilot.v1.RuntimeMonitorStatus.scoped_enhancement:type_name -> netpilot.v1.ScopedEnhancementExecutionStatus
+	169, // 189: netpilot.v1.RuntimeMonitorStatus.route_authority_source:type_name -> netpilot.v1.RouteAuthoritySource
+	167, // 190: netpilot.v1.RuntimeMonitorStatus.session_node_traffic:type_name -> netpilot.v1.RuntimeSessionNodeTraffic
+	171, // 191: netpilot.v1.TunnelSessionCursor.ref:type_name -> netpilot.v1.TunnelSessionRef
+	172, // 192: netpilot.v1.TunnelSessionExpectation.session:type_name -> netpilot.v1.TunnelSessionCursor
+	178, // 193: netpilot.v1.TunnelSessionExpectation.corrupt:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	269, // 194: netpilot.v1.TunnelArtifactIdentity.source_state_version:type_name -> netpilot.v1.StateVersion
+	28,  // 195: netpilot.v1.RuntimeEvidenceProducerRef.kind:type_name -> netpilot.v1.RuntimeEvidenceProducerKind
+	172, // 196: netpilot.v1.RuntimeEvidenceProvenance.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	174, // 197: netpilot.v1.RuntimeEvidenceProvenance.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	175, // 198: netpilot.v1.RuntimeEvidenceProvenance.producer:type_name -> netpilot.v1.RuntimeEvidenceProducerRef
+	172, // 199: netpilot.v1.RuntimeEvidenceOwner.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	174, // 200: netpilot.v1.RuntimeEvidenceOwner.tunnel_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	27,  // 201: netpilot.v1.TunnelArtifactApplySnapshot.state:type_name -> netpilot.v1.TunnelArtifactApplyState
+	269, // 202: netpilot.v1.TunnelArtifactApplySnapshot.target_core_state_version:type_name -> netpilot.v1.StateVersion
+	269, // 203: netpilot.v1.TunnelArtifactApplySnapshot.applied_core_state_version:type_name -> netpilot.v1.StateVersion
+	174, // 204: netpilot.v1.TunnelArtifactApplySnapshot.desired_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	174, // 205: netpilot.v1.TunnelArtifactApplySnapshot.applied_artifact:type_name -> netpilot.v1.TunnelArtifactIdentity
+	271, // 206: netpilot.v1.TunnelArtifactApplySnapshot.failure:type_name -> netpilot.v1.StructuredError
+	14,  // 207: netpilot.v1.TunnelLifecycleSnapshot.state:type_name -> netpilot.v1.TunnelLifecycleState
+	173, // 208: netpilot.v1.TunnelLifecycleSnapshot.session:type_name -> netpilot.v1.TunnelSessionExpectation
+	179, // 209: netpilot.v1.TunnelLifecycleSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	180, // 210: netpilot.v1.TunnelLifecycleSnapshot.artifact_apply:type_name -> netpilot.v1.TunnelArtifactApplySnapshot
+	271, // 211: netpilot.v1.TunnelLifecycleSnapshot.failure:type_name -> netpilot.v1.StructuredError
+	29,  // 212: netpilot.v1.TunnelTransitionSnapshot.phase:type_name -> netpilot.v1.TunnelTransitionPhase
+	30,  // 213: netpilot.v1.TunnelRuntimeEvent.kind:type_name -> netpilot.v1.TunnelRuntimeEventKind
+	14,  // 214: netpilot.v1.TunnelRuntimeEvent.lifecycle_state:type_name -> netpilot.v1.TunnelLifecycleState
+	182, // 215: netpilot.v1.TunnelRuntimeSnapshot.control_endpoint:type_name -> netpilot.v1.TunnelControlEndpoint
+	168, // 216: netpilot.v1.TunnelRuntimeSnapshot.monitor:type_name -> netpilot.v1.RuntimeMonitorStatus
+	184, // 217: netpilot.v1.TunnelRuntimeSnapshot.events:type_name -> netpilot.v1.TunnelRuntimeEvent
+	183, // 218: netpilot.v1.TunnelRuntimeSnapshot.transition:type_name -> netpilot.v1.TunnelTransitionSnapshot
+	181, // 219: netpilot.v1.TunnelStatusResponse.lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
+	185, // 220: netpilot.v1.TunnelStatusResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
+	38,  // 221: netpilot.v1.UiSessionDiagnostics.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 222: netpilot.v1.UiSessionDiagnostics.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	39,  // 223: netpilot.v1.PointerInputDiagnostics.last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
+	38,  // 224: netpilot.v1.UiWatchdogDiagnostics.last_stall_lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 225: netpilot.v1.UiWatchdogDiagnostics.last_stall_tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	31,  // 226: netpilot.v1.UiTelemetryOwnerDiagnostics.state:type_name -> netpilot.v1.UiTelemetryOwnerState
+	32,  // 227: netpilot.v1.UiTelemetryOwnerDiagnostics.last_terminal:type_name -> netpilot.v1.UiTelemetryTerminalKind
+	189, // 228: netpilot.v1.UiHostDiagnostics.current_session:type_name -> netpilot.v1.UiSessionDiagnostics
+	190, // 229: netpilot.v1.UiHostDiagnostics.current_frames:type_name -> netpilot.v1.UiFrameDiagnostics
+	191, // 230: netpilot.v1.UiHostDiagnostics.current_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	189, // 231: netpilot.v1.UiHostDiagnostics.previous_session:type_name -> netpilot.v1.UiSessionDiagnostics
+	190, // 232: netpilot.v1.UiHostDiagnostics.previous_frames:type_name -> netpilot.v1.UiFrameDiagnostics
+	191, // 233: netpilot.v1.UiHostDiagnostics.previous_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	192, // 234: netpilot.v1.UiHostDiagnostics.watchdog:type_name -> netpilot.v1.UiWatchdogDiagnostics
+	193, // 235: netpilot.v1.UiHostDiagnostics.telemetry_owner:type_name -> netpilot.v1.UiTelemetryOwnerDiagnostics
+	172, // 236: netpilot.v1.AndroidVpnServiceDiagnosticsBinding.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	199, // 237: netpilot.v1.AndroidVpnDataPlaneDiagnostics.exact_physical_route:type_name -> netpilot.v1.AndroidVpnExactRouteDiagnostics
+	200, // 238: netpilot.v1.AndroidVpnDataPlaneDiagnostics.service_binding:type_name -> netpilot.v1.AndroidVpnServiceDiagnosticsBinding
+	195, // 239: netpilot.v1.AndroidHostDiagnostics.os:type_name -> netpilot.v1.AndroidOsDiagnostics
+	196, // 240: netpilot.v1.AndroidHostDiagnostics.device:type_name -> netpilot.v1.AndroidDeviceDiagnostics
+	33,  // 241: netpilot.v1.AndroidHostDiagnostics.battery_optimization:type_name -> netpilot.v1.AndroidBatteryOptimizationState
+	197, // 242: netpilot.v1.AndroidHostDiagnostics.main_looper:type_name -> netpilot.v1.AndroidMainLooperDiagnostics
+	191, // 243: netpilot.v1.AndroidHostDiagnostics.native_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	191, // 244: netpilot.v1.AndroidHostDiagnostics.previous_native_input:type_name -> netpilot.v1.PointerInputDiagnostics
+	198, // 245: netpilot.v1.AndroidHostDiagnostics.recent_application_exits:type_name -> netpilot.v1.AndroidApplicationExitInfo
+	201, // 246: netpilot.v1.AndroidHostDiagnostics.vpn_data_plane:type_name -> netpilot.v1.AndroidVpnDataPlaneDiagnostics
+	34,  // 247: netpilot.v1.HostDiagnosticCollectionIssue.section:type_name -> netpilot.v1.HostDiagnosticSection
+	272, // 248: netpilot.v1.HostDiagnosticCollectionIssue.code:type_name -> netpilot.v1.ErrorCode
+	188, // 249: netpilot.v1.HostDiagnosticsSnapshot.app:type_name -> netpilot.v1.HostApplicationDiagnostics
+	194, // 250: netpilot.v1.HostDiagnosticsSnapshot.ui:type_name -> netpilot.v1.UiHostDiagnostics
+	203, // 251: netpilot.v1.HostDiagnosticsSnapshot.collection_issues:type_name -> netpilot.v1.HostDiagnosticCollectionIssue
+	202, // 252: netpilot.v1.HostDiagnosticsSnapshot.android:type_name -> netpilot.v1.AndroidHostDiagnostics
+	204, // 253: netpilot.v1.HostDiagnosticsResponse.diagnostics:type_name -> netpilot.v1.HostDiagnosticsSnapshot
+	35,  // 254: netpilot.v1.UiPreferences.experience_mode:type_name -> netpilot.v1.ExperienceMode
+	208, // 255: netpilot.v1.LoadUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	273, // 256: netpilot.v1.HostCommandReceipt.ref:type_name -> netpilot.v1.MutationRef
+	274, // 257: netpilot.v1.HostCommandReceipt.state:type_name -> netpilot.v1.MutationState
+	36,  // 258: netpilot.v1.HostCommandReceipt.phase:type_name -> netpilot.v1.HostCommandPhase
+	172, // 259: netpilot.v1.HostCommandReceipt.tunnel_session:type_name -> netpilot.v1.TunnelSessionCursor
+	271, // 260: netpilot.v1.HostCommandReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	179, // 261: netpilot.v1.HostCommandReceipt.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	179, // 262: netpilot.v1.UpdateUiPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	35,  // 263: netpilot.v1.UpdateUiPreferencesRequest.experience_mode:type_name -> netpilot.v1.ExperienceMode
+	208, // 264: netpilot.v1.UpdateUiPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	210, // 265: netpilot.v1.UpdateUiPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	173, // 266: netpilot.v1.ApplyTunnelPreferencesRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
+	179, // 267: netpilot.v1.ApplyTunnelPreferencesRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	208, // 268: netpilot.v1.ApplyTunnelPreferencesResponse.preferences:type_name -> netpilot.v1.UiPreferences
+	210, // 269: netpilot.v1.ApplyTunnelPreferencesResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	187, // 270: netpilot.v1.ApplyTunnelPreferencesResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	173, // 271: netpilot.v1.StartTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionExpectation
+	179, // 272: netpilot.v1.StartTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	210, // 273: netpilot.v1.StartTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	187, // 274: netpilot.v1.StartTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	172, // 275: netpilot.v1.StopTunnelRequest.expected_tunnel:type_name -> netpilot.v1.TunnelSessionCursor
+	37,  // 276: netpilot.v1.StopTunnelRequest.reason:type_name -> netpilot.v1.TunnelStopReason
+	179, // 277: netpilot.v1.StopTunnelRequest.expected_host_state_version:type_name -> netpilot.v1.HostStateVersion
+	210, // 278: netpilot.v1.StopTunnelResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	187, // 279: netpilot.v1.StopTunnelResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	178, // 280: netpilot.v1.RecoverTunnelSessionRequest.expected_corrupt_snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	178, // 281: netpilot.v1.TunnelSessionRecoveryEvidence.snapshot:type_name -> netpilot.v1.CorruptTunnelSnapshot
+	210, // 282: netpilot.v1.RecoverTunnelSessionResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	187, // 283: netpilot.v1.RecoverTunnelSessionResponse.tunnel:type_name -> netpilot.v1.TunnelStatusResponse
+	220, // 284: netpilot.v1.RecoverTunnelSessionResponse.evidence:type_name -> netpilot.v1.TunnelSessionRecoveryEvidence
+	273, // 285: netpilot.v1.QueryHostCommandRequest.ref:type_name -> netpilot.v1.MutationRef
+	210, // 286: netpilot.v1.QueryHostCommandResponse.command:type_name -> netpilot.v1.HostCommandReceipt
+	274, // 287: netpilot.v1.ListHostCommandsRequest.states:type_name -> netpilot.v1.MutationState
+	210, // 288: netpilot.v1.ListHostCommandsResponse.commands:type_name -> netpilot.v1.HostCommandReceipt
+	179, // 289: netpilot.v1.ListHostCommandsResponse.snapshot_version:type_name -> netpilot.v1.HostStateVersion
+	179, // 290: netpilot.v1.HostDurableSnapshot.host_state_version:type_name -> netpilot.v1.HostStateVersion
+	208, // 291: netpilot.v1.HostDurableSnapshot.preferences:type_name -> netpilot.v1.UiPreferences
+	181, // 292: netpilot.v1.HostDurableSnapshot.tunnel_lifecycle:type_name -> netpilot.v1.TunnelLifecycleSnapshot
+	210, // 293: netpilot.v1.HostDurableSnapshot.nonterminal_public_commands:type_name -> netpilot.v1.HostCommandReceipt
+	227, // 294: netpilot.v1.HostSnapshotResponse.durable:type_name -> netpilot.v1.HostDurableSnapshot
+	185, // 295: netpilot.v1.HostSnapshotResponse.runtime:type_name -> netpilot.v1.TunnelRuntimeSnapshot
+	38,  // 296: netpilot.v1.ReportUiHeartbeatRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 297: netpilot.v1.ReportUiHeartbeatRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	39,  // 298: netpilot.v1.ReportUiHeartbeatRequest.input_last_pointer_kind:type_name -> netpilot.v1.UiPointerEventKind
+	38,  // 299: netpilot.v1.ReportUiSessionEndRequest.lifecycle:type_name -> netpilot.v1.UiLifecycleState
+	14,  // 300: netpilot.v1.ReportUiSessionEndRequest.tunnel_state:type_name -> netpilot.v1.TunnelLifecycleState
+	40,  // 301: netpilot.v1.UiTelemetryReceipt.disposition:type_name -> netpilot.v1.UiTelemetryDisposition
+	233, // 302: netpilot.v1.ReportUiHeartbeatResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
+	233, // 303: netpilot.v1.ReportUiSessionEndResponse.receipt:type_name -> netpilot.v1.UiTelemetryReceipt
+	111, // 304: netpilot.v1.PathProbeResult.path:type_name -> netpilot.v1.PathRef
+	41,  // 305: netpilot.v1.ProbePathsResponse.path_source:type_name -> netpilot.v1.PathProbeSource
+	42,  // 306: netpilot.v1.ProbePathsResponse.sample_mode:type_name -> netpilot.v1.PathProbeSampleMode
+	237, // 307: netpilot.v1.ProbePathsResponse.results:type_name -> netpilot.v1.PathProbeResult
+	176, // 308: netpilot.v1.ProbePathsResponse.provenance:type_name -> netpilot.v1.RuntimeEvidenceProvenance
+	275, // 309: netpilot.v1.ActivityRequestRef.operation:type_name -> netpilot.v1.Operation
+	239, // 310: netpilot.v1.ActivityRequestReceipt.ref:type_name -> netpilot.v1.ActivityRequestRef
+	43,  // 311: netpilot.v1.ActivityRequestReceipt.state:type_name -> netpilot.v1.ActivityRequestState
+	271, // 312: netpilot.v1.ActivityRequestReceipt.terminal_error:type_name -> netpilot.v1.StructuredError
+	239, // 313: netpilot.v1.QueryActivityRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	239, // 314: netpilot.v1.BeginEnsureNotificationPermissionRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	245, // 315: netpilot.v1.EnsureNotificationPermissionRequest.begin:type_name -> netpilot.v1.BeginEnsureNotificationPermissionRequest
+	242, // 316: netpilot.v1.EnsureNotificationPermissionRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	241, // 317: netpilot.v1.EnsureNotificationPermissionResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	230, // 318: netpilot.v1.EnsureNotificationPermissionResponse.completed:type_name -> netpilot.v1.NotificationPermissionStatusResponse
+	243, // 319: netpilot.v1.EnsureNotificationPermissionResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	244, // 320: netpilot.v1.EnsureNotificationPermissionResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	239, // 321: netpilot.v1.BeginOpenSettingsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	44,  // 322: netpilot.v1.BeginOpenSettingsRequest.destination:type_name -> netpilot.v1.SettingsDestination
+	248, // 323: netpilot.v1.OpenSettingsRequest.begin:type_name -> netpilot.v1.BeginOpenSettingsRequest
+	242, // 324: netpilot.v1.OpenSettingsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	44,  // 325: netpilot.v1.SettingsActivityStatus.requested_destination:type_name -> netpilot.v1.SettingsDestination
+	44,  // 326: netpilot.v1.SettingsActivityStatus.launched_destination:type_name -> netpilot.v1.SettingsDestination
+	240, // 327: netpilot.v1.SettingsActivityStatus.launch_fence:type_name -> netpilot.v1.ActivityResumeFence
+	240, // 328: netpilot.v1.SettingsActivityStatus.resumed_fence:type_name -> netpilot.v1.ActivityResumeFence
+	241, // 329: netpilot.v1.OpenSettingsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	250, // 330: netpilot.v1.OpenSettingsResponse.activity:type_name -> netpilot.v1.SettingsActivityStatus
+	251, // 331: netpilot.v1.OpenSettingsResponse.completed:type_name -> netpilot.v1.SettingsActivityCompleted
+	243, // 332: netpilot.v1.OpenSettingsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	244, // 333: netpilot.v1.OpenSettingsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	239, // 334: netpilot.v1.BeginExportDiagnosticsRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	253, // 335: netpilot.v1.BeginExportDiagnosticsRequest.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
+	254, // 336: netpilot.v1.BeginExportDiagnosticsRequest.first_chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
+	239, // 337: netpilot.v1.AppendDiagnosticsExportChunkRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	254, // 338: netpilot.v1.AppendDiagnosticsExportChunkRequest.chunk:type_name -> netpilot.v1.DiagnosticsExportChunk
+	255, // 339: netpilot.v1.ExportDiagnosticsRequest.begin:type_name -> netpilot.v1.BeginExportDiagnosticsRequest
+	256, // 340: netpilot.v1.ExportDiagnosticsRequest.append_chunk:type_name -> netpilot.v1.AppendDiagnosticsExportChunkRequest
+	242, // 341: netpilot.v1.ExportDiagnosticsRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	253, // 342: netpilot.v1.DiagnosticsExportProgress.manifest:type_name -> netpilot.v1.DiagnosticsExportManifest
+	241, // 343: netpilot.v1.ExportDiagnosticsResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	258, // 344: netpilot.v1.ExportDiagnosticsResponse.progress:type_name -> netpilot.v1.DiagnosticsExportProgress
+	259, // 345: netpilot.v1.ExportDiagnosticsResponse.completed:type_name -> netpilot.v1.DiagnosticsExportCompleted
+	243, // 346: netpilot.v1.ExportDiagnosticsResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	244, // 347: netpilot.v1.ExportDiagnosticsResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	239, // 348: netpilot.v1.BeginPickProfileFileRequest.ref:type_name -> netpilot.v1.ActivityRequestRef
+	261, // 349: netpilot.v1.PickProfileFileRequest.begin:type_name -> netpilot.v1.BeginPickProfileFileRequest
+	242, // 350: netpilot.v1.PickProfileFileRequest.query:type_name -> netpilot.v1.QueryActivityRequest
+	54,  // 351: netpilot.v1.PickedProfileFile.content_lease:type_name -> netpilot.v1.ProfileContentLease
+	241, // 352: netpilot.v1.PickProfileFileResponse.receipt:type_name -> netpilot.v1.ActivityRequestReceipt
+	263, // 353: netpilot.v1.PickProfileFileResponse.completed:type_name -> netpilot.v1.PickedProfileFile
+	243, // 354: netpilot.v1.PickProfileFileResponse.cancelled:type_name -> netpilot.v1.ActivityRequestCancelled
+	244, // 355: netpilot.v1.PickProfileFileResponse.expired:type_name -> netpilot.v1.ActivityRequestExpired
+	166, // 356: netpilot.v1.RuntimeSessionNodeTraffic.NodesEntry.value:type_name -> netpilot.v1.RuntimeNodeTraffic
+	357, // [357:357] is the sub-list for method output_type
+	357, // [357:357] is the sub-list for method input_type
+	357, // [357:357] is the sub-list for extension type_name
+	357, // [357:357] is the sub-list for extension extendee
+	0,   // [0:357] is the sub-list for field type_name
 }
 
 func init() { file_netpilot_v1_read_models_proto_init() }
@@ -22852,7 +23329,7 @@ func file_netpilot_v1_read_models_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_netpilot_v1_read_models_proto_rawDesc), len(file_netpilot_v1_read_models_proto_rawDesc)),
-			NumEnums:      43,
+			NumEnums:      46,
 			NumMessages:   222,
 			NumExtensions: 0,
 			NumServices:   0,

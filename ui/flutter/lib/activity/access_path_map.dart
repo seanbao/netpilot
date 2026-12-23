@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../app_strings.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/models/runtime_models.dart';
 import '../bridge/target_evidence_models.dart';

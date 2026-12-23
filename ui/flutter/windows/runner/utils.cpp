@@ -235,6 +235,11 @@ std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& 
                            wide.rfind(L"file://localhost/", 0) == 0 ? 17 : 0;
       if (!drive || !LocalDrivePath(wide.substr(drive))) continue;
     } else if (arg.rfind("clash://", 0) != 0 && arg.rfind("netpilot://", 0) != 0) {
+      // Reject network and device prefixes before resolving a relative name.
+      // Some filesystem implementations reinterpret repeated separators as a
+      // rooted path on the current drive, losing the original authority.
+      const auto separator = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+      if (wide.size() >= 2 && separator(wide[0]) && separator(wide[1])) continue;
       std::filesystem::path path(wide);
       const auto extension = path.extension().wstring();
       if (arg.find("://") != std::string::npos ||

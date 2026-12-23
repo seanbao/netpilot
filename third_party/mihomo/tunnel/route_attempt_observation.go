@@ -18,7 +18,9 @@ import (
 	"unicode"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 const RouteAttemptObservationSchemaVersion uint32 = 1
@@ -515,12 +517,29 @@ func (r *routeAttemptRecorder) publish(observation RouteAttemptObservation) {
 	}
 }
 
+// Resolver sockets, host protection and underlay retirement precede any
+// transport observation for the candidate. They can end this attempt, but
+// cannot attest a failed TCP or UDP path.
+func preDialFailure(err error) bool {
+	return err != nil && (resolver.IsLookupError(err) || localSocketRejection(err))
+}
+
+func localSocketRejection(err error) bool {
+	return errors.Is(err, C.ErrSocketProtection) || errors.Is(err, statistic.ErrUnderlayChanged)
+}
+
 func routeAttemptFailureKind(err error) string {
 	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
+	case resolver.IsLookupError(err):
+		switch resolver.DNSFailureKind(err) {
+		case "deadline_exceeded", "timeout":
+			return "dns_timeout"
+		}
+		return "dns_failure"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline"
 	case errors.Is(err, syscall.ECONNREFUSED):
@@ -548,13 +567,6 @@ func routeAttemptFailureKind(err error) string {
 			return "other"
 		}
 	}
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		if dns.IsTimeout {
-			return "dns_timeout"
-		}
-		return "dns_failure"
-	}
 	var network net.Error
 	if errors.As(err, &network) && network.Timeout() {
 		return "timeout"
@@ -571,6 +583,7 @@ type RouteScopedTLSHelloReceipt struct {
 	winner          string
 	attemptID       string
 	dial, helloWait time.Duration
+	unansweredLead  time.Duration
 	cleanup         time.Time
 	hedged, retry   bool
 }
@@ -590,6 +603,14 @@ func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, wi
 	}
 	if !v.retry {
 		v.helloWait = winner.response.complete.Sub(winner.helloWritten)
+		// Both workers have joined. Only the original, still silent dial
+		// can establish a lower bound. A fast refusal, partial reply, HRR
+		// or replacement has no such meaning. Never invent a loser RTT.
+		if len(attempts) == 2 && winner == attempts[1] && winner.overlappedPeer &&
+			winner.peer == attempts[0] && !winner.peer.canFallback() && winner.peer.firstDown.IsZero() &&
+			!winner.peer.dialStarted.IsZero() && winner.dialStarted.After(winner.peer.dialStarted) {
+			v.unansweredLead = winner.dialStarted.Sub(winner.peer.dialStarted)
+		}
 	}
 	return v
 }
@@ -602,6 +623,7 @@ func (r *RouteScopedTLSHelloReceipt) CandidateIdentities() [2]string { return r.
 func (r *RouteScopedTLSHelloReceipt) WinnerIdentity() string         { return r.winner }
 func (r *RouteScopedTLSHelloReceipt) AttemptID() string              { return r.attemptID }
 func (r *RouteScopedTLSHelloReceipt) DialDuration() time.Duration    { return r.dial }
+func (r *RouteScopedTLSHelloReceipt) UnansweredLead() time.Duration  { return r.unansweredLead }
 func (r *RouteScopedTLSHelloReceipt) TLSHelloWait() (time.Duration, bool) {
 	return r.helloWait, !r.retry
 }
@@ -615,11 +637,21 @@ func (r *RouteScopedTLSHelloReceipt) BelongsTo(source RouteScopedExecutionPermit
 // The promoted actor retains its own receipt. A later race on the same
 // session cannot lend its result to a different socket or target.
 func (o *RouteScopedTCPOutcome) TLSHelloReceipt() *RouteScopedTLSHelloReceipt {
+	r := o.TLSHelloParticipation()
+	if r == nil || r.retry {
+		return nil
+	}
+	return r
+}
+
+// TLSHelloParticipation identifies the actual pair even when an HRR
+// committed the socket. An HRR supplies no ServerHello elapsed time.
+func (o *RouteScopedTCPOutcome) TLSHelloParticipation() *RouteScopedTLSHelloReceipt {
 	if o == nil || o.actor == nil {
 		return nil
 	}
 	r := o.actor.helloReceipt
-	if r == nil || !r.hedged || r.retry || r.cleanup.IsZero() || r.attemptID != o.facts.AttemptID || r.winner != o.facts.CandidateIdentity {
+	if r == nil || !r.hedged || r.cleanup.IsZero() || r.attemptID != o.facts.AttemptID || r.winner != o.facts.CandidateIdentity {
 		return nil
 	}
 	return r

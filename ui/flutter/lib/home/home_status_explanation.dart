@@ -1,6 +1,7 @@
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
+import '../diagnostics/start_network_guidance.dart';
 import '../widgets/tunnel_presentation.dart';
 
 enum HomeStatusPrimaryAction {
@@ -100,7 +101,15 @@ HomeStatusExplanation homeStatusExplanation({
           _ => outcome,
         };
   final stage = _currentStartStage(t, tunnelStatus);
-  final evidence = stage ??
+  final networkIssue = t.isDesktop ||
+          tunnelAction.isPreparingStart ||
+          stopInProgress ||
+          profileAuthorityUnavailable ||
+          !hasProfile
+      ? null
+      : tunnelStatus.lastStartNetworkIssue;
+  final evidence = networkIssue?.reason(t) ??
+      stage ??
       (tunnelAction.isPreparingStart
           ? t.statusEvidencePreparing
           : stopAwaitingConfirmation
@@ -145,32 +154,27 @@ HomeStatusExplanation homeStatusExplanation({
         ? t.recheckStatus
         : tunnelAction.isPreparingStart
             ? t.statusNextPending
-            : _nextStep(
-                t,
-                readiness.state,
-                profileAuthorityUnavailable: profileAuthorityUnavailable,
-                hasProfileDraft: hasProfileDraft,
-              ),
+            : networkIssue?.nextStep(t) ??
+                _nextStep(
+                  t,
+                  readiness.state,
+                  profileAuthorityUnavailable: profileAuthorityUnavailable,
+                  hasProfileDraft: hasProfileDraft,
+                ),
     primaryAction: action,
-    primaryActionLabel: _primaryActionLabel(t, action, readiness.state),
+    primaryActionLabel:
+        networkIssue != null && action == HomeStatusPrimaryAction.startTunnel
+            ? t.retry
+            : _primaryActionLabel(t, action, readiness.state),
   );
 }
 
 // The host appends one fixed stage to the current snapshot. Historical events and
 // arbitrary native details never become connection-detail text.
 String? _currentStartStage(AppStrings t, TunnelStatusView status) {
-  if (status.lifecycle.state != TunnelLifecycleStateView.starting) return null;
-  final runtime = status.runtime;
-  final event = runtime.events.lastOrNull;
-  if (event == null ||
-      event.observedAt != runtime.observedAt ||
-      event.kind != TunnelRuntimeEventKindView.lifecycleChanged ||
-      event.lifecycleState != TunnelLifecycleStateView.starting) {
-    return null;
-  }
-  return switch (event.detail) {
+  return switch (status.currentStartStage) {
     'vpn_start_stage=waiting_for_underlay' =>
-      t.isZh ? '正在等待可用的物理网络' : 'Waiting for a physical network',
+      t.isZh ? '正在等待 Wi-Fi 或移动网络就绪' : 'Waiting for Wi-Fi or mobile data',
     'vpn_start_stage=validating_config' => t.isZh
         ? '正在通过当前物理网络准备配置资源'
         : 'Preparing configuration resources on the physical network',

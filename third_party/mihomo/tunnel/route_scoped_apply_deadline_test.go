@@ -42,3 +42,16 @@ func TestScopedApplyAdmissionChecksOriginalDeadlineSynchronously(t *testing.T) {
 		t.Fatal("nil context accepted")
 	}
 }
+
+func TestScopedDecisionCountsKeepLateAndOnTimeDeclinesSeparate(t *testing.T) {
+	var counts scopedDecisionCounts
+	delayed := delayedScopedDeadlineNotification{Context: context.Background(), deadline: time.Now().Add(-time.Millisecond)}
+	counts.rejected(delayed)
+	cancelled, cancel := context.WithTimeout(t.Context(), time.Hour)
+	cancel()
+	counts.rejected(cancelled)
+	counts.rejected(nil)
+	if counts.applyExpired.Load() != 1 || counts.declined.Load() != 2 || counts.applied.Load() != 0 || counts.planExpired.Load() != 0 {
+		t.Fatal("a refused guard is not proof of a deadline, application failure or admission")
+	}
+}

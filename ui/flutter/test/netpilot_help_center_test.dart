@@ -64,6 +64,13 @@ void main() {
             expect(find.text(previous), findsNothing);
           }
           expect(find.text(entry.value), findsOneWidget);
+          if (entry.key == t.helpUnderstandStatus) {
+            expect(find.text(t.helpStatusZeroReroutes), findsOneWidget);
+          }
+          if (entry.key == t.helpRoutingAndYaml) {
+            expect(find.text(t.helpRoutingPriority), findsOneWidget);
+            expect(find.text(t.helpRoutingComparisons), findsOneWidget);
+          }
           expect(item.hitTestable(), findsOneWidget);
           expect(tester.getTopLeft(close), anchor);
           if (wide) expect(tester.getTopLeft(tile), menu);

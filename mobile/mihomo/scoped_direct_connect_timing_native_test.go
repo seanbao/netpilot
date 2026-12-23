@@ -90,8 +90,8 @@ rules:
 	admitted := false
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
-		if session.flowMu.TryLock() {
-			for _, flow := range session.flows {
+		{
+			for _, flow := range sessionFlowsForTest(session) {
 				facts := flow.native.Facts()
 				if facts.Kind == "transport_opened" && facts.RequestedAddress == address.String() &&
 					facts.Resolution.DestinationPort == 443 && facts.Resolution.RuleIndexKnown && facts.Resolution.RuleIndex == 0 &&
@@ -99,7 +99,6 @@ rules:
 					admitted = true
 				}
 			}
-			session.flowMu.Unlock()
 		}
 		if admitted {
 			break

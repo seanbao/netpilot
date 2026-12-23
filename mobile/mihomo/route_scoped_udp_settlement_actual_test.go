@@ -107,10 +107,19 @@ func scopedUDPSettlementStart(t *testing.T, nonce uint64) *scopedUDPSettlementAc
 	if association == nil || association.MatchedOutcome() != nil || !association.NativeCurrent() {
 		t.Fatal("real pre-reply native custody/reservation absent")
 	}
+	// A normal datagram has pinned the actual socket. No further allocation
+	// can use its selection, but the genuine association must still learn.
+	ticket, ok := association.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
+	if !ok || ticket.SelectionPending() || !ticket.Current() {
+		t.Fatal("pinned association needs observation custody without a pending allocation")
+	}
 	var actual C.PacketConn
 	statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
 		m := tracker.Info().Metadata
 		if m != nil && m.NetWork == C.UDP && m.Host == "scope.example" && m.DstPort == 80 {
+			if m.RouteSelectionBasis != "fallback" || m.RouteDirectRaced || m.RouteServerHelloUS != 0 || m.RouteCandidateCount < 1 {
+				t.Errorf("UDP lost rank or claimed a TLS comparison: basis=%q count=%d race=%t", m.RouteSelectionBasis, m.RouteCandidateCount, m.RouteDirectRaced)
+			}
 			if upstream, ok := tracker.(interface{ Upstream() any }); ok {
 				actual, _ = upstream.Upstream().(C.PacketConn)
 			}

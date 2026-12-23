@@ -31,6 +31,12 @@ func AcquireTargetEvidenceLease(previous TargetEvidenceSnapshot, target TargetId
 	if err := ValidateTargetEvidenceSnapshot(previous, previous.Scope, previous.ScopeEpoch, nowUnixMS); err != nil {
 		return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, err
 	}
+	return acquireValidatedTargetLease(previous, target, nowUnixMS)
+}
+
+// The caller validated the entire predecessor at nowUnixMS. The returned
+// snapshot is detached and may be reduced in place by the same operation.
+func acquireValidatedTargetLease(previous TargetEvidenceSnapshot, target TargetIdentity, nowUnixMS int64) (TargetEvidenceSnapshot, TargetEvidenceLease, error) {
 	if err := ValidateTargetIdentity(target); err != nil {
 		return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, err
 	}
@@ -66,28 +72,18 @@ func ClearTargetEvidence(previous TargetEvidenceSnapshot, target TargetIdentity,
 	if err := ValidateTargetIdentity(target); err != nil {
 		return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, err
 	}
-	if _, exists := targetEvidenceLease(previous, target); !exists {
-		result := cloneTargetEvidenceSnapshot(previous)
-		result.ObservedAtUnixMS = nowUnixMS
+	result := cloneTargetEvidenceSnapshot(previous)
+	result.ObservedAtUnixMS = nowUnixMS
+	i := slices.IndexFunc(result.Leases, func(l TargetEvidenceLease) bool { return l.Target == target })
+	if i < 0 {
 		return result, TargetEvidenceLease{Target: target}, nil
 	}
-	result, lease, err := AcquireTargetEvidenceLease(previous, target, nowUnixMS)
-	if err != nil {
-		return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, err
+	if result.NextTargetEpoch == math.MaxUint64 {
+		return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, ErrTargetEvidenceFence
 	}
-	if _, existed := targetEvidenceLease(previous, target); existed {
-		if result.NextTargetEpoch == math.MaxUint64 {
-			return TargetEvidenceSnapshot{}, TargetEvidenceLease{}, ErrTargetEvidenceFence
-		}
-		result.NextTargetEpoch++
-		lease.Epoch = result.NextTargetEpoch
-		lease.IssuedAtUnixMS = nowUnixMS
-		for i := range result.Leases {
-			if result.Leases[i].Target == target {
-				result.Leases[i] = lease
-			}
-		}
-	}
+	result.NextTargetEpoch++
+	lease := TargetEvidenceLease{Target: target, Epoch: result.NextTargetEpoch, IssuedAtUnixMS: nowUnixMS, LastUsedUnixMS: nowUnixMS}
+	result.Leases[i] = lease
 	result.Records = slices.DeleteFunc(result.Records, func(record TargetEvidenceRecord) bool { return record.Key.Target == target })
 	return result, lease, nil
 }
@@ -97,23 +93,47 @@ func ClearTargetEvidence(previous TargetEvidenceSnapshot, target TargetIdentity,
 // stored summaries are never treated as authority. The owner serializes writes
 // or CASes this value; this function does not own a global mutable cache.
 func ReduceTargetEvidence(input ReduceTargetEvidenceInput) (TargetEvidenceSnapshot, error) {
-	return reduceTargetEvidence(input, false)
+	return reduceTargetEvidenceThrough(input, input.NowUnixMS)
 }
 
-func reduceTargetEvidence(input ReduceTargetEvidenceInput, allowColdAdmission bool) (TargetEvidenceSnapshot, error) {
+// ProjectTargetEvidence returns a detached read for a new connection. Only
+// evidence valid through setup can own the decision. Validate and compute
+// ages at the real clock, so a future observation cannot become current.
+// This projection never writes an expiry, lease or watermark to the store.
+func ProjectTargetEvidence(snapshot TargetEvidenceSnapshot, now, through int64) (TargetEvidenceSnapshot, error) {
+	if through < now {
+		return TargetEvidenceSnapshot{}, ErrTargetEvidenceFence
+	}
+	return reduceTargetEvidenceThrough(ReduceTargetEvidenceInput{Previous: snapshot, Scope: snapshot.Scope, ScopeEpoch: snapshot.ScopeEpoch, NowUnixMS: now}, through)
+}
+
+func reduceTargetEvidenceThrough(input ReduceTargetEvidenceInput, through int64) (TargetEvidenceSnapshot, error) {
 	if len(input.Events) > MaxTargetEvidenceBatch {
 		return TargetEvidenceSnapshot{}, ErrTargetEvidenceCapacity
 	}
 	if err := ValidateTargetEvidenceSnapshot(input.Previous, input.Scope, input.ScopeEpoch, input.NowUnixMS); err != nil {
 		return TargetEvidenceSnapshot{}, err
 	}
-	result := cloneTargetEvidenceSnapshot(input.Previous)
+	input.Previous = cloneTargetEvidenceSnapshot(input.Previous)
+	if len(input.Events) > 1 {
+		input.Events = slices.Clone(input.Events)
+	}
+	return reduceOwnedTargetEvidence(input, false, through)
+}
+
+// Both public intake paths validate their predecessor exactly once. This
+// private reducer owns the resulting detached snapshot and any mutable batch.
+// Verify any change to raw history independently before returning it.
+func reduceOwnedTargetEvidence(input ReduceTargetEvidenceInput, allowColdAdmission bool, through int64) (TargetEvidenceSnapshot, error) {
+	result := input.Previous
 	result.ObservedAtUnixMS = input.NowUnixMS
-	compactTargetEvidenceHistories(&result, input.NowUnixMS)
+	compacted := compactTargetEvidenceHistories(&result, through)
 	// Empty records retain their per-key replay watermark until their target is
 	// evicted. Their summaries are unconfirmed and they never yield a plan hit.
-	events := slices.Clone(input.Events)
-	sort.Slice(events, func(i, j int) bool { return compareTargetObservation(events[i], events[j]) < 0 })
+	events := input.Events
+	if len(events) > 1 {
+		sort.Slice(events, func(i, j int) bool { return compareTargetObservation(events[i], events[j]) < 0 })
+	}
 	for _, event := range events {
 		if !allowColdAdmission && event.CoreAdmission != (TargetColdAdmission{}) {
 			return TargetEvidenceSnapshot{}, ErrTargetEvidenceFence
@@ -149,10 +169,9 @@ func reduceTargetEvidence(input ReduceTargetEvidenceInput, allowColdAdmission bo
 			continue
 		}
 		if event.ObservedAtUnixMS <= record.DiscardThroughUnixMS {
-			return TargetEvidenceSnapshot{}, ErrTargetEvidenceFence
+			return TargetEvidenceSnapshot{}, ErrTargetEvidenceSuperseded
 		}
-		record.Events = append(record.Events, event)
-		compactTargetEvidenceHistories(&result, input.NowUnixMS)
+		insertTargetObservation(&result, index, event)
 		for i := range result.Leases {
 			if result.Leases[i].Target == event.Key.Target {
 				result.Leases[i].LastUsedUnixMS = input.NowUnixMS
@@ -163,6 +182,14 @@ func reduceTargetEvidence(input ReduceTargetEvidenceInput, allowColdAdmission bo
 		result.Records[i].Summary = summarizeTargetEvidence(result.Records[i].Events, result.Limits, input.NowUnixMS)
 	}
 	sort.Slice(result.Records, func(i, j int) bool { return compareTargetEvidenceKey(result.Records[i].Key, result.Records[j].Key) < 0 })
+	// A read with no compaction has exactly the raw facts checked on entry.
+	// Only summaries, record order and a nondecreasing clock changed. The
+	// validation bounds on admissions, observations and leases are upper
+	// bounds against that clock. New events and watermark edits still take
+	// the full output validation below.
+	if !compacted && len(events) == 0 {
+		return result, nil
+	}
 	if err := ValidateTargetEvidenceSnapshot(result, input.Scope, input.ScopeEpoch, input.NowUnixMS); err != nil {
 		return TargetEvidenceSnapshot{}, err
 	}
@@ -192,61 +219,129 @@ func targetEvidencePairState(records []TargetEvidenceRecord, wanted targetEviden
 	return len(pairs), exists, watermark
 }
 
-// Layer/verification records are independent facts but share one bounded
-// target×path history. Adding TLS/HTTP checks cannot multiply the 16-event
-// budget. A single empty record preserves the pair's replay watermark.
-func compactTargetEvidenceHistories(snapshot *TargetEvidenceSnapshot, nowUnixMS int64) {
-	type history struct {
-		first     TargetEvidenceRecord
+// Validation established a single watermark and a bounded, sorted history
+// per target/path, across protocol and verification layers. Only an expired
+// event or a restored empty record needs reconciliation before a batch.
+func compactTargetEvidenceHistories(snapshot *TargetEvidenceSnapshot, now int64) bool {
+	type expiredPair struct {
+		first     int
 		watermark int64
-		events    []TargetObservation
+		live      bool
 	}
-	pairs := make(map[targetEvidencePair]*history)
-	for _, record := range snapshot.Records {
-		pair := targetEvidencePairOf(record.Key)
-		item := pairs[pair]
-		if item == nil {
-			item = &history{first: record}
-			pairs[pair] = item
-		}
-		if compareTargetEvidenceKey(record.Key, item.first.Key) < 0 {
-			item.first = record
-		}
-		item.watermark = max(item.watermark, record.DiscardThroughUnixMS)
-		for _, event := range record.Events {
-			if event.ValidUntilUnixMS <= nowUnixMS {
-				item.watermark = max(item.watermark, event.ObservedAtUnixMS)
-			} else {
-				item.events = append(item.events, event)
+	var affected map[targetEvidencePair]expiredPair
+	for i := range snapshot.Records {
+		r := &snapshot.Records[i]
+		watermark := r.DiscardThroughUnixMS
+		n := len(r.Events)
+		r.Events = slices.DeleteFunc(r.Events, func(e TargetObservation) bool {
+			if e.ValidUntilUnixMS > now {
+				return false
 			}
-		}
-	}
-	result := make([]TargetEvidenceRecord, 0, len(snapshot.Records))
-	for _, item := range pairs {
-		sort.Slice(item.events, func(i, j int) bool { return compareTargetObservation(item.events[i], item.events[j]) < 0 })
-		if excess := len(item.events) - int(snapshot.Limits.EventsPerEntry); excess > 0 {
-			item.watermark = max(item.watermark, item.events[excess-1].ObservedAtUnixMS)
-			item.events = item.events[excess:]
-		}
-		if len(item.events) == 0 {
-			item.first.Events = []TargetObservation{}
-			item.first.DiscardThroughUnixMS = item.watermark
-			result = append(result, item.first)
+			watermark = max(watermark, e.ObservedAtUnixMS)
+			return true
+		})
+		if n > 0 && n == len(r.Events) {
 			continue
 		}
-		byKey := make(map[TargetEvidenceKey]int)
-		for _, event := range item.events {
-			index, exists := byKey[event.Key]
-			if !exists {
-				index = len(result)
-				byKey[event.Key] = index
-				result = append(result, TargetEvidenceRecord{Key: event.Key, TargetEpoch: targetObservationEpoch(event),
-					DiscardThroughUnixMS: item.watermark, Events: []TargetObservation{}})
-			}
-			result[index].Events = append(result[index].Events, event)
+		if affected == nil {
+			affected = make(map[targetEvidencePair]expiredPair)
+		}
+		pair := targetEvidencePairOf(r.Key)
+		state, ok := affected[pair]
+		if !ok || compareTargetEvidenceKey(r.Key, snapshot.Records[state.first].Key) < 0 {
+			state.first = i
+		}
+		state.watermark = max(state.watermark, watermark)
+		affected[pair] = state
+	}
+	if len(affected) == 0 {
+		return false
+	}
+	for i := range snapshot.Records {
+		r := &snapshot.Records[i]
+		if len(r.Events) == 0 {
+			continue
+		}
+		pair := targetEvidencePairOf(r.Key)
+		if state, ok := affected[pair]; ok {
+			state.live = true
+			affected[pair] = state
 		}
 	}
-	snapshot.Records = result
+	out := snapshot.Records[:0]
+	for i := range snapshot.Records {
+		r := &snapshot.Records[i]
+		if state, ok := affected[targetEvidencePairOf(r.Key)]; ok {
+			if len(r.Events) == 0 {
+				// Only the least key survives as an empty replay barrier.
+				if state.live || state.first != i {
+					continue
+				}
+				r.Events = []TargetObservation{}
+			}
+			r.DiscardThroughUnixMS = state.watermark
+		}
+		out = append(out, *r)
+	}
+	clear(snapshot.Records[len(out):])
+	snapshot.Records = out
+	return true
+}
+
+// A single event can displace at most one of the 16 events sharing this
+// target/path. Each layer is already ordered, so only the heads compete for
+// eviction. Preserve the same total order and watermark for late arrivals.
+func insertTargetObservation(snapshot *TargetEvidenceSnapshot, index int, event TargetObservation) {
+	records := snapshot.Records
+	target, path := event.Key.Target, event.Key.Path
+	count, oldest, empty := 0, -1, -1
+	for i := range records {
+		r := &records[i]
+		if r.Key.Target != target || r.Key.Path != path {
+			continue
+		}
+		if len(r.Events) == 0 {
+			if i != index {
+				empty = i
+			}
+			continue
+		}
+		count += len(r.Events)
+		if oldest < 0 || compareTargetObservation(r.Events[0], records[oldest].Events[0]) < 0 {
+			oldest = i
+		}
+	}
+	keep := true
+	if count == int(snapshot.Limits.EventsPerEntry) {
+		first := &records[oldest]
+		discarded := event.ObservedAtUnixMS
+		if compareTargetObservation(event, first.Events[0]) < 0 {
+			keep = false
+			if len(records[index].Events) == 0 {
+				empty = index
+			}
+		} else {
+			discarded = first.Events[0].ObservedAtUnixMS
+			first.Events = slices.Delete(first.Events, 0, 1)
+			if len(first.Events) == 0 && oldest != index {
+				empty = oldest
+			}
+		}
+		for i := range records {
+			r := &records[i]
+			if r.Key.Target == target && r.Key.Path == path {
+				r.DiscardThroughUnixMS = max(r.DiscardThroughUnixMS, discarded)
+			}
+		}
+	}
+	if keep {
+		history := records[index].Events
+		pos, _ := slices.BinarySearchFunc(history, event, compareTargetObservation)
+		records[index].Events = slices.Insert(history, pos, event)
+	}
+	if empty >= 0 {
+		snapshot.Records = slices.Delete(records, empty, empty+1)
+	}
 }
 
 // LookupTargetEvidence returns a copied, freshly reduced fact only for the
@@ -277,7 +372,8 @@ func LookupTargetEvidence(snapshot TargetEvidenceSnapshot, query TargetEvidenceQ
 
 func summarizeTargetEvidence(events []TargetObservation, limits TargetEvidenceLimits, nowUnixMS int64) TargetEvidenceSummary {
 	result := TargetEvidenceSummary{State: TargetEvidenceUnconfirmed}
-	latencies := make([]uint32, 0, len(events))
+	var latencyBuffer [MaxTargetEvidencePerEntry]uint32
+	latencies := latencyBuffer[:0]
 	lastDefiniteOutcome := TargetEvidenceUnknown
 	var lastSuccessAt int64
 	for _, event := range events {

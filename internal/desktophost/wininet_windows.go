@@ -46,6 +46,9 @@ func connectionOptions(options []winInetOption) winInetOptionList {
 }
 
 func (systemWinInet) flags() (uint32, error) {
+	if err := internetQueryOption.Find(); err != nil {
+		return 0, err
+	}
 	var err error
 	for _, kind := range [...]uint32{perConnFlagsUI, perConnFlags} {
 		options := []winInetOption{{kind: kind}}
@@ -61,6 +64,9 @@ func (systemWinInet) flags() (uint32, error) {
 }
 
 func (systemWinInet) set(flags uint32, server, bypass, pac string) error {
+	if err := internetSetOption.Find(); err != nil {
+		return err
+	}
 	options := []winInetOption{{kind: perConnFlags}, {kind: perConnProxyServer}, {kind: perConnProxyBypass}, {kind: perConnAutoConfigURL}}
 	options[0].value[0] = uintptr(flags)
 	var strings [3]*uint16

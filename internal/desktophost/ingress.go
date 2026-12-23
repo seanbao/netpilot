@@ -20,13 +20,14 @@ import (
 // connections have no Mihomo tracker yet. The gate holds first dispatch until
 // Core's selections and native authority have been published.
 type ingress struct {
-	net.ListenConfig
+	config   net.ListenConfig
 	mu       sync.Mutex
 	conns    map[*ingressConn]struct{}
 	closed   bool
 	ready    chan struct{}
 	done     chan struct{}
 	listener *mixed.Listener
+	reserved net.PacketConn
 	udp      *socks.UDPListener
 }
 type ingressListener struct {
@@ -64,15 +65,52 @@ func (l ingressListener) Accept() (net.Conn, error) {
 	l.owner.conns[w] = struct{}{}
 	return w, nil
 }
-func (i *ingress) Listen(ctx context.Context, network, address string) (net.Listener, error) {
-	l, err := i.ListenConfig.Listen(ctx, "tcp4", address)
+
+// An ephemeral TCP port may already be occupied on UDP. Reserve both
+// sockets before publishing any tunnel state. Never move a fixed port.
+func (i *ingress) Listen(ctx context.Context, _ string, address string) (net.Listener, error) {
+	_, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
-	return ingressListener{l, i}, nil
+	const maxAttempts = 8
+	for attempt := 1; ; attempt++ {
+		l, err := i.config.Listen(ctx, "tcp4", address)
+		if err != nil {
+			return nil, err
+		}
+		socket, err := i.config.ListenPacket(ctx, "udp4", l.Addr().String())
+		if err == nil {
+			i.reserved = socket
+			return ingressListener{l, i}, nil
+		}
+		if closeErr := l.Close(); closeErr != nil {
+			return nil, errors.Join(err, closeErr)
+		}
+		if port != "0" || attempt == maxAttempts || !errors.Is(err, ingressAddressInUse) {
+			return nil, err
+		}
+	}
 }
+
+// Called synchronously by the SOCKS listener in openUDP. The socket is
+// already bound, but no packets are dispatched before authority is ready.
+func (i *ingress) ListenPacket(ctx context.Context, network, address string) (net.PacketConn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if network != "udp" || i.reserved == nil || i.reserved.LocalAddr().String() != address {
+		return nil, net.ErrClosed
+	}
+	return i.reserved, nil
+}
+
 func newIngress(address string) (*ingress, error) {
-	i := &ingress{conns: make(map[*ingressConn]struct{}), ready: make(chan struct{}), done: make(chan struct{})}
+	return newIngressWithConfig(address, net.ListenConfig{})
+}
+
+func newIngressWithConfig(address string, config net.ListenConfig) (*ingress, error) {
+	i := &ingress{config: config, conns: make(map[*ingressConn]struct{}), ready: make(chan struct{}), done: make(chan struct{})}
 	l, err := mixed.NewWithConfig(LC.AuthServer{Enable: true, Listen: address, AuthStore: auth.Nil}, i, tunnel.Tunnel, inbound.WithInName("NETPILOT-MIXED"))
 	if err != nil {
 		return nil, err
@@ -81,8 +119,16 @@ func newIngress(address string) (*ingress, error) {
 	return i, nil
 }
 func (i *ingress) openUDP() error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.closed || i.reserved == nil {
+		return net.ErrClosed
+	}
 	var err error
 	i.udp, err = socks.NewUDPWithConfig(LC.AuthServer{Enable: true, Listen: i.listener.Address(), AuthStore: auth.Nil}, i, tunnel.Tunnel, inbound.WithInName("NETPILOT-MIXED"))
+	if err == nil {
+		i.reserved = nil // ownership passed to the UDP listener
+	}
 	return err
 }
 func (i *ingress) Close() error {
@@ -96,6 +142,9 @@ func (i *ingress) Close() error {
 	err := i.listener.Close()
 	if i.udp != nil {
 		err = errors.Join(err, i.udp.Close())
+	} else if i.reserved != nil {
+		err = errors.Join(err, i.reserved.Close())
+		i.reserved = nil
 	}
 	close(i.done)
 	for c := range i.conns {

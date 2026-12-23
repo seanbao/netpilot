@@ -3,12 +3,12 @@ package tunnel
 import (
 	"context"
 	"errors"
-	"reflect"
 	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	C "github.com/metacubex/mihomo/constant"
+	"golang.org/x/exp/slices"
 )
 
 const (
@@ -106,15 +106,8 @@ func routeNativeGroupAnchor(adapter C.ProxyAdapter) routeNativeGroupAnchors {
 	if !routeNativeConcrete(adapter, "github.com/metacubex/mihomo/adapter/outboundgroup", "Selector", "URLTest", "Fallback", "LoadBalance") {
 		return routeNativeGroupAnchors{}
 	}
-	group := reflect.ValueOf(adapter).Elem().FieldByName("GroupBase")
-	if !group.IsValid() || group.Kind() != reflect.Pointer || group.IsNil() || !group.CanInterface() {
-		return routeNativeGroupAnchors{}
-	}
-	base := group.Elem().FieldByName("Base")
-	if !base.IsValid() || base.Kind() != reflect.Pointer || base.IsNil() || !base.CanInterface() {
-		return routeNativeGroupAnchors{}
-	}
-	return routeNativeGroupAnchors{group.Interface(), base.Interface()}
+	group, base := adapter.(C.RouteNativeGroupInspector).RouteNativeGroupAnchors()
+	return routeNativeGroupAnchors{group, base}
 }
 
 func (c *RouteNativeInspection) BindExecutionBranch(ctx context.Context, request RouteNativeBranchRequest) (binding *RouteNativeExecutionBinding, err error) {
@@ -135,7 +128,7 @@ func (c *RouteNativeInspection) BindExecutionBranch(ctx context.Context, request
 	}
 	request.MemberPath = append([]string{}, request.MemberPath...)
 	b := &RouteNativeExecutionBinding{capture: c, request: request, retired: &atomic.Bool{}}
-	_, err = b.Resolve(ctx)
+	err = b.validate(ctx, validateBinding, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -145,49 +138,67 @@ func (c *RouteNativeInspection) BindExecutionBranch(ctx context.Context, request
 // Current revalidates actual native references as well as the source fence.
 // Any failed validation permanently retires this handle, never the capture.
 func (b *RouteNativeExecutionBinding) Current() bool {
-	_, err := b.Resolve(context.Background())
-	return err == nil
+	return b.validate(context.Background(), validateBinding, nil) == nil
 }
 
-func (b *RouteNativeExecutionBinding) Resolve(ctx context.Context) (resolved *RouteNativeResolvedBranch, err error) {
-	return b.resolve(ctx, true)
+type routeNativeValidationMode uint8
+
+const (
+	// An invalid public handle is permanently retired. Scoped admission
+	// is non-consuming: a canceled check is not evidence of changed state.
+	validateBinding routeNativeValidationMode = iota
+	validateAdmission
+	// Only for observation of established flows. Read-token expiry alone
+	// does not erase byte facts, but these checks may never authorize a dial.
+	validateObservation
+)
+
+func (b *RouteNativeExecutionBinding) Resolve(ctx context.Context) (*RouteNativeResolvedBranch, error) {
+	return b.resolve(ctx, validateBinding)
 }
 
-// Scoped admission uses a non-consuming validation: cancellation/contention is
-// not evidence that the retained native structure has changed. The public
-// baseline handle preserves its original conservative retirement semantics.
-func (b *RouteNativeExecutionBinding) resolve(ctx context.Context, retireOnError bool) (resolved *RouteNativeResolvedBranch, err error) {
-	return b.resolveCustody(ctx, retireOnError, false)
+func (b *RouteNativeExecutionBinding) resolve(ctx context.Context, mode routeNativeValidationMode) (*RouteNativeResolvedBranch, error) {
+	var branch RouteNativeResolvedBranch
+	if err := b.validate(ctx, mode, &branch); err != nil {
+		return nil, err
+	}
+	return &branch, nil
 }
 
-// This private observation lane is reachable only from an already-established
-// scoped flow. It does not renew a capture or make a branch executable: retained
-// references, group/provider inputs and the original native source are still
-// checked, but expiry of the read token alone cannot erase ongoing byte facts.
-func (b *RouteNativeExecutionBinding) resolveEstablished(ctx context.Context) (*RouteNativeResolvedBranch, error) {
-	return b.resolveCustody(ctx, false, true)
+// Admission and observation guards inspect the same live objects as Resolve.
+// A nil result skips only the detached output, never a traversal or fence.
+func (b *RouteNativeExecutionBinding) validate(ctx context.Context, mode routeNativeValidationMode, result *RouteNativeResolvedBranch) (err error) {
+	return b.validateBranch(ctx, mode, result, nil)
 }
 
-func (b *RouteNativeExecutionBinding) resolveCustody(ctx context.Context, retireOnError, established bool) (resolved *RouteNativeResolvedBranch, err error) {
+// Only live execution and observation checks bind choice generations. A
+// source-only inspection must remain usable for historical transitions.
+func (b *RouteNativeExecutionBinding) validateBranch(ctx context.Context, mode routeNativeValidationMode, result *RouteNativeResolvedBranch, choices *RouteScopedNativeChainCustody) (err error) {
 	defer func() {
 		if recover() != nil {
-			resolved, err = nil, ErrRouteAuthorityUnknown
+			err = ErrRouteAuthorityUnknown
 		}
-		if err != nil && retireOnError && b != nil && b.retired != nil {
+		if err != nil && mode == validateBinding && b != nil && b.retired != nil {
 			b.retired.Store(true)
 		}
 	}()
+	established := mode == validateObservation
+	if mode > validateObservation || established && result != nil {
+		return ErrRouteNativeBranchUnsupported
+	}
 	if b == nil || b.retired == nil || b.capture == nil ||
 		!established && (b.retired.Load() || !b.capture.Current()) || established && !ruleauthority.IsCurrent(b.capture.source) {
-		return nil, ErrRouteAuthorityChanged
+		return ErrRouteAuthorityChanged
 	}
 	if ctx == nil {
-		return nil, ErrRouteAuthorityUnknown
+		return ErrRouteAuthorityUnknown
 	}
-	v := routeNativeBranchValidator{capture: b.capture, ctx: ctx, deadline: time.Now().Add(MaxRouteNativeCaptureDuration), established: established,
-		checked: make(map[string]bool), active: make(map[string]bool), family: b.request.AddressFamily,
-		resolved: &RouteNativeResolvedBranch{facts: RouteNativeBranchFacts{Source: b.capture.source, RootObjectID: b.request.RootObjectID,
-			Network: b.request.Network, AddressFamily: b.request.AddressFamily, Direction: "direct"}}}
+	if choices != nil && (choices.retired.Load() || choices != b.scopedChain || choices.binding != b || choices.capture != b.capture || len(choices.edges) != len(b.request.MemberPath) || len(choices.branch) != len(b.request.MemberPath)+1) {
+		return ErrRouteAuthorityChanged
+	}
+	v := routeNativeBranchValidator{capture: b.capture, choices: choices, ctx: ctx, deadline: time.Now().Add(MaxRouteNativeCaptureDuration), established: established,
+		family:  b.request.AddressFamily,
+		network: b.request.Network, resolved: result}
 	root := false
 	for _, r := range b.capture.roots {
 		if r.ObjectID == b.request.RootObjectID {
@@ -196,27 +207,35 @@ func (b *RouteNativeExecutionBinding) resolveCustody(ctx context.Context, retire
 		}
 	}
 	if !root {
-		return nil, ErrRouteNativeBranchUnsupported
+		return ErrRouteNativeBranchUnsupported
 	}
-	path := append([]string{b.request.RootObjectID}, b.request.MemberPath...)
+	var shortPath [8]string
+	shortPath[0] = b.request.RootObjectID
+	path := append(shortPath[:1], b.request.MemberPath...)
+	if result != nil {
+		result.facts = RouteNativeBranchFacts{Source: b.capture.source, RootObjectID: b.request.RootObjectID,
+			Network: b.request.Network, AddressFamily: b.request.AddressFamily, Direction: "direct"}
+		result.branch = make([]C.Proxy, 0, len(path))
+	}
 	for i, id := range path {
 		row, proxy, err := v.node(id, i)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if v.active[id] {
-			return nil, ErrRouteNativeBranchUnsupported
+		if choices != nil && choices.branch[i] != proxy {
+			return ErrRouteAuthorityChanged
 		}
-		v.active[id] = true
-		v.resolved.branch = append(v.resolved.branch, proxy)
+		if result != nil {
+			result.branch = append(result.branch, proxy)
+		}
 		if row.IsGroup {
 			if i == len(path)-1 || b.request.Network == C.UDP && row.DisableUDP {
-				return nil, ErrRouteNativeBranchUnsupported
+				return ErrRouteNativeBranchUnsupported
 			}
 			if b.scopedChain != nil && (row.SelectionMode == "selector" || row.SelectionMode == "native_auto") {
 				childIndex, err := v.index(path[i+1])
 				if err != nil || i >= len(b.scopedChain.edges) || b.scopedChain.edges[i].group != proxy || b.scopedChain.edges[i].child != b.capture.retained[childIndex] {
-					return nil, ErrRouteNativeBranchUnsupported
+					return ErrRouteNativeBranchUnsupported
 				}
 			} else if i == 0 && b.rootOverrideMember == path[i+1] && row.Kind == C.Selector.String() && row.SelectionMode == "selector" {
 				found := false
@@ -227,54 +246,61 @@ func (b *RouteNativeExecutionBinding) resolveCustody(ctx context.Context, retire
 					}
 				}
 				if !found {
-					return nil, ErrRouteNativeBranchUnsupported
+					return ErrRouteNativeBranchUnsupported
 				}
 			} else if err := v.member(row, path[i+1], false); err != nil {
-				return nil, err
+				return err
 			}
 		} else {
 			if i != len(path)-1 {
-				return nil, ErrRouteNativeBranchUnsupported
+				return ErrRouteNativeBranchUnsupported
 			}
 			if err := v.leaf(row, b.request.Network); err != nil {
-				return nil, err
+				return err
 			}
 			if row.DialerObjectID != "" {
 				network, err := routeNativeDialerNetwork(row, b.request.Network, b.request.Network == C.UDP)
 				if err != nil {
-					return nil, err
+					return err
 				}
 				if err := v.dialer(row.DialerObjectID, i+1, network); err != nil {
-					return nil, err
+					return err
 				}
 			}
 		}
 	}
 	if err := v.check(); err != nil {
-		return nil, err
+		return err
 	}
 	if !established && b.retired.Load() {
-		return nil, ErrRouteAuthorityChanged
+		return ErrRouteAuthorityChanged
 	}
-	r := v.resolved
+	if result == nil {
+		return nil
+	}
+	r := result
 	r.root, r.entry, r.leaf = r.branch[0], r.branch[0], r.branch[len(r.branch)-1]
 	r.facts.EntryObjectID, r.facts.LeafObjectID = path[0], path[len(path)-1]
 	if len(path) > 1 {
 		r.entry, r.facts.EntryObjectID = r.branch[1], path[1]
 	}
 	r.facts.MemberPath = append([]string{}, b.request.MemberPath...)
-	return r, nil
+	return nil
 }
 
 type routeNativeBranchValidator struct {
-	capture     *RouteNativeInspection
-	ctx         context.Context
-	deadline    time.Time
-	checked     map[string]bool
-	active      map[string]bool
+	choices  *RouteScopedNativeChainCustody
+	capture  *RouteNativeInspection
+	ctx      context.Context
+	deadline time.Time
+	// A binding follows a single ordered path and then at most one named
+	// dialer chain. All earlier nodes are ancestors. A duplicate is a cycle,
+	// never a second valid use of an already inspected node.
+	visited     [MaxRouteNativeDepth + 1]uint16
 	work        int
 	edges       int
 	family      string
+	network     C.NetWork
 	resolved    *RouteNativeResolvedBranch
 	established bool // Private byte-observation custody; never a dial admission.
 }
@@ -321,24 +347,25 @@ func (v *routeNativeBranchValidator) index(id string) (int, error) {
 	return i, nil
 }
 
-func (v *routeNativeBranchValidator) node(id string, depth int) (RouteNativeObject, C.Proxy, error) {
+func (v *routeNativeBranchValidator) node(id string, depth int) (*RouteNativeObject, C.Proxy, error) {
 	if err := v.check(); err != nil {
-		return RouteNativeObject{}, nil, err
+		return nil, nil, err
 	}
-	if depth > MaxRouteNativeDepth || len(v.checked) >= MaxRouteNativeObjects {
-		return RouteNativeObject{}, nil, ErrRouteAuthorityCapacity
+	if depth < 0 || depth > MaxRouteNativeDepth || depth >= MaxRouteNativeObjects {
+		return nil, nil, ErrRouteAuthorityCapacity
 	}
 	i, err := v.index(id)
 	if err != nil {
-		return RouteNativeObject{}, nil, err
+		return nil, nil, err
 	}
-	row, p := v.capture.objects[i], v.capture.retained[i]
+	row, p := &v.capture.objects[i], v.capture.retained[i]
 	if !row.Complete || !routeNativeConcrete(p, "github.com/metacubex/mihomo/adapter", "Proxy") {
 		return row, nil, ErrRouteNativeBranchUnsupported
 	}
-	if v.checked[id] {
-		return row, p, nil
+	if i >= MaxRouteNativeObjects || slices.Contains(v.visited[:depth], uint16(i)) {
+		return row, nil, ErrRouteNativeBranchUnsupported
 	}
+	v.visited[depth] = uint16(i)
 	n, err := p.(C.RouteNativeNodeInspector).RouteNativeNodeInspection()
 	if err != nil || n.Name != row.Name || n.Kind.String() != row.Kind || n.RuntimeIdentity != row.RuntimeIdentity {
 		return row, nil, ErrRouteAuthorityChanged
@@ -352,7 +379,7 @@ func (v *routeNativeBranchValidator) node(id string, depth int) (RouteNativeObje
 	} else {
 		actual := p.Adapter() // Exact wrapper getter, not arbitrary C.Proxy code.
 		anchor := routeNativeGroupAnchor(actual)
-		if i >= len(v.capture.groupBases) || anchor.group == nil || anchor != v.capture.groupBases[i] {
+		if i >= len(v.capture.groups) || v.capture.groups[i] == nil || anchor.group == nil || anchor != v.capture.groups[i].anchors {
 			return row, nil, ErrRouteAuthorityChanged
 		}
 		// Charge maximum published inputs before the bounded inspector allocates.
@@ -360,15 +387,39 @@ func (v *routeNativeBranchValidator) node(id string, depth int) (RouteNativeObje
 		if err := v.chargeGroupInspection(); err != nil {
 			return row, nil, err
 		}
-		g, err := actual.(C.RouteNativeGroupInspector).RouteNativeGroupInspection()
+		g, err := actual.(C.RouteNativeGroupInspector).ReinspectRouteNativeGroup(&v.capture.groups[i].inspection)
 		if err != nil || g.Name != row.Name || g.Kind.String() != row.Kind || g.SemanticsSHA256 != row.SettingsSHA256 ||
 			g.Strategy != row.Strategy || g.SelectionMode != row.SelectionMode || g.RawSelected != row.RawSelected || g.DisableUDP != row.DisableUDP ||
 			g.EmptyFallbackUsed != row.EmptyFallbackUsed || len(g.EffectiveMembers) != len(row.EffectiveMembers) || len(g.Providers) != len(row.Providers) {
 			return row, nil, ErrRouteAuthorityChanged
 		}
+		var original C.Proxy
+		selector := v.choices != nil && g.Kind == C.Selector
 		for j, member := range g.EffectiveMembers {
 			index, err := v.index(row.EffectiveMembers[j])
 			if err != nil || member != v.capture.retained[index] {
+				return row, nil, ErrRouteAuthorityChanged
+			}
+			if selector && original == nil && v.capture.objects[index].Name == g.RawSelected {
+				original = member
+			}
+		}
+		if selector {
+			// The first effective member is the native unresolved-name
+			// fallback. This is the configured choice even when NetPilot
+			// has permission to dial a different child of the same group.
+			if len(g.EffectiveMembers) == 0 || depth >= len(v.choices.edges) {
+				return row, nil, ErrRouteAuthorityChanged
+			}
+			if original == nil {
+				original = g.EffectiveMembers[0]
+			}
+			edge := v.choices.edges[depth]
+			tracker, ok := actual.(interface {
+				MatchesNativeSelectorChoice(string, C.Proxy, uint64) bool
+			})
+			if !ok || edge.automatic || edge.group != p || edge.original != original ||
+				!tracker.MatchesNativeSelectorChoice(g.RawSelected, original, edge.generation) {
 				return row, nil, ErrRouteAuthorityChanged
 			}
 		}
@@ -382,14 +433,13 @@ func (v *routeNativeBranchValidator) node(id string, depth int) (RouteNativeObje
 			}
 		}
 	}
-	v.checked[id] = true
 	if err := v.check(); err != nil {
 		return row, nil, err
 	}
 	return row, p, nil
 }
 
-func (v *routeNativeBranchValidator) selected(row RouteNativeObject) (string, error) {
+func (v *routeNativeBranchValidator) selected(row *RouteNativeObject) (string, error) {
 	if len(row.EffectiveMembers) == 0 {
 		return "", ErrRouteNativeBranchUnsupported
 	}
@@ -405,7 +455,7 @@ func (v *routeNativeBranchValidator) selected(row RouteNativeObject) (string, er
 	return row.EffectiveMembers[0], nil // Native unresolved-selection fallback.
 }
 
-func (v *routeNativeBranchValidator) member(row RouteNativeObject, next string, dialer bool) error {
+func (v *routeNativeBranchValidator) member(row *RouteNativeObject, next string, dialer bool) error {
 	v.edges++
 	if v.edges > MaxRouteNativeEdges {
 		return ErrRouteAuthorityCapacity
@@ -426,21 +476,23 @@ func (v *routeNativeBranchValidator) member(row RouteNativeObject, next string, 
 		if err != nil || next != selected || dialer && row.SelectionMode != "selector" {
 			return ErrRouteNativeBranchUnsupported
 		}
-		if row.SelectionMode == "manual_override" {
+		if v.resolved != nil && row.SelectionMode == "manual_override" {
 			v.resolved.facts.RequiresNativeTraversal = true
 		}
 	case "native_auto":
 		if dialer {
 			return ErrRouteNativeBranchUnsupported
 		}
-		v.resolved.facts.RequiresNativeTraversal = true
+		if v.resolved != nil {
+			v.resolved.facts.RequiresNativeTraversal = true
+		}
 	default:
 		return ErrRouteNativeBranchUnsupported
 	}
 	return v.check()
 }
 
-func (v *routeNativeBranchValidator) leaf(row RouteNativeObject, network C.NetWork) error {
+func (v *routeNativeBranchValidator) leaf(row *RouteNativeObject, network C.NetWork) error {
 	if row.IsGroup || (network == C.TCP || network == C.ALLNet) && !row.TCP || (network == C.UDP || network == C.ALLNet) && !row.UDP ||
 		row.Direction != "direct" && row.Direction != "proxy" {
 		return ErrRouteNativeBranchUnsupported
@@ -449,7 +501,7 @@ func (v *routeNativeBranchValidator) leaf(row RouteNativeObject, network C.NetWo
 		v.family == "ipv6" && row.AddressFamily == "ipv4_only" {
 		return ErrRouteNativeBranchUnsupported
 	}
-	if row.Direction == "proxy" {
+	if v.resolved != nil && row.Direction == "proxy" {
 		v.resolved.facts.Direction = "proxy"
 	}
 	if (row.DialerProxy == "") != (row.DialerObjectID == "") {
@@ -461,7 +513,7 @@ func (v *routeNativeBranchValidator) leaf(row RouteNativeObject, network C.NetWo
 // Validate the transport to the proxy separately from the proxied traffic.
 // UDP bindings can use the parser's immutable descriptor for options that
 // change that transport. Preserve the existing TCP binding support boundary.
-func routeNativeDialerNetwork(row RouteNativeObject, target C.NetWork, udpBranch bool) (C.NetWork, error) {
+func routeNativeDialerNetwork(row *RouteNativeObject, target C.NetWork, udpBranch bool) (C.NetWork, error) {
 	switch row.Kind {
 	case C.Socks5.String():
 		if target == C.TCP {
@@ -496,17 +548,14 @@ func routeNativeDialerNetwork(row RouteNativeObject, target C.NetWork, udpBranch
 }
 
 func (v *routeNativeBranchValidator) dialer(id string, depth int, network C.NetWork) error {
-	if v.active[id] {
-		return ErrRouteNativeBranchUnsupported
-	}
 	row, p, err := v.node(id, depth)
 	if err != nil {
 		return err
 	}
-	v.active[id] = true
-	defer delete(v.active, id)
-	v.resolved.dependencies = append(v.resolved.dependencies, p)
-	v.resolved.facts.DependencyObjectIDs = append(v.resolved.facts.DependencyObjectIDs, id)
+	if v.resolved != nil {
+		v.resolved.dependencies = append(v.resolved.dependencies, p)
+		v.resolved.facts.DependencyObjectIDs = append(v.resolved.facts.DependencyObjectIDs, id)
+	}
 	if row.IsGroup {
 		// Auto/manual-override dialers cannot be faithfully resolved without
 		// modifying or entering their actual health-dependent traversal.
@@ -526,7 +575,7 @@ func (v *routeNativeBranchValidator) dialer(id string, depth int, network C.NetW
 		return err
 	}
 	if row.DialerObjectID != "" {
-		required, err := routeNativeDialerNetwork(row, network, v.resolved.facts.Network == C.UDP)
+		required, err := routeNativeDialerNetwork(row, network, v.network == C.UDP)
 		if err != nil {
 			return err
 		}

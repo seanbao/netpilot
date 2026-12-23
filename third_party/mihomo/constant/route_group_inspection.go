@@ -34,4 +34,11 @@ type RouteNativeGroupInspection struct {
 // must not be serialized as a transport attestation or used as a frozen dial.
 type RouteNativeGroupInspector interface {
 	RouteNativeGroupInspection() (RouteNativeGroupInspection, error)
+
+	// Revalidate live input in order. A previous detached inspection may be
+	// supplied as read-only comparison storage; equal lists can share that
+	// storage, never the provider's mutable or published backing arrays.
+	// Callers must still compare all settings, choices and source fences.
+	ReinspectRouteNativeGroup(previous *RouteNativeGroupInspection) (RouteNativeGroupInspection, error)
+	RouteNativeGroupAnchors() (group, base any)
 }

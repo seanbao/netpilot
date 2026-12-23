@@ -155,6 +155,7 @@ func modelRuntimeEvidenceOwner(
 	artifact := owner.GetTunnelArtifact()
 	if artifact == nil ||
 		artifact.SmartRouting == nil ||
+		!validEvidencePolicy(artifact.GetRoutingPolicySha256()) ||
 		!runtimeEvidenceSHA256Pattern.MatchString(
 			artifact.GetConfigSha256(),
 		) {
@@ -181,9 +182,10 @@ func modelRuntimeEvidenceOwner(
 			UpdatedUnixMS: session.GetUpdatedUnixMs(),
 		},
 		TunnelArtifact: model.RuntimeEvidenceTunnelArtifact{
-			ConfigSHA256:       artifact.GetConfigSha256(),
-			SourceStateVersion: sourceStateVersion,
-			SmartRouting:       artifact.GetSmartRouting(),
+			ConfigSHA256:        artifact.GetConfigSha256(),
+			SourceStateVersion:  sourceStateVersion,
+			SmartRouting:        artifact.GetSmartRouting(),
+			RoutingPolicySHA256: artifact.GetRoutingPolicySha256(),
 		},
 	}, nil
 }

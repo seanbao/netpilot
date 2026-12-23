@@ -1,5 +1,9 @@
 package app.netpilot.android
 
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
+
 /**
  * Identifies one physical VpnService/TUN lifetime.
  *
@@ -224,15 +228,14 @@ internal sealed interface AndroidAppliedRouteLeaseUse<out Value> {
 }
 
 /**
- * Serializes physical route use with invalidation and rejects every stale owner/key/generation.
- *
- * [use] deliberately holds this gate, not a transaction state lock, across the supplied action.
- * Therefore invalidation cannot return while an already-admitted physical effect is still running.
+ * Independent file descriptors can use the same published route concurrently.
+ * A queued change takes priority over later binds. Invalidation drains every
+ * admitted effect before returning. Snapshots alone never authorize a bind.
  */
 internal class AndroidAppliedRouteLeaseGate<Owner : Any, NetworkValue : Any> {
-    private val lock = Any()
+    private val lock = ReentrantReadWriteLock(true)
     private var generation = 0L
-    private var current: AndroidAppliedRouteLease<Owner, NetworkValue>? = null
+    @Volatile private var current: AndroidAppliedRouteLease<Owner, NetworkValue>? = null
 
     /**
      * Publishes a route only after underlay and DNS effects have both committed.
@@ -242,31 +245,24 @@ internal class AndroidAppliedRouteLeaseGate<Owner : Any, NetworkValue : Any> {
     fun publishCommitted(
         owner: Owner,
         committed: AndroidCommittedUnderlay<NetworkValue>,
-    ): AndroidAppliedRouteLease<Owner, NetworkValue> = synchronized(lock) {
+    ): AndroidAppliedRouteLease<Owner, NetworkValue> = lock.write {
         generation = nextGeneration(generation)
         AndroidAppliedRouteLease(owner, committed, generation).also { current = it }
     }
 
     fun current(expectedOwner: Owner): AndroidCommittedUnderlay<NetworkValue>? =
-        synchronized(lock) {
-            current?.takeIf { it.owner === expectedOwner }?.committed
-        }
+        currentLease(expectedOwner)?.committed
 
-    fun currentLease(
-        expectedOwner: Owner,
-    ): AndroidAppliedRouteLease<Owner, NetworkValue>? = synchronized(lock) {
+    fun currentLease(expectedOwner: Owner): AndroidAppliedRouteLease<Owner, NetworkValue>? =
         current?.takeIf { it.owner === expectedOwner }
-    }
 
-    fun isCurrent(lease: AndroidAppliedRouteLease<Owner, NetworkValue>): Boolean = synchronized(lock) {
-        matches(lease)
-    }
+    fun isCurrent(lease: AndroidAppliedRouteLease<Owner, NetworkValue>): Boolean = current === lease
 
     fun <Value> use(
         lease: AndroidAppliedRouteLease<Owner, NetworkValue>,
         action: (AndroidCommittedUnderlay<NetworkValue>) -> Value,
-    ): AndroidAppliedRouteLeaseUse<Value> = synchronized(lock) {
-        if (!matches(lease)) {
+    ): AndroidAppliedRouteLeaseUse<Value> = lock.read {
+        if (current !== lease) {
             AndroidAppliedRouteLeaseUse.Rejected
         } else {
             AndroidAppliedRouteLeaseUse.Accepted(action(lease.committed))
@@ -277,7 +273,7 @@ internal class AndroidAppliedRouteLeaseGate<Owner : Any, NetworkValue : Any> {
         expectedOwner: Owner,
         expectedKey: AndroidUnderlayKey,
         action: (AndroidCommittedUnderlay<NetworkValue>) -> Value,
-    ): AndroidAppliedRouteLeaseUse<Value> = synchronized(lock) {
+    ): AndroidAppliedRouteLeaseUse<Value> = lock.read {
         val active = current
         if (
             active == null ||
@@ -290,21 +286,14 @@ internal class AndroidAppliedRouteLeaseGate<Owner : Any, NetworkValue : Any> {
         }
     }
 
-    fun invalidate(lease: AndroidAppliedRouteLease<Owner, NetworkValue>): Boolean = synchronized(lock) {
-        if (!matches(lease)) {
+    fun invalidate(lease: AndroidAppliedRouteLease<Owner, NetworkValue>): Boolean = lock.write {
+        if (current !== lease) {
             false
         } else {
             generation = nextGeneration(generation)
             current = null
             true
         }
-    }
-
-    private fun matches(lease: AndroidAppliedRouteLease<Owner, NetworkValue>): Boolean {
-        val active = current ?: return false
-        return active.owner === lease.owner &&
-            active.key == lease.key &&
-            active.gateGeneration == lease.gateGeneration
     }
 
     private fun nextGeneration(current: Long): Long {
@@ -495,39 +484,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             return
         }
 
-        routeBindingChanged(null)
-        val suspendedLease = synchronized(stateLock) {
-            if (stopped || cleanupRequired || pending?.key != candidate.key) {
-                return
-            }
-            val lease = currentRouteLease
-            if (previous != null && lease == null) {
-                val failure = AndroidUnderlayFailure(AndroidUnderlayFailureKind.STALE_LEASE)
-                activeCommitted = null
-                pending = null
-                lastFailure = failure
-                publishStableLocked(AndroidUnderlayPhase.Degraded(previous, failure))
-                return
-            }
-            beginMutationLocked(AndroidUnderlayPhase.Suspending(previous, candidate))
-            lease
-        }
-        if (suspendedLease != null && !leaseGate.invalidate(suspendedLease)) {
-            synchronized(stateLock) {
-                activeCommitted = null
-                pending = null
-                currentRouteLease = null
-                val failure = AndroidUnderlayFailure(AndroidUnderlayFailureKind.STALE_LEASE)
-                lastFailure = failure
-                finishMutationLocked(AndroidUnderlayPhase.Degraded(previous, failure))
-            }
-            return
-        }
-        synchronized(stateLock) {
-            currentRouteLease = null
-            phase = AndroidUnderlayPhase.Applying(previous, candidate)
-        }
-
+        if (!beginApply(candidate, previous)) return
         val outcome = applyEffects(candidate, previous)
 
         when (outcome) {
@@ -555,6 +512,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                     finishMutationLocked(AndroidUnderlayPhase.Ready(committed))
                 }
                 routeBindingChanged(committed.key)
+                selfHeal?.onBindingChanged(true)
                 selfHeal?.onRouteCommitted()
             }
             is EffectOutcome.UnderlayFailedAndRolledBack -> {
@@ -636,6 +594,25 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                 }
             }
         }
+    }
+
+    private fun beginApply(
+        candidate: AndroidUnderlayCandidate<NetworkValue>,
+        previous: AndroidCommittedUnderlay<NetworkValue>?,
+    ): Boolean {
+        val applying = AndroidUnderlayPhase.Applying(previous, candidate)
+        val suspendedLease = synchronized(stateLock) {
+            if (stopped || cleanupRequired || pending?.key != candidate.key) return false
+            // Initial binding, or a newer candidate delivered by a revocation listener.
+            // There is no second lease to invalidate or context to withdraw.
+            if (currentRouteLease == null && (previous == null || phase is AndroidUnderlayPhase.Suspending)) {
+                beginMutationLocked(applying)
+                return true
+            }
+            beginMutationLocked(AndroidUnderlayPhase.Suspending(previous, candidate))
+            currentRouteLease.also { currentRouteLease = null }
+        }
+        return revokeBinding(suspendedLease, previous, applying)
     }
 
     private fun applyEffects(
@@ -874,10 +851,11 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             )
             NetworkUnavailablePlan(cancellation, routeLease, committed, failure)
         }
+        val committed = plan.committed
+        // A loss reported during suspension has no lease left to withdraw.
+        val clear = committed != null && (plan.routeLease == null || revokeBinding(plan.routeLease, committed))
         plan.cancellation?.cancel()
-        val committed = plan.committed ?: return
-        routeBindingChanged(null)
-        plan.routeLease?.let(leaseGate::invalidate)
+        if (!clear) return
         val clearFailure = clearAppliedRoute().exceptionOrNull()
         synchronized(stateLock) {
             val failure = if (clearFailure == null) {
@@ -916,6 +894,52 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
         }
     }
 
+    /**
+     * Listeners can open sockets and re-enter this serial lane. Drain admitted binds and
+     * revoke the exact lease first. Leave a non-ready checkpoint while notifying outside
+     * both locks. A reentrant stop or newer transition owns its result.
+     */
+    private fun revokeBinding(
+        lease: AndroidAppliedRouteLease<Owner, NetworkValue>?,
+        previous: AndroidCommittedUnderlay<NetworkValue>?,
+        next: AndroidUnderlayPhase<NetworkValue>? = null,
+    ): Boolean {
+        // Capture whether scoped routing was active before revocation listeners
+        // clear it. This only delays new work, never opens a socket or binds it.
+        selfHeal?.onBindingChanged(false)
+        if (lease == null || !leaseGate.invalidate(lease)) {
+            val cancellation = synchronized(stateLock) {
+                activeCommitted = null
+                pending = null
+                val failure = AndroidUnderlayFailure(AndroidUnderlayFailureKind.STALE_LEASE)
+                lastFailure = failure
+                finishMutationLocked(AndroidUnderlayPhase.Degraded(previous, failure))
+                clearRetryLocked()
+            }
+            cancellation?.cancel()
+            routeBindingChanged(null)
+            return false
+        }
+        val checkpoint = synchronized(stateLock) {
+            finishMutationLocked(phase)
+            stateRevision
+        }
+        routeBindingChanged(null)
+        synchronized(stateLock) {
+            if (stateRevision == checkpoint) {
+                beginMutationLocked(next ?: phase)
+                return true
+            }
+            // A listener may have withdrawn only the pending candidate. Its predecessor
+            // never changed on the platform, but the original socket lease stays invalid.
+            if (phase !is AndroidUnderlayPhase.Ready || currentRouteLease != null ||
+                previous == null || activeCommitted !== previous
+            ) return false
+        }
+        restorePreviousCommittedRoute(previous)
+        return false
+    }
+
     private data class NetworkUnavailablePlan<Owner : Any, NetworkValue : Any>(
         val cancellation: AndroidUnderlayRetryCancellation?,
         val routeLease: AndroidAppliedRouteLease<Owner, NetworkValue>?,
@@ -938,6 +962,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             currentRouteLease = restored
         }
         routeBindingChanged(restored?.key)
+        if (restored != null) selfHeal?.onBindingChanged(true)
     }
 
     private fun normalized(

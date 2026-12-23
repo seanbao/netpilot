@@ -44,4 +44,49 @@ public interface PlanRuntimePathsRequestOrBuilder extends
    * @return The context.
    */
   app.netpilot.contract.v1.RuntimePathPlanningContext getContext();
+
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @return A list containing the additionalHosts.
+   */
+  java.util.List<java.lang.String>
+      getAdditionalHostsList();
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @return The count of additionalHosts.
+   */
+  int getAdditionalHostsCount();
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param index The index of the element to return.
+   * @return The additionalHosts at the given index.
+   */
+  java.lang.String getAdditionalHosts(int index);
+  /**
+   * <pre>
+   * Only with an empty host and exact context. Up to 16 distinct nonempty
+   * hosts from one monitor drain share the policy-only read's snapshot.
+   * </pre>
+   *
+   * <code>repeated string additional_hosts = 4;</code>
+   * @param index The index of the element to return.
+   * @return The additionalHosts at the given index.
+   */
+  com.google.protobuf.ByteString
+      getAdditionalHostsBytes(int index);
 }

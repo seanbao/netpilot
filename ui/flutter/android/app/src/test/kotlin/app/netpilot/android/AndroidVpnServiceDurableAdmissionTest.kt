@@ -10,6 +10,49 @@ import org.junit.Test
 
 class AndroidVpnServiceDurableAdmissionTest {
     @Test
+    fun `notification inside foreground publication never reenters admission held by a start`() {
+        val gate = AndroidVpnServiceDurableAdmissionGate()
+        val cleanup = AndroidVpnServiceDurableLogicalCleanupTracker()
+        checkNotNull(gate.admitServiceStart(true, 1, AndroidVpnServiceDurableStartSource.DurableDispatch))
+        val publishing = CountDownLatch(1)
+        val acknowledging = CountDownLatch(1)
+        val read = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val durable = pool.submit<Long?> {
+                cleanup.startForegroundAndMark {
+                    publishing.countDown()
+                    check(acknowledging.await(5, TimeUnit.SECONDS))
+                    // Same order as the stop target provider of a starting notification.
+                    val owner = gate.ownerActive
+                    read.countDown()
+                    owner
+                }
+            }
+            assertTrue(publishing.await(5, TimeUnit.SECONDS))
+            val generation = gate.withOpen {
+                acknowledging.countDown()
+                // A deadline keeps the old lock inversion reproducible without
+                // wedging the JVM. No timeout is used in production.
+                check(read.await(2, TimeUnit.SECONDS)) { "notification blocked on the foreground admission monitor" }
+                checkNotNull(cleanup.startForegroundAndMark { true })
+            }
+            assertEquals(1L, durable.get(5, TimeUnit.SECONDS))
+            assertEquals(2L, generation)
+            assertEquals(generation, cleanup.pendingForegroundGeneration())
+            assertTrue(gate.close())
+            assertFalse(gate.ownerActive)
+            assertFalse(gate.releaseDurableOwner())
+            assertFalse(gate.ownerActive)
+            assertEquals(null, gate.withOpen { true })
+            assertEquals(null, gate.admitServiceStart(true, 3, AndroidVpnServiceDurableStartSource.DurableRecovery))
+        } finally {
+            acknowledging.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun `conflicting revoke receipt still retires the instance and stops it even if retirement throws`() {
         val execution = AndroidVpnServiceRevokeExecution(
             AndroidVpnServiceRevokeFencePermit(true, "revoked"),

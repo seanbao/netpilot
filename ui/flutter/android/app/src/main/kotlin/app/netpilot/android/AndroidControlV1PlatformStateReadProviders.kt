@@ -19,6 +19,7 @@ internal class AndroidRepositoryControlV1PlatformStateReadProviders(
             "quick_settings_hint_acknowledged" to
                 preferences.quickSettingsHintAcknowledged,
             "profile_introduction_sha256" to preferences.profileIntroductionSha256,
+            "startup_self_test_disabled" to preferences.startupSelfTestDisabled,
         )
     }
 

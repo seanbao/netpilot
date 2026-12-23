@@ -835,7 +835,18 @@ func TestEnhancementTargetLearningPostPersistWitnessRevocationPreservesPriorSame
 		}
 	}
 	view := learner.private.cache.view.Load()
-	if view == nil || !reflect.DeepEqual(prior, view.entries[key]) {
+	if view == nil {
+		t.Fatal("lost published view")
+	}
+	retained := view.entries[key]
+	if retained.history == nil || retained.rawAdoptions == nil ||
+		!reflect.DeepEqual(retained.stored(key), store.state.RuntimeScopedTargetCache.Entries[0]) {
+		t.Fatal("unconfirmed B must survive as the exact durable diagnostic on the next unrelated write")
+	}
+	// The complete private projection remains bit-for-bit A, including
+	// its original observation clock and last successful use.
+	retained.history, retained.rawAdoptions = nil, nil
+	if !reflect.DeepEqual(prior, retained) {
 		t.Fatal("withdrawn same-key B erased or renewed original A private authenticated entry/adoptions")
 	}
 	current, usable := learner.Read(lease, query, now)

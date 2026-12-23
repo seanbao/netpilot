@@ -102,12 +102,16 @@ class ProfileRestoreStartupUpdate {
   const ProfileRestoreStartupUpdate({
     required this.smartRouting,
     this.quickSettingsHintAcknowledged = false,
+    this.startupSelfTestDisabled = false,
+    this.preferencesGeneration = 0,
     this.profileIntroductionSha256 = '',
     required this.workspace,
   });
 
   final bool smartRouting;
   final bool quickSettingsHintAcknowledged;
+  final bool startupSelfTestDisabled;
+  final int preferencesGeneration;
   final String profileIntroductionSha256;
   final ProfileWorkspaceSnapshot workspace;
 }
@@ -184,6 +188,8 @@ class ProfileRestoreActionCoordinator {
         ProfileRestoreStartupUpdate(
           smartRouting: plan.smartRouting,
           quickSettingsHintAcknowledged: plan.quickSettingsHintAcknowledged,
+          startupSelfTestDisabled: plan.startupSelfTestDisabled,
+          preferencesGeneration: plan.preferencesGeneration,
           profileIntroductionSha256: plan.profileIntroductionSha256,
           workspace: plan.workspace,
         ),

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,6 +46,34 @@ func TestSelectionOnlyRecognizesExactNativeMatchOccurrence(t *testing.T) {
 		if c.matchedProfileFallback(other) {
 			t.Fatal("unrelated occurrence acquired MATCH preference", other)
 		}
+	}
+}
+
+func TestMatchComparisonRequiresTheReviewedOppositeDirection(t *testing.T) {
+	_, _, flow, outcome := directShortFixture(t)
+	q, b := outcome.Query, &flow.lease.private.binding
+	if !b.permitsFallbackComparison(q) {
+		t.Fatal("DIRECT with a reviewed backup group should compare both directions")
+	}
+	no, yes := false, true
+	b.Permissions.DirectToProxy, b.Permissions.ProxyToDirect = &no, &yes
+	if b.permitsFallbackComparison(q) {
+		t.Fatal("the reverse permission authorized a proxy")
+	}
+	b.Permissions.DirectToProxy = &yes
+	b.Permissions.OtherGroups[0].Name = "not-reviewed"
+	if b.permitsFallbackComparison(q) {
+		t.Fatal("a different group inherited authorization")
+	}
+	_, _, flow, outcome = shortExplorationFixture(t)
+	q, b = outcome.Query, &flow.lease.private.binding
+	b.Permissions.DirectToProxy, b.Permissions.ProxyToDirect = &no, &yes
+	if !b.permitsFallbackComparison(q) {
+		t.Fatal("existing proxy-to-direct comparison was lost")
+	}
+	q.OriginalCandidateIdentity = "missing"
+	if b.permitsFallbackComparison(q) {
+		t.Fatal("missing original branch authorized comparison")
 	}
 }
 
@@ -118,7 +147,7 @@ func TestScopedSelectionEarlierRankPreservesLaterStickyAdoption(t *testing.T) {
 		f.clock.Add(1)
 		ranked, ticket := f.prepare(t)
 		f.adopt(t, ranked, ticket, 1)
-		prior = ticket.private.store.priors[ticket.private.key]
+		prior = ticket.private.store.prior(ticket.private.key)
 	}}
 	if _, _, err := f.learner.PrepareSelection(t.Context(), w); err != nil {
 		t.Fatal(err)
@@ -247,7 +276,7 @@ func TestScopedSelectionRevokeAndChangedNativeSourceDoNotBorrowOldHistory(t *tes
 			f.sample(t, 1, "actual-b", "transport_closed", 40)
 			ranked, ticket := f.prepare(t)
 			f.adopt(t, ranked, ticket, 1)
-			prior := ticket.private.store.priors[ticket.private.key]
+			prior := ticket.private.store.prior(ticket.private.key)
 			switch reason {
 			case "revoke":
 				b := f.lease.Binding()
@@ -453,11 +482,11 @@ func TestScopedSelectionStickyPublicPolicyRetainsActualPathUntilFailureOrOrigina
 	ranked, ticket := f.prepare(t)
 	f.adopt(t, ranked, ticket, 1)
 	actual := ranked.OrderedCandidateIdentities[1]
-	before := ticket.private.store.priors[ticket.private.key]
+	before := ticket.private.store.prior(ticket.private.key)
 	f.sample(t, 0, "sticky-unconfirmed", "adapter_return", 1)
 	retained, _ := f.prepare(t)
 	if retained.OrderedCandidateIdentities[0] != actual || retained.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis ||
-		ticket.private.store.priors[ticket.private.key].issued != before.issued || ticket.private.store.priors[ticket.private.key].until != before.until {
+		ticket.private.store.prior(ticket.private.key).issued != before.issued || ticket.private.store.prior(ticket.private.key).until != before.until {
 		t.Fatal("sticky actual selection/window changed on unknown lazy connection", retained)
 	}
 	index := 0
@@ -482,7 +511,7 @@ func TestScopedSelectionEquivalentRecaptureKeepsOriginalActualPriorWindow(t *tes
 	f.sample(t, 1, "same-source-b", "transport_closed", 40)
 	ranked, ticket := f.prepare(t)
 	f.adopt(t, ranked, ticket, 1)
-	prior := ticket.private.store.priors[ticket.private.key]
+	prior := ticket.private.store.prior(ticket.private.key)
 	originalUntil, originalIssued := prior.until, prior.issued
 	f.reader.capture.CaptureID = strings.Repeat("7", 32)
 	f.reader.graph.CatalogCaptureID = f.reader.capture.CaptureID
@@ -502,7 +531,7 @@ func TestScopedSelectionEquivalentRecaptureKeepsOriginalActualPriorWindow(t *tes
 	f.admission.lease = f.lease
 	after, newTicket := f.prepare(t)
 	if newTicket.private.key != ticket.private.key || after.OrderedCandidateIdentities[0] != prior.actual || after.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis ||
-		ticket.private.store.priors[ticket.private.key] != prior || prior.until != originalUntil || prior.issued != originalIssued {
+		ticket.private.store.prior(ticket.private.key) != prior || prior.until != originalUntil || prior.issued != originalIssued {
 		t.Fatal("equivalent metadata read erased real adoption or renewed its original deadline", after)
 	}
 }
@@ -548,7 +577,7 @@ func TestScopedSelectionFailedActualAdmissionAndBoundedIntentHaveNoPrior(t *test
 		t.Fatal("unbounded pending selection ticket")
 	}
 	state := f.learner.private.selectionStore()
-	if len(state.tickets) != maxRuntimeEnhancementTargetPairs || len(state.priors) != 0 {
+	if state.ticketCount() != maxRuntimeEnhancementTargetPairs || state.priorCount != 0 {
 		t.Fatal("intent minted prior or escaped bounded memory")
 	}
 	after, _ := json.Marshal(f.svc.stateStore().state)
@@ -556,10 +585,8 @@ func TestScopedSelectionFailedActualAdmissionAndBoundedIntentHaveNoPrior(t *test
 		t.Fatal("preallocation intent persisted selection data or changed user state")
 	}
 	f.clock.Store(f.lease.Binding().ValidUntilUnixMS)
-	state.mu.Lock()
-	state.prune(f.clock.Load())
-	state.mu.Unlock()
-	if len(state.tickets) != 0 || len(state.priors) != 0 {
+	state.reclaim(f.clock.Load())
+	if state.ticketCount() != 0 || state.priorCount != 0 {
 		t.Fatal("original expiry retained abandoned intents")
 	}
 }
@@ -640,11 +667,11 @@ func TestScopedSelectionOnlyActualAdoptionProvidesCanonicalHysteresis(t *testing
 	// Real pre-business fallback adopted another returned actor. Recording the
 	// Rank intention would incorrectly remember first[0], rather than this path.
 	selected := first.OrderedCandidateIdentities[1]
-	if len(f.learner.private.selectionStore().priors) != 0 {
+	if f.learner.private.selectionStore().priorCount != 0 {
 		t.Fatal("rank intent minted history")
 	}
 	adopt := f.adopt(t, first, ticket, 1)
-	prior := f.learner.private.selectionStore().priors[ticket.private.key]
+	prior := f.learner.private.selectionStore().prior(ticket.private.key)
 	until, issued := prior.until, prior.issued
 	// Both branches retain real two-way availability; the deterministic current
 	// score tie normally favors first[0]. Actual adopted history must retain the
@@ -674,7 +701,7 @@ func TestScopedSelectionOnlyActualAdoptionProvidesCanonicalHysteresis(t *testing
 		t.Fatal("test did not require actual adopted history", without, err)
 	}
 	f.adopt(t, next, nextTicket, 0)
-	retained := f.learner.private.selectionStore().priors[ticket.private.key]
+	retained := f.learner.private.selectionStore().prior(ticket.private.key)
 	if retained != prior || retained.until != until || retained.issued != issued {
 		t.Fatal("ordinary repeated adoption slid original history window")
 	}
@@ -714,7 +741,7 @@ func TestScopedSelectionCurrentFiltersExitAfterConfirmedFailureAndExpiry(t *test
 	if ticket.Current() {
 		t.Fatal("original ticket remained current at exact expiry")
 	}
-	if prior := ticket.private.store.priors[ticket.private.key]; prior != nil && selectionPriorCurrent(prior, f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+	if prior := ticket.private.store.prior(ticket.private.key); prior != nil && selectionPriorCurrent(prior, f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
 		t.Fatal("prior outlived its original window")
 	}
 }
@@ -754,7 +781,7 @@ func TestScopedSelectionRejectsLiteralForeignFlowChainAndWrongLane(t *testing.T)
 			if ok, err := f.learner.AdoptSelection(context.Background(), w); err == nil || ok {
 				t.Fatal("unjoined intent invented actual selection", reason, ok, err)
 			}
-			if len(f.learner.private.selectionStore().priors) != 0 {
+			if f.learner.private.selectionStore().priorCount != 0 {
 				t.Fatal("failed adoption left prior")
 			}
 		})
@@ -784,7 +811,7 @@ func TestScopedSelectionClearAndActualGenerationChangeCannotRevive(t *testing.T)
 			case "chain-aba":
 				chain := f.chains[ranked.OrderedCandidateIdentities[0]]
 				chain.metadata.Generations[0].Generation++
-				if selectionPriorCurrent(ticket.private.store.priors[ticket.private.key], f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+				if selectionPriorCurrent(ticket.private.store.prior(ticket.private.key), f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
 					t.Fatal("changed generation retained prior")
 				}
 				chain.metadata.Generations[0].Generation--
@@ -796,7 +823,7 @@ func TestScopedSelectionClearAndActualGenerationChangeCannotRevive(t *testing.T)
 				f.clock.Store(ticket.private.issued - 1)
 			}
 			if reason == "chain-aba" || reason == "clear-restore" || reason == "clock-rollback" {
-				if selectionPriorCurrent(ticket.private.store.priors[ticket.private.key], f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
+				if selectionPriorCurrent(ticket.private.store.prior(ticket.private.key), f.learner.private, f.lease, ticket.private.key, f.query.Candidates, ticket.private.captures, f.clock.Load()) {
 					t.Fatal("retired history revived", reason)
 				}
 			} else {
@@ -926,7 +953,7 @@ func tlsHelloTestCandidates(ticket *RuntimeEnhancementTargetSelectionTicket) []R
 }
 
 func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
-	for _, mode := range []string{"cold", "probe_only", "active_trial", "strong_exact", "persisted_exact", "pause", "revoke"} {
+	for _, mode := range []string{"cold", "probe_only", "collect_after_alternate", "active_trial", "strong_exact", "persisted_exact", "pause", "revoke"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			store, err := newFileStore(dir)
@@ -958,10 +985,14 @@ func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 				f.query.DNSContextID = "new-process-dns"
 				speedTestCollection(t, &f, speedPriorHash("same underlay"))
 			}
-			if mode == "active_trial" {
-				for i := 0; i < 3; i++ {
+			if mode == "active_trial" || mode == "collect_after_alternate" {
+				count, index := 3, 0
+				if mode == "collect_after_alternate" {
+					count, index = 1, 1
+				}
+				for i := 0; i < count; i++ {
 					now := f.clock.Add(10)
-					branch := f.admission.facts.CandidateChains[0]
+					branch := f.admission.facts.CandidateChains[index]
 					facts := RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: branch.CandidateIdentity, AttemptID: fmt.Sprintf("actual-baseline-%d", i),
 						Kind: "transport_opened", StartedAtUnixMS: now - 5, ObservedAtUnixMS: now, StartedUnixNS: now * 1000000, ObservedUnixNS: now * 1000000,
 						AdapterChain: branch.NativeChain.Metadata().AdapterChain, NativeChain: branch.NativeChain}
@@ -978,7 +1009,8 @@ func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 			if mode == "persisted_exact" && (!ticket.StrongL1() || ticket.Health().Trial != nil || ticket.Health().TransferComparison != nil || len(ticket.private.speedKeys) == 0) {
 				t.Fatal("exact prior after restart", ticket.StrongL1(), ticket.Health().Trial != nil, ticket.Health().TransferComparison != nil, len(ticket.private.speedKeys), len(f.learner.private.core.priors.view.Load().rows))
 			}
-			if mode == "strong_exact" && !ticket.StrongL1() || mode == "active_trial" && ticket.Health().Trial == nil {
+			if mode == "strong_exact" && !ticket.StrongL1() || mode == "active_trial" && ticket.Health().Trial == nil ||
+				mode == "collect_after_alternate" && ticket.Health().TransferCollectionPreference == nil {
 				t.Fatal("missing warm/trial control fixture")
 			}
 			candidates := tlsHelloTestCandidates(ticket)
@@ -992,7 +1024,7 @@ func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 				t.Fatal("swapped native handles admitted")
 			}
 			current := claim()
-			if mode == "probe_only" || mode == "active_trial" || mode == "strong_exact" || mode == "persisted_exact" {
+			if mode == "probe_only" || mode == "active_trial" || mode == "collect_after_alternate" || mode == "strong_exact" || mode == "persisted_exact" {
 				if current != nil {
 					t.Fatal("ineligible target or probe grant obtained a race")
 				}
@@ -1130,5 +1162,344 @@ func testTLSHelloWinnerObservation(t *testing.T, winner int) {
 	}
 	if cold := newRuntimeEnhancementTargetLearningStore(store.state.RuntimeScopedTargetCache); cold.view.Load().entries[ticket.private.key].lastTLSHelloRace != nil {
 		t.Fatal("history recreated live TLS evidence")
+	}
+}
+
+type retryOnlyRaceWitness struct{ *tlsHelloTestWitness }
+
+func (w retryOnlyRaceWitness) TargetTLSHelloRace() (RuntimeEnhancementTLSHelloRace, *RuntimeEnhancementTargetSelectionTicket) {
+	return RuntimeEnhancementTLSHelloRace{}, nil
+}
+
+func (w retryOnlyRaceWitness) TargetTLSHelloRetry() (RuntimeEnhancementTLSHelloRace, *RuntimeEnhancementTargetSelectionTicket) {
+	return w.observation, w.ticket
+}
+
+func TestTLSHelloRetryRotatesOnlyClaimedCompetitorsWithoutTiming(t *testing.T) {
+	_, e, flow, facts := directShortFixture(t)
+	q, at := facts.Query, facts.ObservedAtUnixMS
+	k := runtimeEnhancementLearningKey{OriginalAdapter: "DIRECT", Target: q.Target.Identity}
+	ids := []string{q.Candidates[0].Identity, q.Candidates[1].Identity}
+	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{
+		key: k, lease: flow.lease, issued: at - 1, until: at + 5,
+		ranked: routing.ScopedNativeRankResult{OrderedCandidateIdentities: ids},
+	}}
+	r := RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1],
+		WinnerCandidateIdentity: ids[0], WinnerAttemptID: facts.AttemptID, ObservedAtUnixMS: at}
+	w := retryOnlyRaceWitness{&tlsHelloTestWitness{&enhancementLearningTestWitness{lease: flow.lease, current: true, facts: facts}, r, ticket}}
+	if got := retainTLSHelloRace(e, k, w, facts, at); got.recentTLSRace(at) {
+		t.Fatal("unclaimed pair counted")
+	}
+	ticket.private.raceCandidates.Store(2)
+	w.observation.WinnerAttemptID = "other"
+	if got := retainTLSHelloRace(e, k, w, facts, at); got.recentTLSRace(at) {
+		t.Fatal("another socket counted")
+	}
+	w.observation = r
+	got := retainTLSHelloRace(e, k, w, facts, at)
+	got = retainTLSHelloRace(got, k, w, facts, at)
+	if !got.recentTLSRace(at) || got.backupRounds[0] != 1 || got.backupRounds[1] != 1 || got.lastTLSHelloRace != nil || len(got.adoptions) > 0 {
+		t.Fatalf("retry counted twice, fabricated timing, or missed participant: %v", got.backupRounds)
+	}
+	if got.recentTLSRace(at + shortSlowRetryMS) {
+		t.Fatal("old pair blocked remeasurement")
+	}
+}
+
+// Keep a real policy, graph, grants and Rank implementation. Supply a detached
+// learning view to isolate the ordering of competing actions on one request.
+func TestSelectionMeasurementArbitration(t *testing.T) {
+	for _, kind := range []string{"eligible", "replaced", "response arrived", "bulk arrived", "no live source", "insufficient setup time", "no proof of reply", "prior rejected", "prior used", "related only", "health loss", "transfer trial", "concurrent", "consumed"} {
+		t.Run(kind, func(t *testing.T) {
+			p, e, f, x, peer := steadyReviewFixture(t, false)
+			now, q := x.ObservedAtUnixMS, x.Query
+			e = p.stageShortExploration(e, f, x, now, nil)
+			offer := e.shortOffer
+			if offer == nil || offer.candidate != peer {
+				t.Fatal("no comparison")
+			}
+			key := runtimeEnhancementLearningKey{Target: q.Target.Identity}
+			source := selectionEvidence{view: &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: e}}}
+			p.cache.view.Store(source.view)
+			ranker, err := routing.PrepareScopedNativeRank(p.profile, p.generation, p.collection.private.planning.Behavior, q.Candidates)
+			if err != nil {
+				t.Fatal(err)
+			}
+			match, err := routing.RoutePlanTargetMatchKey(q.Target.Identity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket := runtimeScopedSelectionTicket{learner: p, key: key, lease: f.lease, facts: RuntimeEnhancementTargetSelectionAdmissionFacts{Query: q}}
+			input := routing.ScopedNativeRankInput{Network: p.network, NowUnixMS: now, ValidUntilUnixMS: now + 5500, MatchKey: match,
+				ProfileFallbackProtocol: routing.TargetTCP, OriginalGroup: []string{"US", "HK"}, HealthObservedAtUnixMS: now, HealthValidUntilUnixMS: now + 5400}
+			var health RuntimeEnhancementTargetHealth
+			switch kind {
+			case "replaced", "response arrived", "bulk arrived":
+				live := source.view.successor(now)
+				latest := live.entries[key]
+				switch kind {
+				case "replaced":
+					latest.shortOffer = &runtimeShortExplorationOffer{original: offer.original, candidate: offer.candidate, issued: offer.issued, until: offer.until}
+				case "bulk arrived":
+					latest.bulkActivity = &scopedBulkActivity{at: now, until: now + 1000}
+				case "response arrived":
+					latest.responseStarts = append(slices.Clone(latest.responseStarts), shortChangeSamples(t, peer, now-75, 21)...)
+				}
+				live.entries[key] = latest
+				p.cache.view.Store(live)
+			case "insufficient setup time":
+				source.through = offer.until
+			case "no live source":
+				source.view = nil
+			case "no proof of reply":
+				source.empty = true
+				input.ColdOriginalIdentity = q.OriginalCandidateIdentity
+				input.HealthObservedAtUnixMS = 0
+				input.HealthValidUntilUnixMS = 0
+			case "health loss":
+				input.Health = []routing.ScopedNativeRankHealth{{Identity: peer, Health: routing.PathHealth{ContextID: p.network.OpaqueID, State: routing.PathHealthDegraded, ConsecutiveFailures: 1, LastObservedUnixMS: now}}}
+				health.Health = input.Health
+			case "transfer trial":
+				health.Trial = &RuntimeEnhancementTransferTrial{}
+			case "consumed":
+				if !offer.claim(t.Context(), now) {
+					t.Fatal("initial claim")
+				}
+			case "prior rejected", "prior used", "related only":
+				path := func(i int) routing.BoundPathRef {
+					v, err := routing.ScopedNativeCandidatePath(p.profile, p.generation, q.Candidates[i])
+					if err != nil {
+						t.Fatal(err)
+					}
+					return v
+				}
+				input.SpeedPriors = []routing.SpeedPriorPair{{Tier: routing.SpeedPriorTarget, Winner: routing.SpeedPriorSide{Path: path(0), Lower: 6_000_000, Upper: 7_000_000},
+					Other: routing.SpeedPriorSide{Path: path(2), Lower: 900_000, Upper: 1_000_000}, ObservedMS: now - 1, ExpiresMS: now + 5000}}
+				if kind == "related only" {
+					input.SpeedPriors[0].Tier = routing.SpeedPriorRegistrable
+				}
+				if kind == "prior rejected" {
+					conflict := input.SpeedPriors[0]
+					conflict.Winner.Path, conflict.Other.Path = conflict.Other.Path, conflict.Winner.Path
+					input.SpeedPriors = append(input.SpeedPriors, conflict)
+				}
+			}
+			var claimed atomic.Int32
+			rank := func(h RuntimeEnhancementTargetHealth) {
+				result, measurement, err := ticket.rankWithMeasurements(t.Context(), ranker, input, h, source)
+				taken := measurement.offer
+				if h.Trial != nil {
+					if measurement != (selectionMeasurement{}) {
+						t.Error("transfer trial inherited another call's measurement")
+					}
+				} else if measurement.observation != measureFirstReply {
+					t.Error("ordinary response hint missing")
+				}
+				if err != nil {
+					t.Error("rank", err)
+					return
+				}
+				if taken != nil {
+					if result.Plan.ReasonCode != routing.RoutePlanReasonShortExploration || result.OrderedCandidateIdentities[0] != peer || taken != offer || (len(result.SpeedPriorPairs) == 1) != (kind == "related only") {
+						t.Error("unrelated receipt gained selection")
+					}
+					claimed.Add(1)
+				} else if result.Plan.ReasonCode == routing.RoutePlanReasonShortExploration {
+					t.Error("unclaimed comparison escaped")
+				}
+				if kind == "prior used" && len(result.SpeedPriorPairs) != 1 {
+					t.Error("accepted speed evidence not used")
+				}
+			}
+			if kind == "concurrent" {
+				var wg sync.WaitGroup
+				for range 32 {
+					wg.Go(func() { rank(health) })
+					wg.Go(func() { rank(RuntimeEnhancementTargetHealth{Trial: &RuntimeEnhancementTransferTrial{}}) })
+				}
+				wg.Wait()
+			} else {
+				rank(health)
+			}
+			if ticket.observation != measureNone || ticket.shortOffer != nil || input.TransferCollectionPreference != nil || input.BackupChallengers != nil {
+				t.Error("rank changed the shared ticket or caller's input")
+			}
+			expected := kind == "eligible" || kind == "related only" || kind == "prior rejected" || kind == "concurrent"
+			if expected && claimed.Load() != 1 || !expected && claimed.Load() != 0 || (offer.claimedAt.Load() > 0) != (expected || kind == "consumed") ||
+				(offer.claimedAt.Load() < 0) != (kind == "health loss" || kind == "response arrived") {
+				t.Fatalf("claims=%d claimed at=%d", claimed.Load(), offer.claimedAt.Load())
+			}
+		})
+	}
+}
+
+func TestScopedRankProjectionIsPureAndBounded(t *testing.T) {
+	f := newSelectionFixtureWithGrant(t, nil, "balanced", true, false)
+	p := f.learner.private
+	src := slices.Clone(f.query.Candidates)
+	original, err := p.candidateRanker(src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := slices.Clone(src)
+	src[0].Identity = "changed-by-caller"
+	same, err := p.candidateRanker(pool, false)
+	if err != nil || same != original {
+		t.Fatal("candidate identity alias or miss", err)
+	}
+	parallel, err := p.candidateRanker(pool, true)
+	if err != nil || parallel == original {
+		t.Fatal("serial and parallel modes shared their behavior")
+	}
+	if got, err := p.candidateRanker(pool, false); err != nil || got != original {
+		t.Fatal("parallel mode displaced the serial slot")
+	}
+	copyPool := slices.Clone(pool)
+	copyPool[1].SemanticSHA256 = "sha256:" + strings.Repeat("c", 64)
+	changed, err := p.candidateRanker(copyPool, false)
+	if err != nil || changed == original {
+		t.Fatal("changed semantics reused the old projection")
+	}
+	copyPool[1] = copyPool[0]
+	if _, err := p.candidateRanker(copyPool, false); err == nil {
+		t.Fatal("duplicate member bypassed validation")
+	}
+	if got, _ := p.candidateRanker(pool, true); got != parallel {
+		t.Fatal("invalid candidate set disturbed an independent mode")
+	}
+
+	// Concurrent readers can use the same graph for different actual matches.
+	// Every order and deadline must still follow its own request.
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Go(func() {
+			c := slices.Clone(pool)
+			if i%3 == 1 {
+				slices.Reverse(c)
+			}
+			if i%3 == 2 {
+				c[1].Identity = "other-authorized-candidate"
+			}
+			mode := i%2 == 0
+			now := f.clock.Load() + int64(i)
+			for turn := range 16 {
+				want := c[turn%2].Identity
+				r, err := p.candidateRanker(c, mode)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				result, err := r.Rank(routing.ScopedNativeRankInput{Network: p.network, NowUnixMS: now, ValidUntilUnixMS: now + 2500, ColdOriginalIdentity: want})
+				if err != nil || len(result.OrderedCandidateIdentities) != len(c) || result.OrderedCandidateIdentities[0] != want || result.Plan.ValidUntilUnixMS > now+2500 || (result.Plan.Secondary != nil) != mode {
+					t.Errorf("mixed dynamic rank inputs or permissions: mode=%v order=%v err=%v", mode, result.OrderedCandidateIdentities, err)
+					return
+				}
+				result.OrderedCandidateIdentities[0] = "caller"
+				result.Plan.OrderedCandidates[0] = routing.BoundPathRef{}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestScopedSelectionSetupSkipsExpiringMeasurementWithoutRetiringIt(t *testing.T) {
+	// A previous reply is still valid when the next connection is admitted,
+	// but would retire before the first TLS reply. Its age must not kill the
+	// new connection or become authority to extend the original ticket.
+	for _, fresh := range []bool{false, true} {
+		t.Run(fmt.Sprint("fresh=", fresh), func(t *testing.T) {
+			f := newSelectionFixture(t)
+			f.sample(t, 0, "first", "transport_closed", 5)
+			if fresh {
+				f.sample(t, 0, "second", "transport_closed", 5)
+			}
+			p := f.learner.private
+			now := f.clock.Load()
+			key, ok := p.key(f.lease, f.query, now)
+			if !ok {
+				t.Fatal("fixture")
+			}
+			next := p.cache.view.Load().successor(now)
+			e := next.entries[key]
+			e.snapshot = cloneScopedCacheEvidence(e.snapshot)
+			changed := false
+			for i := range e.snapshot.Records {
+				for j := range e.snapshot.Records[i].Events {
+					v := &e.snapshot.Records[i].Events[j]
+					if v.AttemptID == "first" {
+						v.ValidUntilUnixMS = now + 36
+						changed = true
+					}
+				}
+			}
+			if !changed {
+				t.Fatal("no original observation")
+			}
+			next.entries[key] = e
+			p.cache.view.Store(next)
+			_, first := f.prepare(t)
+			if first.private.until != now+36 {
+				t.Fatal("immediate view missed early expiry", first.private.until-now)
+			}
+			ranked, second, reason, err := f.learner.PrepareSelectionForSetup(t.Context(), f.admission, time.Second)
+			if err != nil || second == nil || ranked.Plan.ValidUntilUnixMS <= now+1000 || !second.Current() {
+				t.Fatal("new setup window", reason, err)
+			}
+			if (len(second.Health().Health) > 0) != fresh {
+				t.Fatal("wrong samples used", second.Health().Health)
+			}
+			if !first.Current() || first.private.until != now+36 || p.cache.view.Load() != next {
+				t.Fatal("selection changed a live ticket or learned history")
+			}
+			f.clock.Add(36)
+			if first.Current() || !second.Current() {
+				t.Fatal("new ticket inherited the old deadline or extended the old ticket")
+			}
+			f.admission.current.Store(false)
+			if second.Current() {
+				t.Fatal("withdrawal ignored after setup filtering")
+			}
+		})
+	}
+}
+func TestScopedSelectionSetupReportsOnlyFirstShortBoundary(t *testing.T) {
+	f := newSelectionFixture(t)
+	now := f.clock.Load()
+	remaining := time.Duration(f.lease.Binding().ValidUntilUnixMS-now) * time.Millisecond
+	f.admission.facts.Query.Target.DNSValidUntilUnixMS = now + 1000
+	for _, tc := range []struct {
+		window     time.Duration
+		lease, dns int64
+	}{
+		{remaining, 1, 0}, // Both are too short. Count the first guard only.
+		{time.Second, 0, 1},
+		{time.Second - time.Nanosecond, 0, 1},
+		{-time.Nanosecond, 0, 0}, // Invalid input is not an expiry.
+	} {
+		l, d, p := learningCounts.setupLease.Load(), learningCounts.setupDNS.Load(), learningCounts.setupPlan.Load()
+		_, ticket, reason, err := f.learner.PrepareSelectionForSetup(t.Context(), f.admission, tc.window)
+		if err == nil || ticket != nil || reason != "setup_window" ||
+			learningCounts.setupLease.Load()-l != tc.lease || learningCounts.setupDNS.Load()-d != tc.dns || learningCounts.setupPlan.Load() != p {
+			t.Fatal("wrong boundary or changed setup guard", tc, reason, err)
+		}
+	}
+	_, ticket, reason, err := f.learner.PrepareSelectionForSetup(t.Context(), f.admission, 999*time.Millisecond)
+	if err != nil || ticket == nil || !ticket.Current() {
+		t.Fatal("valid shorter setup was deferred", reason, err)
+	}
+	ticket.DiscardPendingSelection()
+}
+
+func TestScopedSelectionSetupDoesNotSpendWhenLeaseEnds(t *testing.T) {
+	f := newSelectionFixture(t)
+	remaining := time.Duration(f.lease.Binding().ValidUntilUnixMS-f.clock.Load()) * time.Millisecond
+	for _, window := range []time.Duration{remaining, remaining - time.Nanosecond, remaining + time.Second, -time.Nanosecond} {
+		_, ticket, reason, err := f.learner.PrepareSelectionForSetup(t.Context(), f.admission, window)
+		if err == nil || ticket != nil || reason != "setup_window" {
+			t.Fatal("unsafe budget accepted", window, reason, err)
+		}
+	}
+	if !f.lease.Current() {
+		t.Fatal("refusal revoked a valid lease")
 	}
 }

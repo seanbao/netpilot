@@ -68,8 +68,8 @@ func bindRouteAuthorityOwnerLocked(ownerEpoch, expectedArtifactSHA256 string) (s
 // RouteAuthorityOwnerJSON reads only a still-current native-bound Host owner.
 // It does not reconstruct or acquire a replacement owner.
 func RouteAuthorityOwnerJSON() (string, error) {
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	owner := currentRouteAuthorityOwner.Load()
 	if !owner.currentLocked() {
 		return "", errRouteAuthorityReadStale

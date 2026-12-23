@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
@@ -44,11 +45,13 @@ void main() {
       {RuntimeEvidenceOwner? active,
       RuntimeConfigView? snapshot,
       AppLanguage language = AppLanguage.en,
+      TargetPlatform? desktop,
       ValueChanged<TargetIdentityView>? check,
       ValueChanged<TargetIdentityView>? adjust}) async {
     final session = active ?? owner;
     await t.pumpWidget(AppStringsScope(
         language: language,
+        desktopPlatform: desktop,
         onLanguageChanged: (_) {},
         child: MaterialApp(
             theme: NetPilotTheme.data(),
@@ -88,6 +91,8 @@ void main() {
     String rule = 'Match',
     RuntimeRouteSource source = RuntimeRouteSource.yaml,
     String exit = 'Exit 1',
+    RuntimeRouteReview? review,
+    int createdAt = 994,
   }) =>
       trafficSnapshot(owner, const [], retained: [
         RuntimeObservationView(
@@ -103,15 +108,230 @@ void main() {
             chain: [exit, if (exit != 'DIRECT') 'Gateway'],
             uploadBytes: 1221,
             downloadBytes: 997,
-            createdAt: 994,
+            createdAt: createdAt,
             observedAt: 999,
             closedAt: 0,
             suspect: false,
             reason: '',
             routeSource: source,
+            routeDecision: review == null
+                ? null
+                : RuntimeRouteDecisionView(
+                    originalAdapter: 'Gateway',
+                    originalLeaf: 'Exit 1',
+                    review: review),
             provenance: sample.observations.first.provenance)
       ]);
 
+  for (final desktop in [TargetPlatform.linux, TargetPlatform.windows]) {
+    testWidgets('desktop full map takes keyboard focus on $desktop',
+        (tester) async {
+      disableMotion(tester);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1180, 780);
+      addTearDown(tester.view.reset);
+      await show(tester, desktop: desktop);
+      await press(tester, find.byTooltip('Open full path map'));
+      final first = map(tester).paths.first.destination;
+      expect(find.byTooltip('Next paths'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pumpAndSettle();
+      expect(map(tester).paths.first.destination, isNot(first));
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await tester.pumpAndSettle();
+      expect(map(tester).paths.first.destination, first);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Open full path map'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('a direct candidate does not imply a race or a winning time', () {
+    RuntimeRouteReview? parse(
+            String basis, int count, bool candidate, bool raced, int us) =>
+        RuntimeRouteReview.read(
+            network: 'tcp',
+            basis: basis,
+            count: count,
+            directCandidate: candidate,
+            directRaced: raced,
+            serverHelloUs: us);
+    expect(parse('tls_race', 2, false, true, 1000), isNull);
+    expect(parse('tls_race', 1, true, true, 1000), isNull);
+    expect(parse('ranked', 3, true, true, 0), isNull);
+    expect(parse('original', 3, true, false, 1000), isNull);
+    expect(parse('missing', 2, true, false, 0), isNull);
+    expect(parse('original', 3, true, false, 0)?.directRaced, isFalse);
+  });
+  for (final (width, height, family) in [(360, 780, 6), (852, 602, 4)]) {
+    testWidgets('filtered IPv$family is explained at $width', (t) async {
+      disableMotion(t);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width.toDouble(), height.toDouble());
+      addTearDown(t.view.reset);
+      final review = RuntimeRouteReview.read(
+          network: 'tcp',
+          basis: 'tls_race',
+          count: 5,
+          directCandidate: false,
+          directRaced: false,
+          serverHelloUs: 76000,
+          directMissingIpVersion: family);
+      await show(t,
+          snapshot: observed(review: review, createdAt: 101),
+          language: AppLanguage.zh,
+          check: (_) {},
+          adjust: (_) {});
+      await press(t, find.byKey(const ValueKey(('circuit-target', 0))));
+      final note = find.byKey(const Key('route-selection-evidence'));
+      expect(
+          find.descendant(
+              of: note, matching: find.textContaining('当时网络无 IPv$family 直连')),
+          findsOneWidget);
+      expect(find.descendant(of: note, matching: find.textContaining('含直连')),
+          findsNothing);
+      expect(t.takeException(), isNull);
+    });
+  }
+  for (final (detail, label, width, height) in [
+    ('recent', '参考近期收发', 360.0, 760.0),
+    ('history', '参考历史收发', 856.0, 605.0),
+    ('early_review', '提前试路', 602.0, 852.0),
+    ('service', '同服务表现', 780.0, 392.0),
+    ('waiting', '上次试路', 320.0, 610.0),
+  ]) {
+    testWidgets('connection-specific evidence $detail', (t) async {
+      disableMotion(t);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, height);
+      addTearDown(t.view.reset);
+      final history = detail == 'history' || detail == 'recent';
+      final review = RuntimeRouteReview.read(
+          network: 'tcp',
+          basis: history || detail == 'waiting' ? 'ranked' : 'exploration',
+          count: 6,
+          directCandidate: true,
+          directRaced: false,
+          serverHelloUs: 0,
+          selectionDetail: detail,
+          priorDeliveryGapMs: 690);
+      await show(t,
+          snapshot: observed(review: review, createdAt: 992),
+          language: AppLanguage.zh,
+          check: (_) {},
+          adjust: (_) {});
+      await press(t, find.byKey(const ValueKey(('circuit-target', 0))));
+      final note = find.byKey(const Key('route-selection-evidence'));
+      expect(find.descendant(of: note, matching: find.textContaining(label)),
+          findsOneWidget);
+      expect(find.descendant(of: note, matching: find.textContaining('690 ms')),
+          history ? findsOneWidget : findsNothing);
+      expect(find.textContaining('节省'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+  }
+  for (final (basis, label, opened, wide) in [
+    ('collecting', '测量下载基准', 101, true),
+    ('trial_ended', '试用结束，回到基准线路', 101, false),
+    ('transfer_retained', '下载对比后保留基准线路', 101, true),
+    ('stable', '沿用已有线路', 101, false),
+    ('original', '原线路优先', 0, true),
+    ('original', '原线路优先', 994, true),
+  ]) {
+    testWidgets('selection cause $basis opened $opened, no race receipt',
+        (t) async {
+      disableMotion(t);
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = wide ? const Size(852, 602) : const Size(360, 780);
+      addTearDown(t.view.reset);
+      final review = RuntimeRouteReview.read(
+          network: 'tcp',
+          basis: basis,
+          count: 6,
+          directCandidate: true,
+          directRaced: false,
+          serverHelloUs: 0);
+      expect(review, isNotNull);
+      await show(t,
+          snapshot: observed(review: review, createdAt: opened),
+          language: AppLanguage.zh,
+          check: (_) {},
+          adjust: (_) {});
+      await press(t, find.byKey(const ValueKey(('circuit-target', 0))));
+      final note = find.byKey(const Key('route-selection-evidence'));
+      // A missing skip code and missing TLS receipt don't prove a skipped race.
+      expect(find.textContaining('本次未竞速'), findsNothing);
+      for (final fragment in [label, '含直连', '未记录竞速']) {
+        expect(
+            find.descendant(of: note, matching: find.textContaining(fragment)),
+            findsOneWidget);
+      }
+      expect(find.textContaining('新连接再选路'),
+          opened == 101 ? findsOneWidget : findsNothing);
+      expect(find.text(opened == 0 ? '观测时间' : '建立时间'), findsOneWidget);
+      if (opened == 101) expect(find.textContaining(':41'), findsOneWidget);
+      expect(find.byKey(const Key('route-inspect')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+  for (final (width, height, lang) in [
+    (852, 602, AppLanguage.zh),
+    (784, 561, AppLanguage.en),
+    (360, 780, AppLanguage.zh),
+    (640, 810, AppLanguage.en)
+  ]) {
+    for (final raced in [true, false]) {
+      testWidgets(
+          'kept proxy shows actual comparison $raced at $width in $lang',
+          (t) async {
+        disableMotion(t);
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = Size(width.toDouble(), height.toDouble());
+        addTearDown(t.view.reset);
+        final review = RuntimeRouteReview.read(
+            network: 'tcp',
+            basis: raced ? 'tls_race' : 'original',
+            count: 6,
+            directCandidate: true,
+            directRaced: raced,
+            serverHelloUs: raced ? 45200 : 0,
+            tlsRaceSkip: 'non_tls');
+        await show(t,
+            snapshot: observed(review: review),
+            check: (_) {},
+            adjust: (_) {},
+            language: lang);
+        await press(t, find.byKey(const ValueKey(('circuit-target', 0))));
+        expect(map(t).paths.single.rerouted, isFalse);
+        final pane = find.byKey(const Key('route-selection-evidence'));
+        expect(pane, findsOneWidget);
+        expect(
+            find.descendant(
+                of: pane,
+                matching: find.textContaining(raced
+                    ? '45.2 ms'
+                    : (lang == AppLanguage.zh ? '含直连' : 'incl. direct'))),
+            findsOneWidget);
+        expect(
+            find.descendant(
+                of: pane,
+                matching: find.textContaining(
+                    lang == AppLanguage.zh ? '本次未竞速' : 'No race')),
+            raced ? findsNothing : findsOneWidget);
+        expect(
+            find.descendant(
+                of: pane,
+                matching: find.textContaining(lang == AppLanguage.zh
+                    ? '首包未见 TLS 握手'
+                    : 'No TLS handshake')),
+            raced ? findsNothing : findsOneWidget);
+        expect(find.byKey(const Key('route-kept-proxy')), findsNothing);
+        expect(find.byKey(const Key('route-inspect')), findsOneWidget);
+        expect(t.takeException(), isNull);
+      });
+    }
+  }
   const proxyNote = Key('route-kept-proxy');
   for (final (size, language) in [
     (const Size(852, 602), AppLanguage.zh),
@@ -138,8 +358,8 @@ void main() {
       expect(
           t.widget<Text>(find.byKey(proxyNote)).data,
           language == AppLanguage.zh
-              ? '即使允许直连，也可能沿用原代理。'
-              : 'The proxy can be kept even if direct is allowed.');
+              ? '沿用原代理，未记录与直连的比较结果。'
+              : 'Original proxy kept. No direct comparison recorded.');
       expect(find.byKey(const Key('route-inspect')), findsOneWidget);
       await press(t, find.byKey(const Key('route-adjust')));
       expect(adjusted.single.value, 'stream.example');
@@ -190,6 +410,13 @@ void main() {
           isFalse);
       await locate('TCP host-11 Match', 'host-11.example');
       await press(t, find.byTooltip('Open full path map'));
+      await press(t, find.byTooltip('Browse nodes'));
+      expect(find.text('Network nodes'), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('atlas-fullscreen')), findsOneWidget);
+      expect(map(t).paths[map(t).selectedIndex!].destination,
+          'host-11.example:443');
       await locate('gateway host-1.', 'host-1.example');
       expect(map(t).originalRelay, 'Gateway → 出口 0');
       await t.binding.handlePopRoute();
@@ -338,6 +565,44 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets(
+      'status action expands the focused route and preserves an empty filter',
+      (t) async {
+    disableMotion(t);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(393, 576);
+    addTearDown(t.view.reset);
+    await show(t, snapshot: observed());
+    final open = find.text('Expand map');
+    final full = find.byKey(const Key('atlas-fullscreen'));
+    final first = find.byKey(const ValueKey(('circuit-target', 0)));
+    await press(t, first);
+    final before = map(t).paths[map(t).selectedIndex!].destination;
+    await press(t, open);
+    expect(full, findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(map(t).paths[map(t).selectedIndex!].destination, before);
+    expect(
+        find.byKey(const Key('route-inspect')).hitTestable(), findsOneWidget);
+    await press(t, find.byKey(const Key('route-clear')));
+    await press(
+        t, find.byKey(const ValueKey('live-connections-filter-attention')));
+    expect(graph, findsNothing);
+    await press(t, find.byTooltip('Close full map'));
+    expect(full, findsNothing);
+    expect(graph, findsNothing);
+    // Re-entering through the status action must use the current filter.
+    await press(t, open);
+    expect(graph, findsNothing);
+    await press(t, find.text('Show all paths'));
+    expect(map(t).paths.single.destination, before);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(full, findsNothing);
+    expect(map(t).paths.single.destination, before);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('one finger scrolls past the map and two expand it once',
       (t) async {
     disableMotion(t);
@@ -367,6 +632,15 @@ void main() {
       final view = map(t);
       expect(view.paths.length, 3);
       destinations.addAll(view.paths.map((line) => line.destination));
+      if (page == 1) {
+        final relay = view.paths.first.relay;
+        final pageTargets = view.paths.map((line) => line.destination).toList();
+        await press(t, find.byKey(ValueKey(('circuit-relay', relay))));
+        expect(map(t).selectedRelay, relay);
+        expect(map(t).paths.map((line) => line.destination), pageTargets);
+        await press(t, find.byKey(const Key('route-clear')));
+        expect(map(t).paths.map((line) => line.destination), pageTargets);
+      }
       if (page < 3) await press(t, next);
     }
     expect(destinations, {for (int i = 0; i < 12; i++) 'host-$i.example:443'});

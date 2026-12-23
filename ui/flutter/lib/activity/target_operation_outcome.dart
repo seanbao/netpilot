@@ -157,8 +157,8 @@ enum TargetOperationOutcome {
       transferPaused => (
           title: text('停止试用设置已保存', 'Stop-trial setting saved'),
           detail: text(
-              '已保存这个 TCP 目标后续传输试用的暂停设置，当前原生执行是否已更新仍需另行确认。已有连接、原规则、学习历史和增强授权不变；不重放请求。',
-              'The pause setting for future transfer trials of this TCP target is saved; current native application still needs separate confirmation. Existing connections, rules, history and permissions are unchanged; requests are not replayed.')
+              '已保存暂停试用的设置，是否生效还需确认。此操作只影响该目标后续的 TCP 连接。原规则、学习记录和换线授权不变，不会重发请求。',
+              'The pause is saved and still needs confirmation at runtime. It affects only future TCP connections to this destination. Rules, history and permissions stay unchanged. Requests are never replayed.')
         ),
       transferResumed => (
           title: text('恢复自动评估设置已保存', 'Resume-assessment setting saved'),
@@ -172,14 +172,14 @@ enum TargetOperationOutcome {
               'Configuration or control revision may have changed. The original request will not be resubmitted; resolve this receipt, then read and review this target again.')
         ),
       enhancementGrantSaved => (
-          title: text('增强授权已保存', 'Enhancement permission saved'),
-          detail: text('仅保存原审阅范围的授权。是否正在执行或已改善该目标，需要当前执行与访问结果分别证明。',
-              'Permission was saved only for the original reviewed scope. Current execution and improved access require separate evidence.')
+          title: text('换线授权已保存', 'Rerouting permission saved'),
+          detail: text('已保存你确认的范围。重新访问后，可在「访问」中查看新连接实际走了哪条路。',
+              'Saved the scope you reviewed. Revisit the destination, then check the new connection in Access to see which route it took.')
         ),
       enhancementGrantRevoked => (
-          title: text('增强授权已撤销', 'Enhancement permission revoked'),
-          detail: text('这条授权已撤销；后续连接遵守当前原配置及其他有效授权。已有连接不迁移，不重放请求。',
-              'This permission was revoked. Future connections follow the current original configuration and other valid permissions; established connections are not migrated or replayed.')
+          title: text('换线授权已撤销', 'Rerouting permission revoked'),
+          detail: text('只撤销了这一条。新连接仍可能使用其他有效授权。已有连接继续走原来的线路，不会重发请求。',
+              'Only this permission was revoked. Others may still apply to new connections. Open connections keep their routes. Requests are never replayed.')
         ),
       enhancementGrantRejected => (
           title: text('授权操作未被接受', 'Permission action rejected'),

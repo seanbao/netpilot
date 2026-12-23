@@ -760,6 +760,222 @@ class RuntimeRouteChangeReason extends $pb.ProtobufEnum {
   const RuntimeRouteChangeReason._(super.v, super.n);
 }
 
+/// Display-only evidence about the actor returned for one connection. A
+/// candidate is not a dial. Only TLS_RACE implies overlapping handshakes.
+class RuntimeRouteSelectionBasis extends $pb.ProtobufEnum {
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED = RuntimeRouteSelectionBasis._(
+          0, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED');
+  static const RuntimeRouteSelectionBasis RUNTIME_ROUTE_SELECTION_BASIS_SCOPED =
+      RuntimeRouteSelectionBasis._(
+          1, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_SCOPED');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL = RuntimeRouteSelectionBasis._(
+          2, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE =
+      RuntimeRouteSelectionBasis._(3,
+          _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE');
+  static const RuntimeRouteSelectionBasis RUNTIME_ROUTE_SELECTION_BASIS_RANKED =
+      RuntimeRouteSelectionBasis._(
+          4, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_RANKED');
+  static const RuntimeRouteSelectionBasis RUNTIME_ROUTE_SELECTION_BASIS_STABLE =
+      RuntimeRouteSelectionBasis._(
+          5, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_STABLE');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE = RuntimeRouteSelectionBasis._(
+          6, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK = RuntimeRouteSelectionBasis._(
+          7, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION = RuntimeRouteSelectionBasis._(
+          8, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER = RuntimeRouteSelectionBasis._(
+          9, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER');
+  static const RuntimeRouteSelectionBasis RUNTIME_ROUTE_SELECTION_BASIS_FIXED =
+      RuntimeRouteSelectionBasis._(
+          10, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_FIXED');
+
+  /// Download sampling, trial completion and comparison retention are
+  /// distinct from score hysteresis. None implies a race on this connection.
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING = RuntimeRouteSelectionBasis._(
+          11, _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED = RuntimeRouteSelectionBasis._(
+          12,
+          _omitEnumNames ? '' : 'RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED');
+  static const RuntimeRouteSelectionBasis
+      RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED =
+      RuntimeRouteSelectionBasis._(
+          13,
+          _omitEnumNames
+              ? ''
+              : 'RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED');
+
+  static const $core.List<RuntimeRouteSelectionBasis> values =
+      <RuntimeRouteSelectionBasis>[
+    RUNTIME_ROUTE_SELECTION_BASIS_UNSPECIFIED,
+    RUNTIME_ROUTE_SELECTION_BASIS_SCOPED,
+    RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL,
+    RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE,
+    RUNTIME_ROUTE_SELECTION_BASIS_RANKED,
+    RUNTIME_ROUTE_SELECTION_BASIS_STABLE,
+    RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE,
+    RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK,
+    RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION,
+    RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER,
+    RUNTIME_ROUTE_SELECTION_BASIS_FIXED,
+    RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING,
+    RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED,
+    RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED,
+  ];
+
+  static final $core.Map<$core.int, RuntimeRouteSelectionBasis> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static RuntimeRouteSelectionBasis? valueOf($core.int value) =>
+      _byValue[value];
+
+  const RuntimeRouteSelectionBasis._(super.v, super.n);
+}
+
+/// A closed, display-only description of the decision on the winning socket.
+/// Absence (including older senders) never implies a comparison or a win.
+/// No name, rule, key, time of day, peer address or raw native error is valid.
+class RuntimeSelectionDetail extends $pb.ProtobufEnum {
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_UNSPECIFIED =
+      RuntimeSelectionDetail._(
+          0, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_UNSPECIFIED');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_COLD =
+      RuntimeSelectionDetail._(
+          1, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_COLD');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_LEARNING =
+      RuntimeSelectionDetail._(
+          2, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_LEARNING');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_WAITING =
+      RuntimeSelectionDetail._(
+          3, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_WAITING');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_COOLDOWN =
+      RuntimeSelectionDetail._(
+          4, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_COOLDOWN');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_BUDGET =
+      RuntimeSelectionDetail._(
+          5, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_BUDGET');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_WINDOW =
+      RuntimeSelectionDetail._(
+          6, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_WINDOW');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_OPENING =
+      RuntimeSelectionDetail._(
+          7, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_OPENING');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_DISCOVERY =
+      RuntimeSelectionDetail._(
+          8, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_DISCOVERY');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_CONFIRMATION =
+      RuntimeSelectionDetail._(
+          9, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_CONFIRMATION');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_RECHECK =
+      RuntimeSelectionDetail._(
+          10, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_RECHECK');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_RECENT =
+      RuntimeSelectionDetail._(
+          11, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_RECENT');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_HISTORY =
+      RuntimeSelectionDetail._(
+          12, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_HISTORY');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_SERVICE =
+      RuntimeSelectionDetail._(
+          13, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_SERVICE');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_STALLED =
+      RuntimeSelectionDetail._(
+          14, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_STALLED');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_BULK =
+      RuntimeSelectionDetail._(
+          15, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_BULK');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_DATAGRAM =
+      RuntimeSelectionDetail._(
+          16, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_DATAGRAM');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_QUIC_TRIAL =
+      RuntimeSelectionDetail._(
+          17, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_QUIC_TRIAL');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY =
+      RuntimeSelectionDetail._(
+          18, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON =
+      RuntimeSelectionDetail._(
+          19, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_EARLY_REVIEW =
+      RuntimeSelectionDetail._(
+          20, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_EARLY_REVIEW');
+
+  /// A paced measurement leaves the ordinary decision in place. No claim
+  /// about the relative performance of an untested exit is implied.
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_BATCH_WAIT =
+      RuntimeSelectionDetail._(
+          21, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_BATCH_WAIT');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_COST_GUARD =
+      RuntimeSelectionDetail._(
+          22, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_COST_GUARD');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_SHORT_PAIR =
+      RuntimeSelectionDetail._(
+          23, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_SHORT_PAIR');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_INTERACTIVE =
+      RuntimeSelectionDetail._(
+          24, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_INTERACTIVE');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_SEGMENTS =
+      RuntimeSelectionDetail._(
+          25, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_SEGMENTS');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED =
+      RuntimeSelectionDetail._(
+          26, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED =
+      RuntimeSelectionDetail._(
+          27, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED');
+  static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT =
+      RuntimeSelectionDetail._(
+          28, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT');
+
+  static const $core.List<RuntimeSelectionDetail> values =
+      <RuntimeSelectionDetail>[
+    RUNTIME_SELECTION_DETAIL_UNSPECIFIED,
+    RUNTIME_SELECTION_DETAIL_COLD,
+    RUNTIME_SELECTION_DETAIL_LEARNING,
+    RUNTIME_SELECTION_DETAIL_WAITING,
+    RUNTIME_SELECTION_DETAIL_COOLDOWN,
+    RUNTIME_SELECTION_DETAIL_BUDGET,
+    RUNTIME_SELECTION_DETAIL_WINDOW,
+    RUNTIME_SELECTION_DETAIL_OPENING,
+    RUNTIME_SELECTION_DETAIL_DISCOVERY,
+    RUNTIME_SELECTION_DETAIL_CONFIRMATION,
+    RUNTIME_SELECTION_DETAIL_RECHECK,
+    RUNTIME_SELECTION_DETAIL_RECENT,
+    RUNTIME_SELECTION_DETAIL_HISTORY,
+    RUNTIME_SELECTION_DETAIL_SERVICE,
+    RUNTIME_SELECTION_DETAIL_STALLED,
+    RUNTIME_SELECTION_DETAIL_BULK,
+    RUNTIME_SELECTION_DETAIL_DATAGRAM,
+    RUNTIME_SELECTION_DETAIL_QUIC_TRIAL,
+    RUNTIME_SELECTION_DETAIL_QUIC_RECOVERY,
+    RUNTIME_SELECTION_DETAIL_QUIC_COMPARISON,
+    RUNTIME_SELECTION_DETAIL_EARLY_REVIEW,
+    RUNTIME_SELECTION_DETAIL_BATCH_WAIT,
+    RUNTIME_SELECTION_DETAIL_COST_GUARD,
+    RUNTIME_SELECTION_DETAIL_SHORT_PAIR,
+    RUNTIME_SELECTION_DETAIL_INTERACTIVE,
+    RUNTIME_SELECTION_DETAIL_SEGMENTS,
+    RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED,
+    RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED,
+    RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT,
+  ];
+
+  static final $core.Map<$core.int, RuntimeSelectionDetail> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static RuntimeSelectionDetail? valueOf($core.int value) => _byValue[value];
+
+  const RuntimeSelectionDetail._(super.v, super.n);
+}
+
 class FlowAttemptSource extends $pb.ProtobufEnum {
   static const FlowAttemptSource FLOW_ATTEMPT_SOURCE_UNSPECIFIED =
       FlowAttemptSource._(
@@ -1626,6 +1842,68 @@ class SettingsDestination extends $pb.ProtobufEnum {
   static SettingsDestination? valueOf($core.int value) => _byValue[value];
 
   const SettingsDestination._(super.v, super.n);
+}
+
+/// No host, extension, application identity, payload or free-form error.
+/// Never supplies route authority or a speed measurement.
+class RuntimeTLSRaceSkip extends $pb.ProtobufEnum {
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_UNSPECIFIED =
+      RuntimeTLSRaceSkip._(
+          0, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_UNSPECIFIED');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_DISABLED =
+      RuntimeTLSRaceSkip._(
+          1, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_DISABLED');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_NO_STANDBY =
+      RuntimeTLSRaceSkip._(
+          2, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_NO_STANDBY');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN =
+      RuntimeTLSRaceSkip._(
+          3, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE =
+      RuntimeTLSRaceSkip._(
+          4, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD =
+      RuntimeTLSRaceSkip._(
+          5, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH =
+      RuntimeTLSRaceSkip._(
+          6, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_NON_TLS =
+      RuntimeTLSRaceSkip._(
+          7, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_NON_TLS');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_INCOMPLETE =
+      RuntimeTLSRaceSkip._(
+          8, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_INCOMPLETE');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO =
+      RuntimeTLSRaceSkip._(
+          9, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_TRAILING_DATA =
+      RuntimeTLSRaceSkip._(
+          10, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_TRAILING_DATA');
+  static const RuntimeTLSRaceSkip RUNTIME_TLS_RACE_SKIP_PRIMARY_READY =
+      RuntimeTLSRaceSkip._(
+          11, _omitEnumNames ? '' : 'RUNTIME_TLS_RACE_SKIP_PRIMARY_READY');
+
+  static const $core.List<RuntimeTLSRaceSkip> values = <RuntimeTLSRaceSkip>[
+    RUNTIME_TLS_RACE_SKIP_UNSPECIFIED,
+    RUNTIME_TLS_RACE_SKIP_DISABLED,
+    RUNTIME_TLS_RACE_SKIP_NO_STANDBY,
+    RUNTIME_TLS_RACE_SKIP_SERIAL_PLAN,
+    RUNTIME_TLS_RACE_SKIP_TRANSFER_ACTIVE,
+    RUNTIME_TLS_RACE_SKIP_MEASURED_LEAD,
+    RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_PATH,
+    RUNTIME_TLS_RACE_SKIP_NON_TLS,
+    RUNTIME_TLS_RACE_SKIP_INCOMPLETE,
+    RUNTIME_TLS_RACE_SKIP_UNSUPPORTED_HELLO,
+    RUNTIME_TLS_RACE_SKIP_TRAILING_DATA,
+    RUNTIME_TLS_RACE_SKIP_PRIMARY_READY,
+  ];
+
+  static final $core.Map<$core.int, RuntimeTLSRaceSkip> _byValue =
+      $pb.ProtobufEnum.initByValue(values);
+  static RuntimeTLSRaceSkip? valueOf($core.int value) => _byValue[value];
+
+  const RuntimeTLSRaceSkip._(super.v, super.n);
 }
 
 const _omitEnumNames = $core.bool.fromEnvironment('protobuf.omit_enum_names');

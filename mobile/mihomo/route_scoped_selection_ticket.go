@@ -107,13 +107,26 @@ func (w *scopedEnhancementSelectionAdoption) Flow() *appservice.RuntimeEnhanceme
 	return w.flow
 }
 
+func (w *scopedEnhancementSelectionAdoption) PendingOpeningWait(fetchOnly bool) time.Duration {
+	if w == nil || w.native == nil || w.ticket == nil || w.native.SelectionTicket() != w.ticket {
+		return 0
+	}
+	return w.native.PendingOpeningWait(fetchOnly)
+}
+
 func (s *ScopedEnhancementExecution) adoptSelection(native *tunnel.RouteScopedTCPFlow, flow *appservice.RuntimeEnhancementTargetFlow) {
 	learner := s.selectionLearner()
-	if learner == nil || native == nil || flow == nil || native.TrialPermit() != nil {
+	if native == nil || flow == nil {
 		return
 	}
 	ticket, ok := native.SelectionTicket().(*appservice.RuntimeEnhancementTargetSelectionTicket)
 	if !ok || ticket == nil {
+		return
+	}
+	// One established flow gets one adoption. A trial, race or declined
+	// prior must not hold a pending decision for a long-lived connection.
+	defer ticket.CompleteSelection()
+	if learner == nil || native.TrialPermit() != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), tunnel.MaxRouteScopedValidationDuration)
@@ -121,6 +134,10 @@ func (s *ScopedEnhancementExecution) adoptSelection(native *tunnel.RouteScopedTC
 	// This joins a genuinely returned actor with the original Core admitted
 	// flow. Failure to remember metadata cannot replay or close business I/O.
 	_, _ = learner.AdoptSelection(ctx, &scopedEnhancementSelectionAdoption{session: s, native: native, ticket: ticket, flow: flow})
+}
+
+func (c *scopedEnhancementNativeChainCustody) SupportsScopedTLSHelloRace() bool {
+	return c != nil && c.native.SupportsScopedTLSHelloRace()
 }
 
 func (c *scopedEnhancementNativeChainCustody) StableSpeedPriorExit() bool {
@@ -133,18 +150,18 @@ func scopedSpeedPriorDestination(r tunnel.RouteResolution, dnsContextID string) 
 }
 
 // Only this session can rejoin native handles with the original Core ticket.
-func (s *ScopedEnhancementExecution) ClaimRouteScopedTLSHelloRace(ctx context.Context, selected tunnel.RouteScopedTCPSelectionTicket, candidates []tunnel.RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool) {
+func (s *ScopedEnhancementExecution) ClaimRouteScopedTLSHelloRace(ctx context.Context, selected tunnel.RouteScopedTCPSelectionTicket, candidates []tunnel.RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool, string) {
 	ticket, ok := selected.(*appservice.RuntimeEnhancementTargetSelectionTicket)
 	if !ok || ticket == nil || s == nil || !s.facts.Hedge || len(candidates) < 2 || len(candidates) > tunnel.MaxRouteScopedTCPAttempts {
-		return 0, nil
+		return 0, nil, ""
 	}
 	branches := make([]appservice.RuntimeEnhancementTargetSelectionCandidate, len(candidates))
 	for i, c := range candidates {
 		chain, ok := c.Custody.(*scopedEnhancementNativeChainCustody)
 		if !ok || chain == nil || chain.session != s {
-			return 0, nil
+			return 0, nil, ""
 		}
 		branches[i] = appservice.RuntimeEnhancementTargetSelectionCandidate{CandidateIdentity: c.Identity, NativeChain: chain}
 	}
-	return ticket.ClaimTLSHelloRace(ctx, branches)
+	return ticket.ClaimTLSHelloRaceWithReason(ctx, branches)
 }

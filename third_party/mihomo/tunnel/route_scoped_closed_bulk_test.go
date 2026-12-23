@@ -18,7 +18,7 @@ import (
 )
 
 func TestScopedClosedBulkNeedsPeerEOFAndSeparatedRealReads(t *testing.T) {
-	for _, scenario := range []string{"delivered", "client-close-keepalive", "rst-after-body", "delayed-burst", "burst-then-idle"} {
+	for _, scenario := range []string{"delivered", "fast-delivery", "client-close-keepalive", "rst-after-body", "delayed-burst", "burst-then-idle"} {
 		scenario := scenario
 		t.Run(scenario, func(t *testing.T) {
 			scopedTestConfig(t)
@@ -35,7 +35,11 @@ func TestScopedClosedBulkNeedsPeerEOFAndSeparatedRealReads(t *testing.T) {
 					time.Sleep(2100 * time.Millisecond)
 				}
 				for i := 0; i < chunks; i++ {
-					if i > 0 && scenario != "delayed-burst" && scenario != "burst-then-idle" {
+					if scenario == "fast-delivery" {
+						if i == chunks/2 {
+							time.Sleep(400 * time.Millisecond)
+						}
+					} else if i > 0 && scenario != "delayed-burst" && scenario != "burst-then-idle" {
 						time.Sleep(190 * time.Millisecond)
 					}
 					if _, err := peer.Write(chunk); err != nil {
@@ -119,6 +123,9 @@ func TestScopedClosedBulkNeedsPeerEOFAndSeparatedRealReads(t *testing.T) {
 			terminal := permit.flow.TerminalOutcome()
 			if terminal == nil || terminal.Facts().ClosedBulkProgress != (scenario == "delivered") {
 				t.Fatal("incorrect terminal speed proof", scenario, terminal != nil)
+			}
+			if terminal.Facts().ClosedDownloadActivity != (scenario == "delivered" || scenario == "fast-delivery") {
+				t.Fatal("incorrect short-lived download activity", scenario)
 			}
 		})
 	}

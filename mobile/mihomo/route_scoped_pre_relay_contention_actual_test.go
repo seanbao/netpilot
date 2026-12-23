@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -228,7 +229,8 @@ func TestScopedActualLearnedReturnedConnectionPreRelayContentionClosesWithoutBus
 // The existing real fixture's trusted port takes an actual source lock only
 // after the original socket is returned. It never manufactures Current=true.
 func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testing.T) {
-	for _, mode := range []string{"released_operations", "released_state", "released_observer_off", "deadline", "revoked", "source_changed", "cancelled"} {
+	for _, mode := range []string{"released_operations", "released_state", "released_observer_off", "deadline", "revoked", "source_changed", "cancelled",
+		"paused", "paused_revoked", "paused_source_changed", "paused_cancelled", "paused_deadline"} {
 		t.Run(mode, func(t *testing.T) {
 			drainScopedTCPQueueForTest()
 			f, socks, planning := scopedSocketFixture(t)
@@ -236,6 +238,10 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 			if mode == "released_state" || mode == "revoked" {
 				lock, unlock = state.mu.Lock, state.mu.Unlock
 			}
+			// A scheduler stall holds no source lock. The same socket may proceed
+			// only when all original checks still pass on resumption.
+			paused := strings.HasPrefix(mode, "paused")
+			resume := make(chan struct{})
 			entered := make(chan context.Context, 1)
 			var armed atomic.Bool
 			var ordinary atomic.Bool
@@ -244,7 +250,13 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 			var held atomic.Bool
 			releaseLock := func() {
 				if held.Load() {
-					releaseOnce.Do(unlock)
+					releaseOnce.Do(func() {
+						if paused {
+							close(resume)
+						} else {
+							unlock()
+						}
+					})
 				}
 			}
 			defer releaseLock()
@@ -254,9 +266,21 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 				Page: ReadRouteAuthorityCatalogPageJSON, Validate: ValidateRouteAuthorityCatalogReadJSON,
 				ExecutionSourceValidate: func(ctx context.Context, ref appservice.RuntimeEnhancementExecutionSourceReference) error {
 					if armed.CompareAndSwap(true, false) {
-						lock()
+						if !paused {
+							lock()
+						}
 						held.Store(true)
 						entered <- ctx
+						if paused {
+							select {
+							case <-resume:
+								if appservice.RuntimeEnhancementExecutionSourceMayWait(ctx) {
+									t.Error("resumption replenished the source wait")
+								}
+							case <-ctx.Done():
+								return ctx.Err()
+							}
+						}
 					}
 					err := ValidateRuntimeEnhancementExecutionSource(ctx, ref)
 					if ordinary.Load() {
@@ -330,6 +354,11 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 			})
 			defer restore()
 			caller, cancel := context.WithCancel(context.Background())
+			if mode == "paused_deadline" {
+				timeout, stop := context.WithTimeout(caller, 700*time.Millisecond)
+				defer stop()
+				caller = timeout
+			}
 			defer cancel()
 			finished := make(chan struct{})
 			var warmBody []byte
@@ -360,27 +389,31 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 			if _, bounded := original.Deadline(); !bounded || original.Err() != nil {
 				t.Fatal("source validator lost original bounded context")
 			}
-			if mode != "deadline" {
-				time.Sleep(2 * time.Millisecond)
+			if mode != "deadline" && mode != "paused_deadline" {
+				if paused {
+					time.Sleep(85 * time.Millisecond)
+				} else {
+					time.Sleep(2 * time.Millisecond)
+				}
 				select {
 				case <-finished:
 					t.Fatal("busy source accepted/rejected before original lock release")
 				default:
 				}
 				switch mode {
-				case "revoked":
+				case "revoked", "paused_revoked":
 					b := core.Leases()[0].Binding()
 					payload, _ := json.Marshal(map[string]any{"profile_id": b.ProfileID, "record_id": b.RecordID, "expected_record_revision": b.RecordRevision, "expected_record_sha256": b.RecordSHA256, "expected_collection_revision": b.CollectionRevision, "expected_slot_revision": b.SlotRevision})
 					got, err := f.service.ExecuteCoreMutation(context.Background(), enhancementGrantNativeMutation(t, appservice.CoreMutationRevokeEnhancementGrant, payload, 61502))
 					if err != nil || got == nil || got.State != appservice.MutationStateCommitted {
 						t.Fatal("actual public revoke while source wait", err)
 					}
-				case "source_changed":
+				case "source_changed", "paused_source_changed":
 					f.inner.ForceSet("DIRECT")
-				case "cancelled":
+				case "cancelled", "paused_cancelled":
 					cancel()
 				}
-				if mode != "cancelled" {
+				if mode != "cancelled" && mode != "paused_cancelled" {
 					releaseLock()
 				}
 			}
@@ -390,9 +423,12 @@ func TestScopedActualPreRelaySourceWaitPreservesOriginalSocketAndFences(t *testi
 				releaseLock()
 				t.Fatal("original source wait did not settle inside original budget")
 			}
+			if mode == "paused_deadline" && !errors.Is(caller.Err(), context.DeadlineExceeded) {
+				t.Error("independent timer ended a still-valid transport")
+			}
 			releaseLock()
 			restore()
-			positive := mode == "released_operations" || mode == "released_state" || mode == "released_observer_off"
+			positive := mode == "paused" || mode == "released_operations" || mode == "released_state" || mode == "released_observer_off"
 			if !warmScoped || socks.tcpConnects.Load() != 2 {
 				t.Fatal("original returned socket was repeated/replaced", warmScoped, socks.tcpConnects.Load())
 			}

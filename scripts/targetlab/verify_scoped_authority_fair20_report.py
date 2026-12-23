@@ -27,7 +27,15 @@ V2_SHA = "b72eb174da6c57d54e03931fdddcbbd9289cc230038b854a6c1899d6d351aa30"
 # Each reader binds one exact descriptor AND envelope fingerprint. Selecting a
 # historical reader is explicit; the current reader never auto-detects an old
 # schema or upgrades old reports. Original report/verifier identities stay intact.
-SCHEMA_SHA = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+SCHEMA_SHA = "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
+HISTORICAL_PRE_PACING_SCHEMA_SHA = "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7"
+HISTORICAL_PRE_CONTEXT_SCHEMA_SHA = "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45"
+HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA = "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7"
+HISTORICAL_PRE_HANDSHAKE_SCHEMA_SHA = "f83f5627be16af3370ce0ed2bf334be48f34e94f88efd889c9ced521aabc8cb2"
+HISTORICAL_PRE_RACE_SKIP_SCHEMA_SHA = "f9c3949d336be8deb2d21ef15a0b98f35e6e92fa81a30dd97945e05151646afe"
+HISTORICAL_PRE_DIRECT_FAMILY_SCHEMA_SHA = "c9388e9c5f3ed71c148764d26f72e803ad0288cee05f65ed82f8b5c0f0c41041"
+HISTORICAL_PRE_SELECTION_DETAIL_SCHEMA_SHA = "d71f24c9fb46b8aa54fad9b00cc222afb00bdaf2477d4373f652e78156def6bf"
+HISTORICAL_PRE_MONITOR_BATCH_SCHEMA_SHA = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
 HISTORICAL_PRE_TLS_RACE_SCHEMA_SHA = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
 HISTORICAL_PRE_LIVE_SELECTORS_SCHEMA_SHA = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
 HISTORICAL_PRE_SELECTOR_OVERRIDES_SCHEMA_SHA = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
@@ -325,6 +333,62 @@ class Protocol:
                 item = base64.b64encode(item).decode()
             result[key] = item
         return result
+
+
+class HistoricalPrePacingProtocol(Protocol):
+    """Original 8369 descriptor before additional selection details."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_PACING_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_pacing_schema_descriptor_hash"
+
+
+class HistoricalPreContextProtocol(Protocol):
+    """8368 descriptor, before display-only selection context and prior timings."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_CONTEXT_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_context_schema_descriptor_hash"
+
+
+class HistoricalPreStartupCheckProtocol(Protocol):
+    """Original 8362/8363 receipts, before the device-local startup check opt-out."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_startup_check_schema_descriptor_hash"
+
+
+class HistoricalPreHandshakeProtocol(Protocol):
+    """Last descriptor before explicitly authorized background measurements."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_HANDSHAKE_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_handshake_schema_descriptor_hash"
+
+
+class HistoricalPreRaceSkipProtocol(Protocol):
+    """Final descriptor before the optional TCP race diagnostic."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_RACE_SKIP_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_race_skip_schema_descriptor_hash"
+
+
+class HistoricalPreDirectFamilyProtocol(Protocol):
+    """Final descriptor before adding direct network family information."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_DIRECT_FAMILY_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_direct_family_schema_descriptor_hash"
+
+
+class HistoricalPreSelectionDetailProtocol(Protocol):
+    """Final descriptor before the download selection reasons were split."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_SELECTION_DETAIL_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_selection_detail_schema_descriptor_hash"
+
+
+class HistoricalPreMonitorBatchProtocol(Protocol):
+    """Exact schema preceding the bounded OP123 monitor batch."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_MONITOR_BATCH_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_monitor_batch_schema_descriptor_hash"
 
 
 class HistoricalPreTLSRaceProtocol(Protocol):

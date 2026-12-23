@@ -226,3 +226,34 @@ func TestQueueWithDifferentTypes(t *testing.T) {
 	secondPerson := qStruct.Pop()
 	assert.Equal(t, "Bob", secondPerson.Name, "Second person's name should be 'Bob'")
 }
+
+func TestConcurrentHealthReadersAndWriters(t *testing.T) {
+	q := New[int](4)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for n := 0; n < 600; n++ {
+				q.Put(42)
+				if v := q.Last(); v != 42 && v != 0 {
+					t.Errorf("invalid health value %d", v)
+				}
+				if v, ok := q.TryLast(); ok && v != 42 && v != 0 {
+					t.Errorf("invalid snapshot %d", v)
+				}
+				if q.Pop() != 42 {
+					t.Error("lost a queue member")
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if q.Len() != 0 {
+		t.Fatal("unexpected history entries")
+	}
+}

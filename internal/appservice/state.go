@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -98,11 +99,11 @@ type stateStore struct {
 	enhancementGrantPreviews           map[string]enhancementGrantReviewLease
 	enhancementGrantReviewClockUnixMS  int64
 	runtimePersistentRepairPreviews    map[string]runtimePersistentRepairPreviewLease
-	runtimePersistentRepairClockUnixMS int64
+	runtimePersistentRepairClockUnixMS atomic.Int64
 	runtimeTemporaryTargetPreviews     map[string]runtimeTemporaryTargetPreviewLease
 	runtimeTemporaryTargetIssued       []runtimeTemporaryTargetIssued
 	runtimePersistentRepairIssued      []runtimePersistentRepairIssued
-	runtimeTemporaryTargetClockUnixMS  int64
+	runtimeTemporaryTargetClockUnixMS  atomic.Int64
 	runtimeArtifactIssued              []runtimeArtifactTicket
 	runtimeCatalogAccepted             *runtimeCatalogAccepted
 	runtimeCatalogIssued               []runtimeCatalogIssued
@@ -112,7 +113,7 @@ type stateStore struct {
 	// Native stream custody is process-local and bounded independently of the
 	// diagnostic event ring. Persisted raw telemetry cannot restore authority.
 	runtimeTargetTransfers map[runtimeTransferKey]*runtimeTargetTransferStream
-	mu                     sync.Mutex
+	mu                     deadlineMutex
 	backend                snapshotBackend
 	runtimeHistory         runtimeHistoryStore
 	// coreState is the schema-12 production authority. backend and the D2
@@ -426,7 +427,7 @@ func (s *stateStore) saveLocked() error {
 	return s.saveLockedFrom(nil)
 }
 
-func (s *stateStore) saveLockedFrom(before *stateFile) error {
+func (s *stateStore) saveLockedFrom(before *stateFile, updates ...interactionRow) error {
 	// An immediate business/scoped write also commits any deferred runtime
 	// batch. Its RAM predecessor already contains that batch, whereas SQLite
 	// (and the history delta) still starts at the original durable baseline.
@@ -438,7 +439,7 @@ func (s *stateStore) saveLockedFrom(before *stateFile) error {
 		}
 		before = s.runtimeSaveBaseline
 	}
-	err := s.writeLockedFrom(before)
+	err := s.writeLockedFrom(before, updates...)
 	if err != nil && !persistenceWasInstalled(err) {
 		return err
 	}

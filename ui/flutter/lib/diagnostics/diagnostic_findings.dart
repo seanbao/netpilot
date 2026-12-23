@@ -3,6 +3,7 @@ import '../bridge/models.dart';
 import 'connection_readiness.dart';
 import 'path_probe_coverage.dart';
 import 'runtime_session_scope.dart';
+import 'start_network_guidance.dart';
 import 'status_classifier.dart';
 import 'system_diagnostics.dart';
 
@@ -163,6 +164,7 @@ List<DiagnosticFinding> diagnosticFindings({
     desktopHost: t.isDesktop,
     evidenceScope: sessionScope,
   );
+  final networkIssue = t.isDesktop ? null : tunnelStatus.lastStartNetworkIssue;
   final action = t.diagnosticNextAction(
     state,
     message: lifecycle.message,
@@ -281,7 +283,12 @@ List<DiagnosticFinding> diagnosticFindings({
                   ? t.connectionStopAwaitingConfirmation
                   : t.statusLabel(_statusLabelKey(lifecycle.state)),
             ),
-      action: monitorUnconfirmed ? t.refreshRuntimeData : action,
+      // The specific start failure below has its own recovery guidance.
+      action: networkIssue != null
+          ? ''
+          : monitorUnconfirmed
+              ? t.refreshRuntimeData
+              : action,
       intent: monitorUnconfirmed ? DiagnosticIntent.refresh : null,
     ));
   }
@@ -301,6 +308,18 @@ List<DiagnosticFinding> diagnosticFindings({
       ));
       break;
     case TunnelArtifactApplyStateView.failed:
+      if (networkIssue != null) {
+        findings.add(DiagnosticFinding(
+          key: networkIssue == StartNetworkIssue.providers
+              ? 'runtime_start_providers_unavailable'
+              : 'runtime_start_network_timeout',
+          severity: DiagnosticSeverity.error,
+          title: networkIssue.title(t),
+          detail: networkIssue.reason(t),
+          action: networkIssue.diagnosticStep(t),
+        ));
+        break;
+      }
       findings.add(DiagnosticFinding(
         key: 'runtime_apply_failed',
         severity: DiagnosticSeverity.error,
@@ -633,6 +652,26 @@ String _runtimeEvidenceInsufficientDetail(
   required RuntimeObservationCoverageView observationCoverage,
   required RuntimeMetricSampleCoverageView metricSampleCoverage,
 }) {
+  if (t.isDesktop) {
+    if (!hasCurrentTunnelOwner) {
+      return t.isZh
+          ? '尚未确认当前代理会话，暂不显示历史连接。'
+          : 'No confirmed proxy session. Previous connections are hidden.';
+    }
+    if (hasIndependentCoreSnapshots) {
+      return t.isZh
+          ? '配置和连接记录的读取时间不同，请刷新后核对。'
+          : 'The profile and records were read separately. Refresh to compare.';
+    }
+    if (hasUnscopedRecords) {
+      return t.isZh
+          ? '已排除无法确认属于本次连接的记录。'
+          : 'Records outside this proxy session are excluded.';
+    }
+    return t.isZh
+        ? '当前记录不足以确认网络状态，请通过代理访问后刷新。'
+        : 'Not enough current data. Send a request through the proxy and refresh.';
+  }
   if (t.isZh) {
     if (!hasCurrentTunnelOwner) {
       return '当前没有可确认的 VPN 会话标识，因此无法证明现有记录属于这次连接，也不能据此判定网络正常。';

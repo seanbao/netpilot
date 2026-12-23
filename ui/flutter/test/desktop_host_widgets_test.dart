@@ -23,6 +23,7 @@ import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/netpilot_bridge.dart';
 import 'package:netpilot/control/control_widgets.dart';
 import 'package:netpilot/config/config_widgets.dart'
     show ImportProfilePreviewDialog;
@@ -34,6 +35,7 @@ import 'package:netpilot/home/home_live_connections.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/throughput_sparkline.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
+import 'package:netpilot/bridge/live_connection_telemetry.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
@@ -45,6 +47,7 @@ import 'package:netpilot/platform/desktop/desktop_tray.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 import 'package:netpilot/platform/desktop/desktop_app.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
+import 'package:netpilot/platform/desktop/desktop_shortcuts.dart';
 import 'package:netpilot/widgets/tunnel_presentation.dart';
 
 import 'support/control_v1_test_support.dart';
@@ -191,6 +194,21 @@ class _Proxy implements DesktopProxyController {
   }
 }
 
+class _DelayedStartupStatus extends NetPilotBridge {
+  _DelayedStartupStatus()
+      : super(
+            controlV1Client: testMockControlV1Client(),
+            inlineProfileSourceName: 'test-inline');
+
+  final gate = Completer<void>();
+
+  @override
+  Future<TunnelStatusView> tunnelStatus() async {
+    await gate.future;
+    return super.tunnelStatus();
+  }
+}
+
 class _StartupProxy extends _Proxy {
   _StartupProxy(this.events);
   @override
@@ -210,6 +228,135 @@ Widget _app(Widget home, TargetPlatform platform,
             home: Scaffold(body: home)));
 
 void main() {
+  for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+    testWidgets(
+        '$platform opening a profile during startup waits for proxy status',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 600);
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final bridge = _DelayedStartupStatus();
+      final controller = HomeController(bridge: bridge);
+      addTearDown(controller.dispose);
+      final started = controller.start();
+      controller.selectRoute(HomeRoute.advancedProfiles);
+      await tester.pumpWidget(_app(
+        DesktopProxyScope(
+          transport: _Proxy(),
+          child: HomeScreen.withController(controller: controller),
+        ),
+        platform,
+      ));
+      try {
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(controller.state.route, HomeRoute.advancedProfiles);
+        expect(find.text('Could not read proxy status'), findsNothing);
+        expect(find.text('Recheck status'), findsNothing);
+        expect(find.text('Checking proxy status'), findsOneWidget);
+      } finally {
+        bridge.gate.complete();
+        await tester.pump();
+        await started;
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(controller.state.tunnelAuthorityReady, isTrue);
+      expect(find.text('Checking proxy status'), findsNothing);
+      expect(find.text('Not connected'), findsWidgets);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('$platform keyboard navigation opens and returns from routing',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(784, 561);
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final controller = HomeController(bridge: testNetPilotBridge());
+      addTearDown(controller.dispose);
+      await controller.start();
+      await tester.pumpWidget(_app(
+        DesktopProxyScope(
+          transport: _Proxy(),
+          child: HomeScreen.withController(controller: controller),
+        ),
+        platform,
+      ));
+      await tester.pump();
+      Future<void> press(LogicalKeyboardKey key, HomeRoute expected,
+          {LogicalKeyboardKey? modifier =
+              LogicalKeyboardKey.controlLeft}) async {
+        if (modifier != null) await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(key);
+        if (modifier != null) await tester.sendKeyUpEvent(modifier);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(tester.takeException(), isNull);
+        expect(controller.state.route, expected);
+      }
+
+      await press(LogicalKeyboardKey.digit2, HomeRoute.activity);
+      await press(LogicalKeyboardKey.digit4, HomeRoute.advancedPolicy);
+      await press(LogicalKeyboardKey.digit4, HomeRoute.advancedPolicy);
+      await press(LogicalKeyboardKey.escape, HomeRoute.activity,
+          modifier: null);
+      await press(LogicalKeyboardKey.digit3, HomeRoute.advancedProfiles);
+      await press(LogicalKeyboardKey.digit4, HomeRoute.advancedPolicy);
+      await press(LogicalKeyboardKey.arrowLeft, HomeRoute.advancedProfiles,
+          modifier: LogicalKeyboardKey.altLeft);
+      await press(LogicalKeyboardKey.digit4, HomeRoute.advancedPolicy);
+      await press(LogicalKeyboardKey.digit1, HomeRoute.home);
+      expect(controller.backRoute, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('desktop back keys respect text fields and open dialogs',
+      (tester) async {
+    var backs = 0;
+    final field = FocusNode();
+    addTearDown(field.dispose);
+    await tester.pumpWidget(_app(
+      DesktopShortcuts(
+        onRoute: (_) {},
+        onSettings: () {},
+        onRefresh: () {},
+        onBack: () => backs++,
+        child: Column(children: [
+          TextField(focusNode: field),
+          Builder(
+              builder: (context) => TextButton(
+                  onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => const AlertDialog(title: Text('Review'))),
+                  child: const Text('Open'))),
+        ]),
+      ),
+      TargetPlatform.windows,
+    ));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(backs, 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(backs, 2);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(field.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(backs, 2);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Review'), findsNothing);
+    expect(backs, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('startup TUN waits through reconnection and consumes one ready snapshot',
       () async {
     final events = StreamController<DesktopProxySnapshot>();
@@ -604,6 +751,64 @@ void main() {
   });
 
   testWidgets(
+      'first desktop batch is immediate and an empty log still coalesces',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final empty = trafficSnapshot(owner, []);
+    final epoch = 'rm1:${'d' * 32}:1';
+    final events = StreamController<void>.broadcast();
+    addTearDown(events.close);
+    var count = 0;
+    var reads = 0;
+    var producer = epoch;
+    await tester.pumpWidget(_app(
+        ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              desktopOwnerEpoch: epoch,
+              liveWorkspace: true,
+              minimumStateVersion: empty.stateVersion,
+              read: (_) async {
+                reads++;
+                return empty;
+              },
+              liveTelemetryChanges: events.stream,
+              readLiveConnectionTelemetry: (_) async =>
+                  LiveConnectionTelemetrySnapshot(
+                      producerEpoch: producer,
+                      capturedMs: 1000 + count,
+                      observationReports: count))
+        ]),
+        TargetPlatform.windows));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    Future<void> emit(int n) async {
+      count = n;
+      events.add(null);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2));
+      await tester.pump();
+    }
+
+    await emit(1);
+    expect(reads, 2);
+    for (var i = 2; i <= 10; i++) {
+      await emit(i);
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(reads, 2);
+    await tester.pump(const Duration(milliseconds: 210));
+    await tester.pump();
+    expect(reads, 3);
+    producer = 'retired';
+    await emit(11);
+    await tester.pump(const Duration(seconds: 2));
+    expect(reads, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
       'desktop event frames update the chart, route pulse and open connection detail',
       (tester) async {
     disableMotion(tester);
@@ -630,11 +835,15 @@ void main() {
             controlV1Client: _SelectorClient(host),
             tunnelAuthorityChanges: events.stream));
     addTearDown(controller.dispose);
-    void frame(int n, String producer) {
+    void frame(int n, String producer, {int reports = 0}) {
       host.latestSnapshot = DesktopProxySnapshot.decode(
           utf8.encode(jsonEncode({
             'type': 'snapshot',
-            'status': {},
+            'status': {
+              'runtime': {
+                'monitor': {'observation_reports': '$reports'}
+              }
+            },
             'system_proxy_active': false,
             'owner_epoch': producer,
             'upload_bytes': n * 100,
@@ -722,12 +931,35 @@ void main() {
     final map = tester.widget<AccessPathCircuit>(circuit);
     expect(map.paths.single.destination, 'download.example:443');
     expect(map.packetAt(0), (pulse.$1, 35000000000));
+    final priorReads = coreReads;
+    for (var n = 36; n <= 40; n++) {
+      frame(n, epoch, reports: n - 35);
+      await tester.pump();
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(coreReads, priorReads);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump();
+    expect(coreReads, priorReads + 1);
+    frame(41, epoch, reports: 5);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(coreReads, priorReads + 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(fullscreen, findsNothing);
+    await tester.ensureVisible(openMap);
+    await tester.pumpAndSettle();
+    await tester.tap(openMap);
+    await tester.pumpAndSettle();
+    expect(fullscreen, findsOneWidget);
     await tester
         .pumpWidget(_app(const SizedBox.shrink(), TargetPlatform.linux));
     await tester.pumpAndSettle();
     expect(
         find.descendant(
-            of: fullscreen, matching: find.text('VPN session unavailable')),
+            of: fullscreen, matching: find.text('Connection unavailable')),
         findsOneWidget);
     expect(circuit, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -974,6 +1206,9 @@ void main() {
       }
       for (final language in AppLanguage.values) {
         for (final size in [
+          // Win32 applies its minimum to the decorated frame. Reserve the
+          // caption and resize borders before checking the Flutter client.
+          if (platform == TargetPlatform.windows) const Size(784, 561),
           const Size(800, 600),
           const Size(1180, 780),
           const Size(1440, 900)
@@ -994,14 +1229,28 @@ void main() {
             final controller = HomeController(bridge: bridge);
             addTearDown(controller.dispose);
             await controller.start();
+            final proxy = _Proxy();
             await tester.pumpWidget(_app(
                 DesktopProxyScope(
-                    transport: _Proxy(),
+                    transport: proxy,
                     child: HomeScreen.withController(controller: controller)),
                 platform,
                 language: language));
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 400));
+            final copy = find.byKey(const Key('desktop-copy-endpoint'));
+            final toggle = find.byKey(const Key('desktop-quick-system-proxy'));
+            expect(copy.hitTestable(), findsOneWidget);
+            expect(
+                find.descendant(
+                    of: copy, matching: find.text('127.0.0.1:4781')),
+                findsOneWidget);
+            expect(toggle.hitTestable(), findsOneWidget);
+            expect(tester.getRect(copy).right,
+                lessThanOrEqualTo(tester.getRect(toggle).left));
+            await tester.tap(toggle);
+            await tester.pump();
+            expect(proxy.enabled, isTrue);
             final tile = find.byType(DesktopProxyTile);
             final workspace = find
                 .descendant(
@@ -1017,7 +1266,7 @@ void main() {
             final button = find.text(
                 language == AppLanguage.zh ? '复制代理命令' : 'Copy proxy command');
             for (final item in [
-              find.text('127.0.0.1:4781'),
+              find.descendant(of: tile, matching: find.text('127.0.0.1:4781')),
               find.text(language == AppLanguage.zh
                   ? '当前模式：本地代理 · TUN 需管理员权限'
                   : 'Mode: Local proxy · TUN requires elevation'),

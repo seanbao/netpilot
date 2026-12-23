@@ -79,6 +79,13 @@ type RouteNativeRoot struct {
 	ObjectID string `json:"object_id"`
 }
 
+// The original inspector's detached slices remain private. Rechecking a
+// provider compares each live object without constructing the same list again.
+type routeNativeGroupCapture struct {
+	anchors    routeNativeGroupAnchors
+	inspection C.RouteNativeGroupInspection
+}
+
 // This snapshot retains native references solely to prevent object-identity
 // ABA. It is never installed as a selector, authorization or replacement rule.
 // Current is a validation, not a lease; a consumer must recheck at admission.
@@ -89,7 +96,7 @@ type RouteNativeInspection struct {
 	objects            []RouteNativeObject
 	roots              []RouteNativeRoot
 	retained           []C.Proxy
-	groupBases         []routeNativeGroupAnchors
+	groups             []*routeNativeGroupCapture
 	complete           bool
 	semantic           string
 	incomplete         uint32
@@ -290,7 +297,7 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 	b.seen[p], b.visiting[p] = index, true
 	defer delete(b.visiting, p)
 	b.capture.retained = append(b.capture.retained, p)
-	b.capture.groupBases = append(b.capture.groupBases, routeNativeGroupAnchors{})
+	b.capture.groups = append(b.capture.groups, nil)
 	row := RouteNativeObject{ObjectID: "n" + strconv.Itoa(index), Kind: "Unknown",
 		Direction: "unknown", AddressFamily: "unknown", EffectiveMembers: []string{}, Providers: []RouteNativeProvider{}}
 	b.capture.objects = append(b.capture.objects, row)
@@ -328,13 +335,14 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 		actualAdapter := p.Adapter() // Only the exact trusted wrapper's scalar getter.
 		inspector, ok := actualAdapter.(C.RouteNativeGroupInspector)
 		if ok && routeNativeConcrete(actualAdapter, "github.com/metacubex/mihomo/adapter/outboundgroup", "Selector", "URLTest", "Fallback", "LoadBalance") {
-			b.capture.groupBases[index] = routeNativeGroupAnchor(actualAdapter)
+			anchors := routeNativeGroupAnchor(actualAdapter)
 			facts, err := inspector.RouteNativeGroupInspection()
 			if !time.Now().Before(b.deadline) {
 				return "", ErrRouteAuthorityCapacity
 			}
 			if err == nil && facts.Name == row.Name && facts.Kind == nativeKind && routeNativeHash(facts.SemanticsSHA256) &&
 				row.RuntimeIdentity != "" && routeNativeText(facts.RawSelected, true) && len(facts.EffectiveMembers) <= C.MaxRouteNativeGroupMembers && len(facts.Providers) <= C.MaxRouteNativeGroupProviders {
+				b.capture.groups[index] = &routeNativeGroupCapture{anchors: anchors, inspection: facts}
 				row.Complete = true
 				row.Strategy, row.SelectionMode, row.RawSelected, row.DisableUDP = facts.Strategy, facts.SelectionMode, facts.RawSelected, facts.DisableUDP
 				row.SettingsSHA256, row.EmptyFallbackUsed = facts.SemanticsSHA256, facts.EmptyFallbackUsed

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_strings.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/models.dart';
@@ -811,7 +812,15 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                             Text(text('实时清单未包含此组，当前仅显示配置中的成员。',
                                 'This group is absent from the live inventory. Showing configured members.')),
                           if (!scopeAvailable)
-                            Text(text('VPN 会话暂不可用', 'VPN session unavailable')),
+                            Text(context
+                                        .dependOnInheritedWidgetOfExactType<
+                                            AppStringsScope>()
+                                        ?.strings
+                                        .isDesktop ==
+                                    true
+                                ? text('当前连接暂不可用', 'Connection unavailable')
+                                : text(
+                                    'VPN 会话暂不可用', 'VPN session unavailable')),
                           if (live != null &&
                               live.defaultSelected.isNotEmpty &&
                               !members.contains(live.defaultSelected))

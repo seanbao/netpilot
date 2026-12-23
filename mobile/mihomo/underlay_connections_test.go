@@ -208,16 +208,16 @@ func TestWakeResetsIdleProductionTrustTunnelPoolAndPreservesPostWakeStream(t *te
 	server.StartTLS()
 	defer server.Close()
 	address := server.Listener.Addr().(*net.TCPAddr)
-	out, err := outbound.NewTrustTunnel(outbound.TrustTunnelOption{
-		Name: "wake", Server: address.IP.String(), Port: address.Port, SkipCertVerify: true,
-		MaxConnections: 2, MinStreams: 1,
+	out, err := adapter.ParseProxy(map[string]any{
+		"name": "wake", "type": "trusttunnel", "server": address.IP.String(), "port": address.Port,
+		"skip-cert-verify": true, "max-connections": 2, "min-streams": 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer out.Close()
 	previous, providers := tunnel.Proxies(), tunnel.Providers()
-	tunnel.UpdateProxies(map[string]C.Proxy{"wake": adapter.NewProxy(out)}, nil)
+	tunnel.UpdateProxies(map[string]C.Proxy{"wake": out}, nil)
 	defer tunnel.UpdateProxies(previous, providers)
 	setUnderlayTestTun(t, 1)
 	open := func(host string) (net.Conn, byte) {
@@ -458,8 +458,23 @@ func TestUnderlayTunnelDialFinishingAcrossCutover(t *testing.T) {
 	}
 }
 
+type wakeSharedSession struct {
+	outbound.ProxyAdapter
+	cutoffs []uint64
+}
+
+func (s *wakeSharedSession) RetireUnderlayBefore(generation uint64) {
+	s.cutoffs = append(s.cutoffs, generation)
+}
+
 func TestUnderlayIdleWakePreservesActiveTransportAndGeneration(t *testing.T) {
 	setUnderlayTestTun(t, 1)
+	shared := &wakeSharedSession{ProxyAdapter: outbound.NewDirect()}
+	wrapped := adapter.NewProxy(outbound.NewAutoCloseProxyAdapter(shared))
+	defer wrapped.Close()
+	previousProxies, providers := tunnel.Proxies(), tunnel.Providers()
+	tunnel.UpdateProxies(map[string]C.Proxy{"shared": wrapped}, nil)
+	defer tunnel.UpdateProxies(previousProxies, providers)
 	owner := CaptureUnderlayRecoverySession()
 	manager := statistic.DefaultManager
 	conn, peer := net.Pipe()
@@ -473,7 +488,7 @@ func TestUnderlayIdleWakePreservesActiveTransportAndGeneration(t *testing.T) {
 	if err := owner.RefreshIdlePools(); err != nil {
 		t.Fatal(err)
 	}
-	if pool.closed != 1 || manager.Get(tracker.ID()) != tracker || statistic.UnderlayGeneration() != generation {
+	if pool.closed != 1 || len(shared.cutoffs) != 0 || manager.Get(tracker.ID()) != tracker || statistic.UnderlayGeneration() != generation {
 		t.Fatal("idle wake changed an established transport or its generation")
 	}
 	_ = conn.SetDeadline(time.Now().Add(time.Second))
@@ -490,6 +505,9 @@ func TestUnderlayIdleWakePreservesActiveTransportAndGeneration(t *testing.T) {
 	fresh := trackUnderlayTestTCP(t, manager, newConn)
 	if n, err := cutoff.FlushPoolsAndCloseStale(); n != 1 || err != nil || manager.Get(fresh.ID()) != fresh {
 		t.Fatalf("real underlay change: closed=%d err=%v", n, err)
+	}
+	if len(shared.cutoffs) != 1 || shared.cutoffs[0] != cutoff.generation {
+		t.Fatalf("expected one proxy cutoff at %d, got %v", cutoff.generation, shared.cutoffs)
 	}
 	setUnderlayTestTun(t, 2)
 	if err := owner.RefreshIdlePools(); !errors.Is(err, errUnderlayRetired) || pool.closed != 2 {

@@ -37,7 +37,7 @@ func TestTemporaryScopedCollectionAdmissionBusyIsTypedZeroWorkAndOriginalRequest
 			q := temporaryScopedCollectionRequest(t, svc, req)
 			store := svc.stateStore()
 			before, version := cloneStateFile(store.state), store.versionLocked()
-			clocks := []int64{store.runtimeTemporaryTargetClockUnixMS, store.enhancementRuntimeClockUnixMS,
+			clocks := []int64{store.runtimeTemporaryTargetClockUnixMS.Load(), store.enhancementRuntimeClockUnixMS,
 				store.runtimeDNSClockUnixMS, store.runtimeTargetClockUnixMS}
 			accepted := store.runtimeCatalogAccepted
 			reads, validations, sources := reader.graphReads, reader.graphValidations, reader.sourceCalls.Load()
@@ -64,7 +64,7 @@ func TestTemporaryScopedCollectionAdmissionBusyIsTypedZeroWorkAndOriginalRequest
 					t.Fatal("occupied admission reached the clock or lower work", clockCalls, err)
 				}
 				if !reflect.DeepEqual(before, store.state) || version != store.versionLocked() || accepted != store.runtimeCatalogAccepted ||
-					!reflect.DeepEqual(clocks, []int64{store.runtimeTemporaryTargetClockUnixMS, store.enhancementRuntimeClockUnixMS,
+					!reflect.DeepEqual(clocks, []int64{store.runtimeTemporaryTargetClockUnixMS.Load(), store.enhancementRuntimeClockUnixMS,
 						store.runtimeDNSClockUnixMS, store.runtimeTargetClockUnixMS}) || callbacks != 0 ||
 					reader.graphReads != reads || reader.graphValidations != validations || reader.sourceCalls.Load() != sources {
 					t.Fatal("busy admission changed state/version/clocks or entered a trusted reader")

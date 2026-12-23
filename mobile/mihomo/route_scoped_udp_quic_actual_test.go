@@ -255,18 +255,7 @@ func testScopedUDPActualHeldQUIC(t *testing.T, version quic.Version, initialStat
 	documentationPeer := netip.AddrPortFrom(destination, 443)
 	ingressPeer, ingressHost := documentationPeer, "scope.example"
 	if fakeIP {
-		pool, err := fakeip.New(fakeip.Options{IPNet: netip.MustParsePrefix("198.18.0.0/16"), Size: 16})
-		if err != nil {
-			t.Fatal(err)
-		}
-		oldMapper, oldHosts := resolver.DefaultHostMapper, resolver.DefaultHosts
-		resolver.DefaultHostMapper = dns.NewEnhancer(dns.EnhancerConfig{EnhancedMode: C.DNSFakeIP, FakeIPPool: pool})
-		resolver.DefaultHosts = resolver.NewHosts(trie.New[resolver.HostValue]())
-		t.Cleanup(func() { resolver.DefaultHostMapper, resolver.DefaultHosts = oldMapper, oldHosts })
-		if err := resolver.DefaultHosts.Insert(ingressHost, resolver.HostValue{IPs: []netip.Addr{destination}}); err != nil {
-			t.Fatal(err)
-		}
-		ingressPeer, ingressHost = netip.AddrPortFrom(pool.Lookup(ingressHost), 443), ""
+		ingressPeer, ingressHost = scopedQUICMappedEndpoint(t, ingressHost, destination), ""
 	}
 	relay.mu.Lock()
 	relay.allowed[documentationPeer.String()] = pc.LocalAddr().(*net.UDPAddr)
@@ -356,6 +345,20 @@ func testScopedUDPActualHeldQUIC(t *testing.T, version quic.Version, initialStat
 		t.Fatal("QUIC was not scoped while sniffing was active")
 	}
 	rows := DrainScopedEnhancementUDPOutcomes(64)
+	// The worker drains both kinds before doing storage I/O. Collect the
+	// setup failure while its 500 ms retry window is live, independently
+	// of how long ingesting the successful HTTP/3 observation takes.
+	setup := DrainScopedEnhancementUDPObservations(64)
+	if len(setup) != 1 || setup[0].Facts().Kind != "adapter_error" || setup[0].Facts().ErrorKind != "connection_refused" {
+		t.Fatalf("original refused proxy must emit its concrete setup failure: rows=%d", len(setup))
+	}
+	failure := setup[0].(*ScopedEnhancementUDPOutcome)
+	if failure.native.Association() != nil || !failure.TargetDatagramSetupFailed() || failure.native.MatchedBidirectional() {
+		t.Fatal("concrete setup error acquired association or match custody")
+	}
+	if failure.TerminalObservationRetryUntilUnixMS() != failure.native.Facts().ObservedAtUnixMS+500 || !failure.TargetObservationPending() {
+		t.Fatal("unacknowledged UDP setup failure lost its original retry window")
+	}
 	result, err := learner.Ingest(context.Background(), rows)
 	if err != nil || result.Accepted != 1 || result.Ignored != 0 {
 		t.Fatal("actual QUIC underlying UDP receipt", result, err)
@@ -377,17 +380,6 @@ func testScopedUDPActualHeldQUIC(t *testing.T, version quic.Version, initialStat
 	}
 	if health, ok := learner.Read(lease, query, time.Now().UnixMilli()); !ok || len(health.Health) != 1 || health.Health[0].Health.ConnectLatencyP50MS != 0 || health.Trial != nil {
 		t.Fatal("UDP outcome fabricated RTT/transfer proof", health)
-	}
-	setup := DrainScopedEnhancementUDPObservations(64)
-	if len(setup) != 1 || setup[0].Facts().Kind != "adapter_error" || setup[0].Facts().ErrorKind != "connection_refused" {
-		t.Fatalf("original refused proxy must emit its concrete setup failure: rows=%d", len(setup))
-	}
-	failure := setup[0].(*ScopedEnhancementUDPOutcome)
-	if failure.native.Association() != nil || !failure.TargetDatagramSetupFailed() || failure.native.MatchedBidirectional() {
-		t.Fatal("concrete setup error acquired association or match custody")
-	}
-	if failure.TerminalObservationRetryUntilUnixMS() != failure.native.Facts().ObservedAtUnixMS+500 || !failure.TargetObservationPending() {
-		t.Fatal("unacknowledged UDP setup failure lost its original retry window")
 	}
 	if result, err := learner.Ingest(t.Context(), setup); err != nil || result.Accepted != 1 || result.Ignored != 0 || !failure.settled.Load() || failure.TargetObservationPending() {
 		t.Fatal("concrete pre-fallback failure did not settle on the control path", result, err)
@@ -441,4 +433,21 @@ func testScopedUDPActualHeldQUIC(t *testing.T, version quic.Version, initialStat
 		t.Fatal("expired/revoked association renewed UDP learning")
 	}
 	t.Logf("actual UDP6 origin HTTP3/TLS1.3 verified SNI, one request id=%s fullbytes=%d SHA256=%x; originaldeadline=%d retained no newpc/replay after publicrevoke+actualexpiry; certnegative has UDP-only receipt; host ingress not Android VPN", requestID, len(full), sha256.Sum256(full), originalDeadline)
+}
+
+func scopedQUICMappedEndpoint(t *testing.T, ingressHost string, destination netip.Addr) netip.AddrPort {
+	t.Helper()
+
+	pool, err := fakeip.New(fakeip.Options{IPNet: netip.MustParsePrefix("198.18.0.0/16"), Size: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldMapper, oldHosts := resolver.DefaultHostMapper, resolver.DefaultHosts
+	resolver.DefaultHostMapper = dns.NewEnhancer(dns.EnhancerConfig{EnhancedMode: C.DNSFakeIP, FakeIPPool: pool})
+	resolver.DefaultHosts = resolver.NewHosts(trie.New[resolver.HostValue]())
+	t.Cleanup(func() { resolver.DefaultHostMapper, resolver.DefaultHosts = oldMapper, oldHosts })
+	if err := resolver.DefaultHosts.Insert(ingressHost, resolver.HostValue{IPs: []netip.Addr{destination}}); err != nil {
+		t.Fatal(err)
+	}
+	return netip.AddrPortFrom(pool.Lookup(ingressHost), 443)
 }

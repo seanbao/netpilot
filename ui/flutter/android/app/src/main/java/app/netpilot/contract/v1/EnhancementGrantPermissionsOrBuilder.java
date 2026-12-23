@@ -75,4 +75,15 @@ public interface EnhancementGrantPermissionsOrBuilder extends
    * @return The hedge.
    */
   boolean getHedge();
+
+  /**
+   * <pre>
+   * Explicit permission to contact a recently visited endpoint. The
+   * older active_probe preference alone never authorizes a background dial.
+   * </pre>
+   *
+   * <code>bool background_handshake = 7;</code>
+   * @return The backgroundHandshake.
+   */
+  boolean getBackgroundHandshake();
 }

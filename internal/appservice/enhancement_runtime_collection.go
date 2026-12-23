@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,9 @@ type RuntimeEnhancementExecutionCollectionRequest struct {
 	ExpectedConfigurationRevision string
 	CatalogIdentitySHA256         string
 	NetworkContext                *model.RuntimeNetworkContextObservation
+	// Private composition hint for a new installation, never a user grant.
+	// It can only require fresher native metadata, not extend an expiry.
+	AdmissionReserve time.Duration `json:"-"`
 }
 
 type RuntimeEnhancementExecutionPlanningContext struct {
@@ -54,7 +58,11 @@ type RuntimeEnhancementExecutionCollection struct {
 }
 
 type runtimeEnhancementExecutionCollection struct {
-	store            *stateStore
+	store *stateStore
+	// The store-owned cache is initialized once. A subsequent cohort may
+	// share its address, never a mutable view or a previous credential.
+	learning         *runtimeEnhancementTargetLearningStore
+	networkInput     model.RuntimeNetworkContextObservation
 	catalog          *runtimeCatalogAccepted
 	collectionEpoch  uint64
 	lastGeneration   atomic.Uint64
@@ -89,6 +97,14 @@ func (c *RuntimeEnhancementExecutionCollection) Leases() []*RuntimeEnhancementEx
 		return nil
 	}
 	return append([]*RuntimeEnhancementExecutionLease{}, c.private.leases...)
+}
+
+// ContainsLease checks the original opaque pointer, never detached binding
+// fields. Membership alone gives no authority. Current validates every member
+// of this immutable set against the same committed head and exact source.
+func (c *RuntimeEnhancementExecutionCollection) ContainsLease(l *RuntimeEnhancementExecutionLease) bool {
+	return c != nil && c.private != nil && l != nil && l.private != nil &&
+		len(c.private.leases) <= maxEnhancementGrantCurrent && slices.Contains(c.private.leases, l)
 }
 
 func (c *RuntimeEnhancementExecutionCollection) Planning() RuntimeEnhancementExecutionPlanningContext {
@@ -207,7 +223,7 @@ func (c *RuntimeEnhancementExecutionCollection) currentWithContextObservation(pa
 	if head.durabilityUncertain && head.runtimeOnlyUncertainty {
 		return decline("scoped_cohort_current_durability")
 	}
-	ctx, cancel := context.WithTimeout(parent, runtimeEnhancementExecutionCheckBudget)
+	ctx, cancel := enhancementCheckContext(parent)
 	defer cancel()
 	reject := func(stage string) bool { p.retired.Store(true); return decline(stage) }
 	store := p.store
@@ -301,13 +317,17 @@ func (c *RuntimeEnhancementExecutionCollection) currentWithContextObservation(pa
 		if lease.private.retired.Load() {
 			return reject("scoped_cohort_current_lease_retired")
 		}
-		if !runtimeEnhancementExecutionHeadCurrent(lease.private, head, now) {
+		if lease.private.store != store || lease.private.source != p.source ||
+			!runtimeEnhancementExecutionHeadCurrent(lease.private, head, now) {
 			return reject("scoped_cohort_current_lease_core_current")
 		}
 	}
 	if err := p.validator.ValidateRuntimeEnhancementExecutionSource(ctx, p.source); err != nil {
 		if observedRuntimeCollectionContextErr(ctx, "validator_error", observation) != nil {
 			return decline("scoped_cohort_current_validator_context")
+		}
+		if errors.Is(err, errRuntimeEnhancementSourceBusy) && !errors.Is(err, context.Canceled) {
+			return decline("scoped_cohort_current_validator_busy")
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return decline("scoped_cohort_current_validator_transient")
@@ -370,7 +390,7 @@ func (c *RuntimeEnhancementExecutionCollection) currentWithContextObservation(pa
 		return reject("scoped_cohort_current_lease_core_current")
 	}
 	for index, lease := range p.leases {
-		if final.version.Generation < leaseGenerationFloors[index] || !runtimeEnhancementExecutionHeadCurrent(lease.private, final, after) {
+		if lease.private.retired.Load() || final.version.Generation < leaseGenerationFloors[index] || !runtimeEnhancementExecutionHeadCurrent(lease.private, final, after) {
 			return reject("scoped_cohort_current_lease_core_current")
 		}
 	}
@@ -405,6 +425,9 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if req.AdmissionReserve < 0 || req.AdmissionReserve >= maxEnhancementCaptureLifetimeMS*time.Millisecond {
+		return nil, ErrRuntimeEnhancementExecution
+	}
 	if !runtimeCatalogBoundedText(req.ProfileID, 256) || req.ExpectedStateVersion.ValidateCommitted() != nil ||
 		!validConfigurationRevision(req.ExpectedConfigurationRevision) || !validConfigurationRevision(req.CatalogIdentitySHA256) || req.NetworkContext == nil {
 		return nil, ErrRuntimeEnhancementExecution
@@ -416,9 +439,15 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	defer cancel()
 	store := s.stateStore()
 	if !store.mu.TryLock() {
-		return nil, context.DeadlineExceeded
+		return nil, scopedWriterContention(ctx)
 	}
 	defer store.mu.Unlock()
+	return issueExecutionCollectionLocked(ctx, store, req, networkObservation, clock)
+}
+
+// Both OP133 and scheduled renewal use the same exact version, native
+// reader, grant and final authority checks. Callers already own store.mu.
+func issueExecutionCollectionLocked(ctx context.Context, store *stateStore, req RuntimeEnhancementExecutionCollectionRequest, networkObservation model.RuntimeNetworkContextObservation, clock func() time.Time) (*RuntimeEnhancementExecutionCollection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -443,6 +472,8 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 		}
 		return nil, ErrRuntimeEnhancementExecution
 	}
+	reconcileRuntimeEnhancementAuthorityPoisonLocked(store)
+	clockEpoch := runtimeEnhancementAuthorityClockEpochLocked(store)
 	beforeFloor := runtimeEnhancementAuthorityClockFloorLocked(store)
 	now := clock()
 	if now.UnixMilli() <= 0 || now.UnixMilli() < beforeFloor || now.UnixMilli() < store.state.EnhancementGrants.ClockUnixMS {
@@ -450,7 +481,7 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 		store.enhancementGrantResume = nil
 		return nil, ErrRuntimeEnhancementExecution
 	}
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, static, err := runtimeBindingInputsLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return nil, ErrRuntimeEnhancementExecution
 	}
@@ -462,18 +493,11 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if !ok {
 		return nil, ErrRuntimeEnhancementExecution
 	}
-	graph, err := routing.BuildPathGraph(config.Profile, runtimeProfileGraphGeneration(config.Profile.ContentSHA256))
+	compiled, err := static.compiled()
 	if err != nil {
 		return nil, err
 	}
-	behavior, err := runtimeCanonicalPolicy(config.Profile, graph, config.RuntimePolicy, nil)
-	if err != nil {
-		return nil, err
-	}
-	policyID, err := routing.CanonicalPolicySHA256(behavior)
-	if err != nil {
-		return nil, err
-	}
+	graph, behavior, policyID := compiled.graph, compiled.policy, compiled.policyID
 	network, err := runtimeRankNetworkContext(config, policyID, &networkObservation)
 	if err != nil {
 		return nil, err
@@ -504,13 +528,19 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if !ok {
 		return nil, ErrRuntimeEnhancementExecution
 	}
-	capture, err := reader.ReadRuntimeEnhancementCapture(ctx, accepted.CaptureID, accepted.Publication)
-	if err != nil && ctx.Err() == nil {
-		// Explicit preparation also needs current metadata to clear a revoked
-		// empty cohort. A fresh child read cannot mint anchors or renew old
-		// previews; the refresher still validates the original catalog parent.
-		if refresher, ok := accepted.Reader.(RuntimeEnhancementCaptureRefresher); ok {
-			capture, err = refresher.RefreshRuntimeEnhancementCapture(ctx, accepted.CaptureID, accepted.Publication)
+	var capture RuntimeEnhancementCapture
+	var replacedShortCapture bool
+	if admission, ok := reader.(RuntimeEnhancementAdmissionCaptureReader); ok && len(ids) > 0 && req.AdmissionReserve > 0 {
+		capture, replacedShortCapture, err = admission.ReadRuntimeEnhancementAdmissionCapture(ctx, accepted.CaptureID, accepted.Publication, req.AdmissionReserve)
+	} else {
+		capture, err = reader.ReadRuntimeEnhancementCapture(ctx, accepted.CaptureID, accepted.Publication)
+		if err != nil && ctx.Err() == nil {
+			// Explicit preparation also needs current metadata to clear a revoked
+			// empty cohort. A fresh child read cannot mint anchors or renew old
+			// previews; the refresher still validates the original catalog parent.
+			if refresher, ok := accepted.Reader.(RuntimeEnhancementCaptureRefresher); ok {
+				capture, err = refresher.RefreshRuntimeEnhancementCapture(ctx, accepted.CaptureID, accepted.Publication)
+			}
 		}
 	}
 	if err != nil {
@@ -524,44 +554,41 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if capture.SchemaVersion != 1 || !capture.Complete || capture.CatalogCaptureID != accepted.CaptureID || capture.Publication != accepted.Publication ||
 		!runtimeCatalogBoundedText(capture.CaptureID, 256) || capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS ||
 		capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > maxEnhancementCaptureLifetimeMS || capturedAt.Before(now) || capturedAt.UnixMilli() < capturedFloor ||
-		capturedAt.UnixMilli() < capture.IssuedAtUnixMS || capturedAt.UnixMilli() >= capture.ValidUntilUnixMS {
+		capturedAt.UnixMilli() < capture.IssuedAtUnixMS || capturedAt.UnixMilli() >= capture.ValidUntilUnixMS ||
+		len(ids) > 0 && req.AdmissionReserve > 0 && now.Add(req.AdmissionReserve).UnixMilli() >= capture.ValidUntilUnixMS {
 		return nil, ErrRuntimeEnhancementExecution
 	}
 	store.enhancementRuntimeClockUnixMS = capturedAt.UnixMilli()
 	ref := RuntimeEnhancementExecutionSourceReference{CatalogCaptureID: capture.CatalogCaptureID, CaptureID: capture.CaptureID, Publication: capture.Publication,
 		IssuedAtUnixMS: capture.IssuedAtUnixMS, ValidUntilUnixMS: capture.ValidUntilUnixMS}
-	leases := make([]*RuntimeEnhancementExecutionLease, 0, len(ids))
-	complete := false
-	defer func() {
-		if !complete {
-			for _, lease := range leases {
-				lease.private.retired.Store(true)
-			}
-		}
-	}()
+	// Every committed member belongs to this one immutable parent/child
+	// pair. Stage all per-record checks before issuing any opaque handle.
+	// Restored consent still requires its own independent semantic review.
+	revision := enhancementGrantCollectionRevision(store.state.EnhancementGrants, store.version.Lineage)
+	pending := make([]pendingEnhancementLease, 0, len(ids))
 	deadline := capture.ValidUntilUnixMS
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lease, err := issueRuntimeEnhancementExecutionLocked(ctx, store, RuntimeEnhancementBindingRequest{ProfileID: req.ProfileID, RecordID: id,
-			ExpectedStateVersion: req.ExpectedStateVersion, ExpectedConfigurationRevision: req.ExpectedConfigurationRevision, CatalogIdentitySHA256: req.CatalogIdentitySHA256}, clock)
+		input, err := stageEnhancementLease(ctx, store, req, accepted, capture, revision, id, capturedAt, clock)
 		if err != nil {
 			return nil, err
 		}
-		leases = append(leases, lease)
-		if lease.private.source != ref {
-			return nil, ErrRuntimeEnhancementExecution
-		}
-		if lease.private.binding.ValidUntilUnixMS < deadline {
-			deadline = lease.private.binding.ValidUntilUnixMS
-		}
+		pending = append(pending, input)
+		deadline = min(deadline, input.binding.ValidUntilUnixMS)
 	}
-	if err := validateRuntimeEnhancementBindingCapture(ctx, accepted.Reader, reader, capture); err != nil {
+	// Bracket the exact child with parent checks. A retired child alone
+	// rejects the batch but cannot revoke an unchanged committed permission.
+	if _, err := runtimeCatalogCurrentLocked(ctx, store, config, req.CatalogIdentitySHA256); err != nil {
 		return nil, err
 	}
-	if err := accepted.Reader.ValidateRuntimeRouteCatalog(ctx, accepted.CaptureID, accepted.Publication); err != nil {
+	metadataErr := validateRuntimeEnhancementBindingCapture(ctx, accepted.Reader, reader, capture)
+	if _, err := runtimeCatalogCurrentLocked(ctx, store, config, req.CatalogIdentitySHA256); err != nil {
 		return nil, err
+	}
+	if metadataErr != nil {
+		return nil, metadataErr
 	}
 	if err := validator.ValidateRuntimeEnhancementExecutionSource(ctx, ref); err != nil {
 		return nil, err
@@ -571,27 +598,102 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if store.runtimeCatalogAccepted != accepted || store.versionLocked() != req.ExpectedStateVersion || after.Before(now) ||
-		after.UnixMilli() < afterFloor || after.UnixMilli() >= deadline {
+	if after.Before(capturedAt) || after.UnixMilli() < afterFloor {
+		poisonRuntimeEnhancementAuthorityClock(store)
+		reconcileRuntimeEnhancementAuthorityPoisonLocked(store)
+		return nil, ErrRuntimeEnhancementExecution
+	}
+	if store.runtimeCatalogAccepted != accepted || store.versionLocked() != req.ExpectedStateVersion ||
+		runtimeEnhancementAuthorityClockEpochLocked(store) != clockEpoch || after.UnixMilli() >= deadline {
 		return nil, ErrRuntimeEnhancementExecution
 	}
 	store.enhancementRuntimeClockUnixMS = after.UnixMilli()
 	binding := RuntimeEnhancementExecutionCollectionBinding{ProfileID: req.ProfileID, ProfileContentSHA256: config.Profile.ContentSHA256,
 		ConfigurationRevision: config.ConfigurationRevision, CatalogIdentitySHA256: accepted.Catalog.IdentitySHA256,
-		CollectionRevision: enhancementGrantCollectionRevision(store.state.EnhancementGrants, store.version.Lineage), SourceStateVersion: store.versionLocked(),
+		CollectionRevision: revision, SourceStateVersion: store.versionLocked(),
 		Publication: accepted.Publication, CatalogCaptureID: capture.CatalogCaptureID, CaptureID: capture.CaptureID,
 		IssuedAtUnixMS: capture.IssuedAtUnixMS, ValidUntilUnixMS: deadline}
-	complete = true
 	publishRuntimeEnhancementAuthorityLocked(store)
 	head, available := readRuntimeEnhancementAuthority(store)
-	if !available {
+	if !available || head.catalog != accepted || !head.shapeValid || head.clockEpoch != clockEpoch || head.durabilityUncertain || head.lifecycle != stateLifecycleOpen || !head.grantExists {
 		return nil, ErrRuntimeEnhancementExecution
 	}
-	private := &runtimeEnhancementExecutionCollection{store: store, catalog: accepted,
+	count := 0
+	for _, a := range head.anchors {
+		if a.ProfileID == req.ProfileID {
+			count++
+		}
+	}
+	if count != len(pending) {
+		return nil, ErrRuntimeEnhancementExecution
+	}
+	leases := make([]*RuntimeEnhancementExecutionLease, 0, len(pending))
+	for _, in := range pending {
+		lease, err := issueBoundLease(store, head, validator, ref, in.binding, in.anchor, in.slotEpoch, after, clock)
+		if err != nil {
+			return nil, err
+		}
+		leases = append(leases, lease)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	private := &runtimeEnhancementExecutionCollection{store: store, learning: store.scopedEnhancementLearning, networkInput: networkObservation, catalog: accepted,
 		collectionEpoch: store.state.EnhancementGrants.Epoch, clockIncarnation: head.clockEpoch, binding: binding,
 		planning: RuntimeEnhancementExecutionPlanningContext{Profile: graph.ProfileIdentity, Generation: graph.Generation, Behavior: behavior, Network: network},
 		leases:   leases, source: ref, validator: validator, clock: clock, issued: after,
 		deadline: after.Add(time.Duration(deadline-after.UnixMilli()) * time.Millisecond)}
 	private.lastGeneration.Store(store.version.Generation)
+	if replacedShortCapture {
+		learningCounts.admissionRefreshed.Add(1)
+	}
 	return &RuntimeEnhancementExecutionCollection{private: private}, nil
+}
+
+// Values below are local to one locked issuance. None can be passed back by
+// a user, a serialized request or another preparation.
+type pendingEnhancementLease struct {
+	binding   RuntimeEnhancementBinding
+	anchor    enhancementGrantCommittedAnchor
+	slotEpoch uint64
+}
+
+func stageEnhancementLease(ctx context.Context, store *stateStore, req RuntimeEnhancementExecutionCollectionRequest, accepted *runtimeCatalogAccepted,
+	capture RuntimeEnhancementCapture, revision, id string, capturedAt time.Time, clock func() time.Time) (pendingEnhancementLease, error) {
+	var zero pendingEnhancementLease
+	a, ok := store.enhancementGrantCommitted[id]
+	if !ok {
+		if err := resumeLoadedEnhancementGrantLocked(ctx, store, RuntimeEnhancementBindingRequest{ProfileID: req.ProfileID, RecordID: id,
+			ExpectedStateVersion: req.ExpectedStateVersion, ExpectedConfigurationRevision: req.ExpectedConfigurationRevision, CatalogIdentitySHA256: req.CatalogIdentitySHA256}, capturedAt, clock); err != nil {
+			return zero, err
+		}
+		a, ok = store.enhancementGrantCommitted[id]
+		capturedAt = clock()
+	}
+	if !ok || a.RecordID != id || a.ProfileID != req.ProfileID || a.ConfigurationRevision != req.ExpectedConfigurationRevision || a.CatalogIdentitySHA256 != req.CatalogIdentitySHA256 ||
+		capturedAt.Before(a.TerminalValidated) || capturedAt.UnixMilli() < a.TerminalValidated.UnixMilli() || store.durabilityUncertain {
+		return zero, ErrRuntimeEnhancementBinding
+	}
+	// The locked prune checked the complete record and all profile/slot
+	// revisions once. A resumed slot was checked by the independent review.
+	slot, current := enhancementRuntimeSlotLocked(store, a.ProfileID, id)
+	if !current || a.Publication != accepted.Publication || slot.Record.IdentitySHA256 != a.RecordSHA256 ||
+		slot.Record.ExpiresAtUnixMS != 0 && capturedAt.UnixMilli() >= slot.Record.ExpiresAtUnixMS {
+		retireEnhancementAnchorLocked(store, id)
+		return zero, ErrRuntimeEnhancementBinding
+	}
+	b, err := bindEnhancementScope(ctx, store, accepted, capture, a, slot, revision)
+	if err != nil {
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrRuntimeCatalogReadUnavailable) {
+			retireEnhancementAnchorLocked(store, id)
+		}
+		return zero, err
+	}
+	if !enhancementReviewScopeSupported(b.Scope) {
+		return zero, ErrRuntimeEnhancementExecution
+	}
+	if expiry := slot.Record.ExpiresAtUnixMS; expiry != 0 {
+		b.ValidUntilUnixMS = min(expiry, b.ValidUntilUnixMS)
+	}
+	return pendingEnhancementLease{binding: b, anchor: a, slotEpoch: slot.Revision}, nil
 }

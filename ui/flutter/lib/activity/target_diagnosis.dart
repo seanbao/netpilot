@@ -9,6 +9,7 @@ class TargetDiagnosisCard extends StatelessWidget {
     super.key,
     required this.outcome,
     this.exitPath,
+    this.routeEvidence,
     this.throughput,
     this.latencyMs,
     this.verified = false,
@@ -21,10 +22,14 @@ class TargetDiagnosisCard extends StatelessWidget {
     this.enabled = true,
     this.scopeKey,
     this.checkKey,
+    this.routingKey,
+    this.routingLabel,
+    this.recordsKey,
+    this.recordsLabel,
   });
 
   final Widget outcome;
-  final String? exitPath, throughput, scopeLabel;
+  final String? exitPath, throughput, scopeLabel, routeEvidence;
   final int? latencyMs;
   final bool verified, enabled;
   final VoidCallback? checkScope,
@@ -32,7 +37,8 @@ class TargetDiagnosisCard extends StatelessWidget {
       reviewRouting,
       openRecords,
       copyTarget;
-  final Key? scopeKey, checkKey;
+  final Key? scopeKey, checkKey, routingKey, recordsKey;
+  final String? routingLabel, recordsLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -53,9 +59,9 @@ class TargetDiagnosisCard extends StatelessWidget {
         ),
       (_, _, _, final routing?) => (
           routing,
-          text('查看自动换线', 'Review automatic rerouting'),
+          routingLabel ?? text('查看自动换线', 'Review automatic rerouting'),
           Icons.alt_route,
-          null
+          routingKey
         ),
       (_, _, final check?, _) => (
           check,
@@ -65,9 +71,9 @@ class TargetDiagnosisCard extends StatelessWidget {
         ),
       _ when openRecords != null => (
           openRecords,
-          text('查看诊断记录', 'View diagnostic records'),
+          recordsLabel ?? text('查看诊断记录', 'View diagnostic records'),
           Icons.manage_search,
-          null
+          recordsKey
         ),
       _ => (
           copyTarget,
@@ -86,22 +92,39 @@ class TargetDiagnosisCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 6,
           children: [
-            Text(text('诊断结论与建议下一步', 'Diagnosis & next step'),
-                style: Theme.of(context).textTheme.titleSmall),
+            if (routeEvidence case final evidence?)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.alt_route_rounded,
+                    size: 19, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(evidence,
+                        key: const Key('target-route-evidence'),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: Theme.of(context).colorScheme.primary,
+                            height: 1.38))),
+              ])
+            else
+              Text(text('诊断结论与建议下一步', 'Diagnosis & next step'),
+                  style: Theme.of(context).textTheme.titleSmall),
             outcome,
             Text(path == null || path.isEmpty
                 ? text('未记录实际出口', 'Actual exit unknown')
                 : text('实际出口 · $path', 'Actual exit · $path')),
-            Text(
-                [
-                  latency == null
-                      ? text('无探测延迟数据', 'No probe latency')
-                      : text('探测延迟 $latency ms', 'Probe latency $latency ms'),
-                  rate == null
-                      ? text('无实测速率', 'No measured transfer rate')
-                      : text('连接实测速率 $rate', 'Measured transfer rate $rate')
-                ].join(' · '),
-                style: Theme.of(context).textTheme.bodySmall),
+            if (routeEvidence != null && rate != null)
+              Text(text('传输速率 $rate', 'Transfer rate $rate'),
+                  style: Theme.of(context).textTheme.bodySmall)
+            else if (routeEvidence == null)
+              Text(
+                  [
+                    latency == null
+                        ? text('无探测延迟数据', 'No probe latency')
+                        : text('探测延迟 $latency ms', 'Probe latency $latency ms'),
+                    rate == null
+                        ? text('无实测速率', 'No measured transfer rate')
+                        : text('连接实测速率 $rate', 'Measured transfer rate $rate')
+                  ].join(' · '),
+                  style: Theme.of(context).textTheme.bodySmall),
             if (action != null)
               FilledButton.icon(
                   key: key,

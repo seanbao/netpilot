@@ -110,14 +110,14 @@ func TestEnhancementExecutionSourceActualNativeExactReferenceAndContention(t *te
 	before := time.Now()
 	err := ValidateRuntimeEnhancementExecutionSource(context.Background(), ref)
 	operations.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(before) >= time.Second {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) || time.Since(before) >= time.Second {
 		t.Fatal("operations contention blocked source fence", err)
 	}
 	ordinary, finishOrdinary := context.WithTimeout(context.Background(), time.Second)
 	operations.Lock()
 	err = ValidateRuntimeEnhancementExecutionSource(ordinary, ref)
 	operations.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || ordinary.Err() != nil {
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) || ordinary.Err() != nil {
 		t.Fatal("a deadline alone enabled waiting without explicit caller intent", err)
 	}
 	finishOrdinary()

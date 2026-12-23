@@ -13,6 +13,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/rules/enhancement_grants_page.dart';
+import 'package:netpilot/rules/ordinary_traffic_scope.dart';
 import 'support/tunnel_status_fixtures.dart';
 import 'support/enhancement_cache_fixtures.dart' show CacheIntentStore;
 import 'package:netpilot/activity/target_operation_coordinator.dart';
@@ -204,6 +205,8 @@ class Grants implements EnhancementGrantClientPort {
             directToProxy: r.permissions.directToProxy,
             proxyToDirect: r.permissions.proxyToDirect,
             activeProbe: r.permissions.activeProbe,
+            backgroundHandshake:
+                r.permissions.backgroundHandshake ? true : null,
             hedge: r.permissions.hedge,
             otherGroups: r.permissions.otherGroupNames.map((name) =>
                 pb.EnhancementGrantGroupBinding(
@@ -267,6 +270,27 @@ class Grants implements EnhancementGrantClientPort {
     return pb.QueryMutationResponse(
         receipt:
             common.MutationReceipt(ref: p.handle.toProto(), state: queryState));
+  }
+}
+
+class _OverlappingGrants extends Grants {
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String p) async {
+    final response = await super.read(p);
+    final group = response.slots.single
+      ..scopeSha256 = h('1')
+      ..record.origin = 'explicit_review_confirm'
+      ..record.source.configurationRevision = response.configurationRevision;
+    final rule = group.deepCopy()
+      ..scopeSha256 = h('2')
+      ..record.recordId = 'egr1:${'c' * 32}'
+      ..record.scope = pb.EnhancementGrantScope(
+          rule: pb.EnhancementGrantRuleBinding(
+              kind: 'MATCH',
+              originalAdapter: 'Proxy',
+              originalAdapterType: 'group',
+              originalGroup: group.record.scope.group.deepCopy()));
+    return response..slots.insert(0, rule);
   }
 }
 
@@ -602,6 +626,62 @@ ScopedEnhancementExecutionStatusView status(int until,
         udpSniffBlocked: udpSniffBlocked);
 
 void main() {
+  test('only an active matching group can remain after rule revocation',
+      () async {
+    final saved = await (_OverlappingGrants()..saved = true).read('p');
+    final id = saved.slots.first.record.recordId;
+    expect(rulesWithSavedGroup(saved, 100), {id});
+    for (final change in <void Function(pb.EnhancementGrantSlot)>[
+      (s) => s.desiredState = 'revoked',
+      (s) => s.desiredState = 'needs_review',
+      (s) => s.record.expiresAtUnixMs = Int64(100),
+      (s) => s.record.origin = 'implicit_legacy',
+      (s) => s.profileId = 'other',
+      (s) => s.record.source.profileId = 'other',
+      (s) => s.record.source.configurationRevision = h('4'),
+      (s) => s.record.source.contentSha256 = h('5'),
+      (s) => s.record.scope.group.name = 'Other',
+      (s) => s.record.scope.group.memberSetSha256 = h('6'),
+      (s) => s.record.scope.group.semanticSha256 = h('7'),
+    ]) {
+      final changed = saved.deepCopy();
+      change(changed.slots.last);
+      expect(rulesWithSavedGroup(changed, 100), isEmpty);
+    }
+    final revoked = saved.deepCopy()..slots.first.desiredState = 'revoked';
+    expect(rulesWithSavedGroup(revoked, 100), isEmpty);
+    expect(rulesWithSavedGroup(saved, 100), {id});
+  });
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'overlapping rule and selector explain priority in ${language.name}',
+        (t) async {
+      final client = _OverlappingGrants()..saved = true;
+      await show(t, client, language: language, viewport: const Size(856, 605));
+      final priority = find.byKey(const Key('grant-scope-priority'));
+      await t.ensureVisible(priority);
+      await t.pumpAndSettle();
+      expect(
+          t.widget<Text>(priority).data,
+          contains(language == AppLanguage.zh
+              ? '规则优先于策略组，权限不叠加'
+              : 'rule takes priority over its group'));
+      final stillApplies = find.textContaining(language == AppLanguage.zh
+          ? '「Proxy」的组授权仍保留'
+          : '“Proxy” group permission will remain');
+      await t.ensureVisible(stillApplies);
+      await t.pumpAndSettle();
+      expect(stillApplies, findsOneWidget);
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '如需新增或修改授权'
+              : 'Choose actions to add or edit'),
+          findsOneWidget);
+      expect(client.sends, 0);
+      expect(t.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       'the full height of a wide custom permission card opens the editor',
       (t) async {
@@ -1337,7 +1417,7 @@ void main() {
           (zh ? '跨组' : 'Across groups', false),
           (zh ? '直连→代理' : 'Direct → proxy', false),
           (zh ? '代理→直连' : 'Proxy → direct', false),
-          (zh ? '主动探测' : 'Active probes', false),
+          (zh ? '后台比较线路' : 'Background comparison', false),
           (zh ? '并发回退' : 'Hedging', false),
         ]) {
           final value =
@@ -3103,8 +3183,7 @@ void main() {
     final activeProbe = find.byKey(const Key('grant-active-probe'));
     await t.ensureVisible(activeProbe);
     expect(
-        find.descendant(
-            of: activeProbe, matching: find.text('当前版本保存这项许可。自动选路通过实际连接学习。')),
+        find.descendant(of: activeProbe, matching: find.text('先允许在直连与代理之间切换。')),
         findsOneWidget);
     for (final choice in [within, proxyToDirect, activeProbe]) {
       await t.ensureVisible(choice);
@@ -3155,6 +3234,8 @@ void main() {
     expect(c.lastPreview!.permissions.proxyToDirect, isTrue);
     expect(c.lastPreview!.permissions.directToProxy, isFalse);
     expect(c.lastPreview!.permissions.activeProbe, isTrue);
+    expect(c.lastPreview!.permissions.backgroundHandshake, isTrue);
+    expect(find.byKey(const Key('grant-reviewed-background')), findsOneWidget);
     expect(c.previews, 1);
     expect(c.choiceReads, 2);
     expect(authority.sourceReads, 2);
@@ -3193,7 +3274,8 @@ void main() {
     await t.pumpAndSettle();
     expect(c.otherGroupSelection, 'replacement');
     expect(c.lastPreview!.permissions.otherGroupNames, ['Other']);
-    expect(c.choiceReads, 1);
+    // Check the new generation's descriptor, never resubmit a changed binding.
+    expect(c.choiceGenerations, [1, 2]);
     expect(c.previews, 1);
     expect(c.prepares, 0);
     expect(c.sends, 0);

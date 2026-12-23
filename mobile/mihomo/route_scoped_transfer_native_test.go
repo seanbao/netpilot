@@ -223,11 +223,22 @@ func (l *scopedTransferNativeLab) download(t *testing.T) []appservice.RuntimeEnh
 		t.Fatalf("actual complete scoped transfer: error=%v bytes=%d hash_equal=%t scoped_execution=%t slow_connections=%d fast_connections=%d slow_requests=%d fast_requests=%d", err, len(body), sha256.Sum256(body) == sha256.Sum256(l.slow.body), m.RouteScopedExecution != nil, l.slow.tcpConnects.Load(), l.fast.tcpConnects.Load(), l.slow.httpRequests.Load(), l.fast.httpRequests.Load())
 	}
 	rows := DrainScopedEnhancementTCPOutcomes(64)
+	// This is the consumer, after the socket has closed. Match the learner:
+	// one bounded source check budget for the original batch. Current alone
+	// is the producer's one-shot check and also denies a busy source lock.
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	checks, stopChecks := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer stopChecks()
 	windows := 0
 	for _, w := range rows {
 		f := w.Facts()
-		if f.Query.Target.Identity.Value != "scope.example" || f.Query.Target.Identity.Protocol != "tcp" || f.Query.Target.Identity.Port != 80 || !w.Current() {
-			t.Fatal("real target/source custody lost", f.Kind)
+		if f.Query.Target.Identity.Value != "scope.example" || f.Query.Target.Identity.Protocol != "tcp" || f.Query.Target.Identity.Port != 80 {
+			t.Fatal("unexpected transfer target", f.Kind)
+		}
+		original, ok := w.(*ScopedEnhancementTCPOutcome)
+		if !ok || !original.CurrentForLearning(checks, w) {
+			t.Fatal("real source custody lost", f.Kind, "native", ok, "deadline", checks.Err())
 		}
 		if f.Flow != nil {
 			windows += len(f.Windows)
@@ -240,7 +251,8 @@ func (l *scopedTransferNativeLab) download(t *testing.T) []appservice.RuntimeEnh
 	if windows < 3 {
 		t.Fatal("genuine event-driven qualified windows missing", windows, len(rows))
 	}
-	result, err := l.learner.Ingest(context.Background(), rows)
+	stopChecks()
+	result, err := l.learner.Ingest(ctx, rows)
 	if err != nil || result.Accepted != len(rows) || result.Ignored != 0 {
 		t.Fatal("actual transfer ingestion", result, err)
 	}
@@ -751,6 +763,13 @@ func TestScopedTransferRealEstablishedCustodyRejectsChangedAuthorityWithoutClosi
 				}
 			case "tun-stop":
 				StopTun()
+			}
+			checks, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+			live := opened.CurrentForLearning(checks, w)
+			checkErr := checks.Err()
+			cancel()
+			if live || checkErr != nil {
+				t.Fatal("bounded learning did not reject the changed source", live, checkErr)
 			}
 			if w.Current() || w.Facts().Flow.Current() || w.Lease().ObservationCurrent() && scenario != "network-aba" && scenario != "dns-aba" {
 				t.Fatal("changed exact authority revived established observation")

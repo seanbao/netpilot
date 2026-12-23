@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340" role="img" aria-label="NetPilot 单条新连接智能选路决策流程">
+  <defs>
+    <linearGradient id="rfBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7FAFF"/>
+      <stop offset="100%" stop-color="#EEF4FC"/>
+    </linearGradient>
+    <filter id="rfShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0E213F" flood-opacity="0.06"/>
+    </filter>
+    <marker id="rfArrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1762F5"/>
+    </marker>
+    <marker id="rfArrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+    <marker id="rfArrowViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7045D6"/>
+    </marker>
+    <marker id="rfArrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    }
+    .step-num { font-size: 11px; font-weight: 700; }
+    .box-title { font-size: 13px; font-weight: 700; fill: #0E213F; }
+    .box-desc { font-size: 11px; font-weight: 500; fill: #4E6482; }
+    .branch { font-size: 10.5px; font-weight: 600; }
+  </style>
+
+  <rect x="2" y="2" width="916" height="336" rx="18" fill="url(#rfBg)" stroke="#D4E1F2" stroke-width="1.5"/>
+  <text x="30" y="34" font-size="13" font-weight="700" fill="#1E3A63">单条新连接的选路决策流水线（已建立的长连接保持原通道不迁移）</text>
+
+  <!-- Step 1: Rule & Hard Boundary -->
+  <g transform="translate(28, 56)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="186" height="122" rx="12" fill="#FFFFFF" stroke="#1762F5" stroke-width="1.5"/>
+    <rect x="12" y="12" width="66" height="20" rx="10" fill="#EAF2FF"/>
+    <text x="45" y="26" text-anchor="middle" class="step-num" fill="#1762F5">阶段 1</text>
+    <text x="14" y="52" class="box-title">硬约束与覆盖优先</text>
+    <text x="14" y="72" class="box-desc">• REJECT / 内网边界最高优先</text>
+    <text x="14" y="90" class="box-desc">• 临时换线 → 持久修复 Overlay</text>
+    <text x="14" y="108" class="box-desc">• 核对原 YAML 匹配规则</text>
+  </g>
+
+  <!-- Step 1 early exit -->
+  <path d="M 121 178 L 121 248" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4,3" fill="none" marker-end="url(#rfArrowSlate)"/>
+  <text x="128" y="216" class="branch" fill="#475569">命中硬约束 / 固定规则</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="214" y1="117" x2="246" y2="117" stroke="#1762F5" stroke-width="1.8" marker-end="url(#rfArrowBlue)"/>
+
+  <!-- Step 2: Explicit Grant Check -->
+  <g transform="translate(248, 56)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="188" height="122" rx="12" fill="#FFFFFF" stroke="#7045D6" stroke-width="1.5"/>
+    <rect x="12" y="12" width="66" height="20" rx="10" fill="#F2ECFF"/>
+    <text x="45" y="26" text-anchor="middle" class="step-num" fill="#6436CA">阶段 2</text>
+    <text x="14" y="52" class="box-title">显式授权范围核验</text>
+    <text x="14" y="72" class="box-desc">• 精确目标 &gt; 规则 &gt; 策略组</text>
+    <text x="14" y="90" class="box-desc">• 独立核查组内 / 跨直连 / 竞速</text>
+    <text x="14" y="108" class="box-desc">• 校验当前网络、DNS 与有效期</text>
+  </g>
+
+  <!-- Step 2 fallback to pure YAML -->
+  <path d="M 342 178 L 342 248" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4,3" fill="none" marker-end="url(#rfArrowSlate)"/>
+  <text x="349" y="216" class="branch" fill="#475569">未授权 / 租约不足</text>
+
+  <!-- Baseline bar at bottom-left -->
+  <g transform="translate(28, 250)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="408" height="60" rx="11" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+    <text x="204" y="26" text-anchor="middle" class="box-title">100% 按原 YAML / 显式指定出口执行</text>
+    <text x="204" y="45" text-anchor="middle" class="box-desc">零静默越权 · 冲突或状态未确认时安全收敛回原配置（Fail-Closed）</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="436" y1="117" x2="468" y2="117" stroke="#7045D6" stroke-width="1.8" marker-end="url(#rfArrowViolet)"/>
+
+  <!-- Step 3: Evidence & Anti-Flap Ranking -->
+  <g transform="translate(470, 56)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="196" height="122" rx="12" fill="#FFFFFF" stroke="#7045D6" stroke-width="1.5"/>
+    <rect x="12" y="12" width="66" height="20" rx="10" fill="#F2ECFF"/>
+    <text x="45" y="26" text-anchor="middle" class="step-num" fill="#6436CA">阶段 3</text>
+    <text x="14" y="52" class="box-title">同上下文实测评分</text>
+    <text x="14" y="72" class="box-desc">• 仅用「当前网络 × 目标」样本</text>
+    <text x="14" y="90" class="box-desc">• 首包 / 64K / 512K / 持续下载</text>
+    <text x="14" y="108" class="box-desc">• 保持门槛防抖 · 有界复测预算</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="666" y1="117" x2="698" y2="117" stroke="#059669" stroke-width="1.8" marker-end="url(#rfArrowGreen)"/>
+
+  <!-- Step 4: Bounded Dial / Race -->
+  <g transform="translate(700, 56)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="192" height="122" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="1.5"/>
+    <rect x="12" y="12" width="66" height="20" rx="10" fill="#DCFCE7"/>
+    <text x="45" y="26" text-anchor="middle" class="step-num" fill="#047857">阶段 4</text>
+    <text x="14" y="52" class="box-title">有界建连与竞速</text>
+    <text x="14" y="72" class="box-desc">• TCP 发包前 ≤3 路（6s 预算）</text>
+    <text x="14" y="90" class="box-desc">• 获准冷启动双路 TLS 竞速</text>
+    <text x="14" y="108" class="box-desc">• 发出业务字节后绝不重放</text>
+  </g>
+
+  <!-- Step 4 -> Outcome & Learning -->
+  <path d="M 796 178 L 796 248" stroke="#059669" stroke-width="1.8" fill="none" marker-end="url(#rfArrowGreen)"/>
+
+  <g transform="translate(470, 250)" filter="url(#rfShadow)">
+    <rect x="0" y="0" width="422" height="60" rx="11" fill="#F0FDF7" stroke="#059669" stroke-width="1.4"/>
+    <text x="211" y="26" text-anchor="middle" class="box-title" fill="#064E3B">阶段 5：按实际出口记账与异步学习回写</text>
+    <text x="211" y="45" text-anchor="middle" class="box-desc">区分计划首选、实际尝试与双向收发结果 → 经来源复核后服务于后续新连接</text>
+  </g>
+
+  <!-- Feedback loop from Stage 5 back to Stage 3 -->
+  <path d="M 568 250 L 568 182" stroke="#7045D6" stroke-width="1.6" stroke-dasharray="4,3" fill="none" marker-end="url(#rfArrowViolet)"/>
+  <text x="576" y="220" class="branch" fill="#5D31C4">更新 PathHealth 快照</text>
+</svg>

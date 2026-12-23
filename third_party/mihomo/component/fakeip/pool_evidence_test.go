@@ -17,7 +17,8 @@ func TestPoolVerifiedLookupRejectsInconsistentPairWithoutAllocating(t *testing.T
 		t.Fatalf("valid pair rejected: %q %q", host, state)
 	}
 	pool.mux.Lock()
-	pool.store.PutByHost("alpha.example", ip.Next())
+	store := pool.store.(*memoryStore)
+	store.byHost["alpha.example"] = store.order.PushFront(memoryPair{"alpha.example", ip.Next()})
 	offset := pool.offset
 	pool.mux.Unlock()
 	if host, state := pool.LookBackVerified(ip); host != "" || state != "conflicted" {

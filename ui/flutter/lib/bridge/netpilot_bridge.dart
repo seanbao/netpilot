@@ -418,6 +418,11 @@ class NetPilotBridge {
     return authority.preferences;
   }
 
+  Future<UiPreferencesView> setStartupSelfTestEnabled(bool enabled) async {
+    await recoverHostCommands();
+    return (await _hostControl.setStartupSelfTestEnabled(enabled)).preferences;
+  }
+
   Future<UiPreferencesView> acknowledgeQuickSettingsHint() async {
     await recoverHostCommands();
     final authority = await _hostControl.acknowledgeQuickSettingsHint();

@@ -16,6 +16,16 @@ class AndroidUpgradeSchemaContractTest(unittest.TestCase):
         self.assertEqual(len(current), 1, 'Core schema declaration must be unambiguous')
         self.assertEqual(expected, current, 'Physical upgrade test has a stale schema expectation')
         self.assertIn('assertEquals(EXPECTED_CORE_STORAGE_SCHEMA, it.getInt(0))', physical)
+        history = (ROOT / 'internal/appservice/runtime_history_sqlite.go').read_text()
+        storage = re.findall(r'^\s*runtimeHistoryDatabaseSchemaVersion\s*=\s*(\d+)\s*$', history, re.MULTILINE)
+        expected_db = re.findall(r'^\s*const val EXPECTED_PHYSICAL_SCHEMA = (\d+)\s*$', physical, re.MULTILINE)
+        self.assertEqual(len(storage), 1, 'Physical SQLite version must be unambiguous')
+        self.assertEqual(expected_db, storage, 'Upgrade test expects a stale PRAGMA user_version')
+        self.assertIn('sourceSchema in 30..33', physical)
+        self.assertIn('33 -> 8', physical)
+        self.assertIn("name='core_interaction_prior'", physical)
+        self.assertIn('UpgradeProjectionDigest.sha256(bytes, state)', physical)
+        self.assertIn('core_target_evidence WHERE digest=?', physical)
 
 
 if __name__ == '__main__':

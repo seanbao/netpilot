@@ -3,6 +3,8 @@ package tunnel
 import (
 	"context"
 	"time"
+
+	C "github.com/metacubex/mihomo/constant"
 )
 
 // An optional trusted composition facet containing the original opaque Core
@@ -27,6 +29,9 @@ func routeScopedSelectionTicketCurrentWithContextDiagnostic(ctx context.Context,
 	if ticket == nil {
 		return true
 	}
+	if pending, ok := ticket.(interface{ SelectionPending() bool }); ok && isRouteScopedCoreTicket(ticket) && !pending.SelectionPending() {
+		return false
+	}
 	if ctx != nil {
 		if ctx.Err() != nil {
 			return false
@@ -35,7 +40,7 @@ func routeScopedSelectionTicketCurrentWithContextDiagnostic(ctx context.Context,
 			if contextual, ok := ticket.(interface {
 				CurrentWithContextFor(context.Context, interface{ Current() bool }) bool
 			}); ok {
-				if diagnostic != nil && diagnostic.preserveImmediatePermitCurrent && routeNativeConcrete(ticket, "github.com/seanbao/netpilot/internal/appservice", "RuntimeEnhancementTargetSelectionTicket") {
+				if diagnostic != nil && diagnostic.preserveImmediatePermitCurrent && isRouteScopedCoreTicket(ticket) {
 					if observed, ok := ticket.(interface {
 						CurrentWithContextObservationFor(context.Context, interface{ Current() bool }) (bool, string, string, bool, time.Time, time.Time)
 					}); ok {
@@ -85,32 +90,88 @@ func (s *RouteScopedSelection) NativeSourceCurrentWithContext(ctx context.Contex
 	if ctx == nil || ctx.Err() != nil {
 		return false
 	}
-	if s == nil || s.actor == nil || s.actor.execution == nil || s.occurrence == nil ||
-		!s.actor.matchesMetadata(s.occurrence.metadata) || s.actor.execution.chain == nil ||
-		!s.actor.execution.chain.NativeCurrentContext(ctx) || s.actor.execution.baselineChain == nil || !s.actor.execution.baselineChain.NativeCurrentContext(ctx) {
-		return false
-	}
-	return s.actor.execution.ReadObservationSource(ctx) == nil
+	return s != nil && s.actor != nil && s.actor.execution != nil && s.occurrence != nil &&
+		s.actor.matchesMetadata(s.occurrence.metadata) && s.actor.execution.observationChainsCurrent(ctx)
 }
 
-// Bind the same original ticket to every already-qualified sequence/trial
-// actor. No metadata/name lookup can create an actor or replace its occurrence.
+func isRouteScopedCoreTicket(ticket RouteScopedTCPSelectionTicket) bool {
+	return routeNativeConcrete(ticket, "github.com/seanbao/netpilot/internal/appservice", "RuntimeEnhancementTargetSelectionTicket")
+}
+
+// Abandon only an exact Core reservation. The concrete method is a
+// nonblocking CAS. Never dispatch to an embedded/foreign ticket.
+func (p *routeScopedProxy) discardPendingSelection() {
+	if p == nil {
+		return
+	}
+	if t, ok := p.selectionTicket.(interface{ DiscardPendingSelection() }); ok && isRouteScopedCoreTicket(p.selectionTicket) {
+		t.DiscardPendingSelection()
+	}
+}
+
+// This path is limited to the pre-dial handoff. Never refund a
+// comparison after an adapter has had the opportunity to send.
+func (p *routeScopedProxy) discardUnstartedSelection() {
+	if p != nil && p.network == C.UDP {
+		if t, ok := p.selectionTicket.(interface{ DiscardUnstartedSelection() }); ok && isRouteScopedCoreTicket(p.selectionTicket) {
+			t.DiscardUnstartedSelection()
+			return
+		}
+	}
+	p.discardPendingSelection()
+}
+
+// An actual socket can still need the original ticket to validate UDP
+// windows or a TCP trial. Only consume its allocation. The exact Core
+// implementation is a nonblocking CAS, safe under the UDP association lock.
+func (p *routeScopedProxy) completeSelection() {
+	if p == nil {
+		return
+	}
+	if t, ok := p.selectionTicket.(interface{ CompleteSelection() }); ok && isRouteScopedCoreTicket(p.selectionTicket) {
+		t.CompleteSelection()
+	}
+}
+
 func BindRouteScopedTCPSelectionTicket(ctx context.Context, selection *RouteScopedSelection, ticket RouteScopedTCPSelectionTicket) bool {
-	if ctx == nil || ctx.Err() != nil || selection == nil || ticket == nil || !routeScopedSelectionTicketCurrentWithContext(ctx, ticket) {
+	return bindRouteScopedSelectionTicket(ctx, selection, ticket, C.TCP)
+}
+
+// Both transports bind one ticket to an already-qualified occurrence. Neither
+// a failed join nor a late withdrawal may leave a partially bound sequence.
+func bindRouteScopedSelectionTicket(ctx context.Context, first *RouteScopedSelection, ticket RouteScopedTCPSelectionTicket, network C.NetWork) bool {
+	if ctx == nil || ctx.Err() != nil || first == nil || ticket == nil || first.occurrence == nil || first.occurrence.network != network ||
+		!first.occurrence.active.Load() || first.actor == nil || first.actor.execution == nil || first.actor.selectionTicket != nil ||
+		network == C.TCP && len(first.sequence) >= MaxRouteScopedTCPAttempts || network == C.UDP && (first.trial != nil || len(first.sequence) >= MaxRouteScopedUDPAttempts) {
 		return false
 	}
-	all := append([]*RouteScopedSelection{selection}, selection.sequence...)
-	if selection.trial != nil {
-		all = append(all, selection.trial)
+	// The original Core ticket itself joins every retained selection, lease
+	// and capture. Validate it once after the native-only checks below. A
+	// foreign ticket may perform work in Current. Keep both fences for it.
+	if !isRouteScopedCoreTicket(ticket) && !routeScopedSelectionTicketCurrentWithContext(ctx, ticket) {
+		return false
+	}
+	var choices [MaxRouteScopedTCPAttempts + 1]*RouteScopedSelection
+	choices[0] = first
+	all := append(choices[:1], first.sequence...)
+	if first.trial != nil {
+		all = append(all, first.trial)
 	}
 	for _, s := range all {
-		if !s.NativeAdmissionCurrentWithContext(ctx) || s.occurrence != selection.occurrence || s.actor.selectionTicket != nil ||
-			!sameScopedPermit(s.actor.execution.permit, selection.actor.execution.permit) {
+		if s == nil || s.occurrence != first.occurrence || s.actor == nil || s.actor.network != network ||
+			network == C.UDP && s.trial != nil || s.actor.execution == nil || s.actor.selectionTicket != nil ||
+			!sameScopedPermit(s.actor.execution.permit, first.actor.execution.permit) ||
+			!s.NativeAdmissionCurrentWithContext(ctx) {
 			return false
 		}
 	}
-	if ctx.Err() != nil || !routeScopedSelectionTicketCurrentWithContext(ctx, ticket) {
+	if !routeScopedSelectionTicketCurrentWithContext(ctx, ticket) || ctx.Err() != nil || !first.occurrence.active.Load() {
 		return false
+	}
+	for _, s := range all {
+		if s.consumed.Load() || s.actor.selectionTicket != nil {
+			return false
+		}
 	}
 	for _, s := range all {
 		s.actor.selectionTicket = ticket

@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 556" width="960" height="556" role="img" aria-label="NetPilot Four-Layer Architecture and Zero-Interruption Smart Routing Loop">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F6FAFF"/>
+      <stop offset="100%" stop-color="#EDF3FC"/>
+    </linearGradient>
+    <linearGradient id="uiGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F2F7FF"/>
+    </linearGradient>
+    <linearGradient id="coreGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F6F2FF"/>
+    </linearGradient>
+    <linearGradient id="hostGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F0FDF7"/>
+    </linearGradient>
+    <linearGradient id="dpGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#102544"/>
+      <stop offset="100%" stop-color="#1E4174"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#CBD8EA" opacity="0.55"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0E213F" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#1762F5"/>
+    </marker>
+    <marker id="arrowViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7045D6"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    .title { font-size: 15px; font-weight: 700; fill: #0E213F; }
+    .subtitle { font-size: 12px; font-weight: 500; fill: #4E6482; }
+    .badge { font-size: 11.5px; font-weight: 600; }
+    .chip-title { font-size: 12px; font-weight: 700; fill: #0E213F; }
+    .chip-sub { font-size: 11px; font-weight: 500; fill: #526985; }
+    .wire-label { font-size: 11.5px; font-weight: 600; }
+  </style>
+
+  <!-- Outer Canvas -->
+  <rect x="2" y="2" width="956" height="552" rx="20" fill="url(#bgGrad)" stroke="#D4E1F2" stroke-width="1.5"/>
+  <rect x="10" y="10" width="940" height="536" rx="16" fill="url(#dotGrid)"/>
+
+  <!-- Top Header Strip -->
+  <text x="36" y="36" font-size="13" font-weight="700" fill="#1E3A63">NetPilot Four-Layer Architecture &amp; Zero-Interruption Smart-Routing Loop</text>
+  <g transform="translate(570, 21)">
+    <circle cx="8" cy="10" r="4" fill="#1762F5"/>
+    <text x="17" y="14" font-size="11.5" font-weight="600" fill="#3B5374">Control Contract</text>
+    <circle cx="122" cy="10" r="4" fill="#7045D6"/>
+    <text x="131" y="14" font-size="11.5" font-weight="600" fill="#3B5374">Route Snapshot &amp; Telemetry</text>
+    <circle cx="298" cy="10" r="4" fill="#059669"/>
+    <text x="307" y="14" font-size="11.5" font-weight="600" fill="#3B5374">Host Ingress</text>
+  </g>
+
+  <!-- LAYER 1: Flutter UI -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="52" width="800" height="94" rx="14" fill="url(#uiGrad)" stroke="#1762F5" stroke-width="1.6"/>
+    <rect x="36" y="52" width="7" height="94" rx="3.5" fill="#1762F5"/>
+  </g>
+  <text x="58" y="77" class="title">1. Flutter Cross-Platform Workspace</text>
+  <rect x="328" y="62" width="110" height="20" rx="10" fill="#E6F0FF"/>
+  <text x="383" y="76" text-anchor="middle" class="badge" fill="#1762F5">ui/flutter/lib/</text>
+  <text x="450" y="76" class="subtitle">Shared Android · Linux · Windows UI; zero duplicated routing state</text>
+
+  <!-- UI Workspace Pills -->
+  <g transform="translate(58, 92)">
+    <rect x="0" y="0" width="242" height="38" rx="9" fill="#F3F8FF" stroke="#C5DAFF"/>
+    <text x="14" y="17" class="chip-title">Connect</text>
+    <text x="14" y="31" class="chip-sub">Live Route Atlas · Exit Diff · Sparklines</text>
+
+    <rect x="256" y="0" width="242" height="38" rx="9" fill="#F3F8FF" stroke="#C5DAFF"/>
+    <text x="270" y="17" class="chip-title">Access</text>
+    <text x="270" y="31" class="chip-sub">Isolated Access Check · Temp Route · Diagnostics</text>
+
+    <rect x="512" y="0" width="246" height="38" rx="9" fill="#F3F8FF" stroke="#C5DAFF"/>
+    <text x="526" y="17" class="chip-title">Setup</text>
+    <text x="526" y="31" class="chip-sub">YAML/Sub Preview · Scoped Grants · Overlays</text>
+  </g>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="436" y1="146" x2="436" y2="188" stroke="#1762F5" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <rect x="220" y="155" width="432" height="24" rx="12" fill="#EAF2FF" stroke="#B7D1FF"/>
+  <text x="436" y="171" text-anchor="middle" class="wire-label" fill="#134FCE">control.v1 Typed Binary Protobuf · MutationRef Durable Receipts</text>
+
+  <!-- LAYER 2: Go Core -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="190" width="800" height="114" rx="14" fill="url(#coreGrad)" stroke="#7045D6" stroke-width="1.6"/>
+    <rect x="36" y="190" width="7" height="114" rx="3.5" fill="#7045D6"/>
+  </g>
+  <text x="58" y="215" class="title">2. Go Core Routing &amp; Policy Engine</text>
+  <rect x="318" y="200" width="132" height="20" rx="10" fill="#EFE9FF"/>
+  <text x="384" y="214" text-anchor="middle" class="badge" fill="#6436CA">internal/ · mobile/</text>
+  <text x="462" y="214" class="subtitle">Single writer (SQLite journal + StateVersion) · Fail-closed authority</text>
+
+  <!-- Core Submodules -->
+  <g transform="translate(58, 230)">
+    <rect x="0" y="0" width="182" height="58" rx="9" fill="#FAF8FF" stroke="#D8CAFA"/>
+    <text x="12" y="20" class="chip-title">Importer &amp; Compiler</text>
+    <text x="12" y="36" class="chip-sub">Bounded YAML check · 5-rev history</text>
+    <text x="12" y="50" class="chip-sub">Deterministic Mihomo artifact</text>
+
+    <rect x="192" y="0" width="186" height="58" rx="9" fill="#FAF8FF" stroke="#D8CAFA"/>
+    <text x="204" y="20" class="chip-title">Scoped Grants &amp; Overlays</text>
+    <text x="204" y="36" class="chip-sub">Rule / Group / Target opt-in</text>
+    <text x="204" y="50" class="chip-sub">Non-destructive overlays (≤8,192)</text>
+
+    <rect x="388" y="0" width="186" height="58" rx="9" fill="#FAF8FF" stroke="#D8CAFA"/>
+    <text x="400" y="20" class="chip-title">Per-Network PathHealth</text>
+    <text x="400" y="36" class="chip-sub">Scoped to Network × Target</text>
+    <text x="400" y="50" class="chip-sub">First-byte · 64/512 KiB · Throughput</text>
+
+    <rect x="584" y="0" width="174" height="58" rx="9" fill="#F1EAFF" stroke="#BFA5F8"/>
+    <text x="596" y="20" class="chip-title" fill="#5429B6">RoutePlanSnapshot</text>
+    <text x="596" y="36" class="chip-sub">Lease-bounded immutable plan</text>
+    <text x="596" y="50" class="chip-sub">Hot-pushed · No TUN rebuild</text>
+  </g>
+
+  <!-- Connectors 2 -> 3 -->
+  <path d="M 234 304 L 234 338" stroke="#7045D6" stroke-width="2" fill="none" marker-end="url(#arrowViolet)"/>
+  <path d="M 638 304 L 638 338" stroke="#7045D6" stroke-width="2" fill="none" marker-end="url(#arrowViolet)"/>
+  <rect x="274" y="311" width="324" height="22" rx="11" fill="#F2ECFF" stroke="#D2C0FA"/>
+  <text x="436" y="326" text-anchor="middle" class="wire-label" fill="#5D31C4">Compiled Artifact · StateVersion · RoutePlanSnapshot</text>
+
+  <!-- LAYER 3A: Android Host -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="340" width="388" height="82" rx="14" fill="url(#hostGrad)" stroke="#059669" stroke-width="1.6"/>
+    <rect x="36" y="340" width="7" height="82" rx="3.5" fill="#059669"/>
+  </g>
+  <text x="58" y="365" class="title">3A. Android Native Host</text>
+  <rect x="242" y="350" width="132" height="20" rx="10" fill="#DCFCE7"/>
+  <text x="308" y="364" text-anchor="middle" class="badge" fill="#047857">Android 7.0+ ARM64</text>
+  <text x="58" y="388" class="chip-sub">• VpnService external TUN fd · Per-app VPN &amp; verified UID routing</text>
+  <text x="58" y="406" class="chip-sub">• Underlay &amp; DNS sync · Quick Settings tile · Reserved Stop lane</text>
+
+  <!-- LAYER 3B: Desktop Daemon -->
+  <g filter="url(#cardShadow)">
+    <rect x="448" y="340" width="388" height="82" rx="14" fill="url(#hostGrad)" stroke="#059669" stroke-width="1.6"/>
+    <rect x="448" y="340" width="7" height="82" rx="3.5" fill="#059669"/>
+  </g>
+  <text x="470" y="365" class="title">3B. Desktop Daemon</text>
+  <rect x="630" y="350" width="148" height="20" rx="10" fill="#DCFCE7"/>
+  <text x="704" y="364" text-anchor="middle" class="badge" fill="#047857">Ubuntu · Windows x64</text>
+  <text x="470" y="388" class="chip-sub">• netpilot-desktopd authenticated local IPC (peer UDS / loopback TCP)</text>
+  <text x="470" y="406" class="chip-sub">• Local HTTP/SOCKS5 &amp; OS proxy · Polkit / Wintun elevated TUN</text>
+
+  <!-- Connectors 3 -> 4 -->
+  <line x1="234" y1="422" x2="234" y2="448" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="638" y1="422" x2="638" y2="448" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+
+  <!-- LAYER 4: Embedded Mihomo Data Plane -->
+  <g filter="url(#cardShadow)">
+    <rect x="36" y="450" width="800" height="84" rx="14" fill="url(#dpGrad)" stroke="#0D213F" stroke-width="1.5"/>
+  </g>
+  <text x="58" y="477" font-size="15" font-weight="700" fill="#FFFFFF">4. Embedded Mihomo Data Plane</text>
+  <rect x="304" y="462" width="214" height="20" rx="10" fill="#234B85" stroke="#4675B9"/>
+  <text x="411" y="476" text-anchor="middle" class="badge" fill="#CFE2FF">v1.19.28 + NetPilot Seam Patches</text>
+  <text x="532" y="476" font-size="12" font-weight="500" fill="#B9D0F0">Original YAML stays authoritative by default</text>
+
+  <!-- Data Plane Badges -->
+  <g transform="translate(58, 492)">
+    <rect x="0" y="0" width="236" height="28" rx="7" fill="#1B3A68" stroke="#365F9C"/>
+    <text x="118" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#E8F1FF">Native Rules &amp; REJECT Priority</text>
+
+    <rect x="248" y="0" width="268" height="28" rx="7" fill="#1B3A68" stroke="#365F9C"/>
+    <text x="382" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#E8F1FF">≤3 Pre-Payload Fallbacks · Cold TLS Race</text>
+
+    <rect x="528" y="0" width="230" height="28" rx="7" fill="#1B3A68" stroke="#365F9C"/>
+    <text x="643" y="18" text-anchor="middle" font-size="11.5" font-weight="600" fill="#E8F1FF">Zero Payload Replay · Live Flows Kept</text>
+  </g>
+
+  <!-- Right-side Closed-Loop Telemetry Return Path -->
+  <path d="M 836 492 L 892 492 Q 908 492 908 476 L 908 262 Q 908 246 892 246 L 840 246"
+        stroke="#7045D6" stroke-width="2" stroke-dasharray="5,4" fill="none" marker-end="url(#arrowViolet)"/>
+  <g transform="translate(852, 316)">
+    <rect x="0" y="0" width="90" height="106" rx="10" fill="#FFFFFF" stroke="#CDBAF8" stroke-width="1.3" filter="url(#cardShadow)"/>
+    <text x="45" y="22" text-anchor="middle" font-size="11" font-weight="700" fill="#5B2EC2">Live Telemetry</text>
+    <line x1="12" y1="30" x2="78" y2="30" stroke="#EBE3FF"/>
+    <text x="45" y="48" text-anchor="middle" font-size="10" font-weight="500" fill="#4E6482">Dial / TLS RTT</text>
+    <text x="45" y="66" text-anchor="middle" font-size="10" font-weight="500" fill="#4E6482">64 / 512 KiB</text>
+    <text x="45" y="84" text-anchor="middle" font-size="10" font-weight="500" fill="#4E6482">Bulk Windows</text>
+    <text x="45" y="99" text-anchor="middle" font-size="9.5" font-weight="600" fill="#7045D6">Ranks Next Flow</text>
+  </g>
+</svg>

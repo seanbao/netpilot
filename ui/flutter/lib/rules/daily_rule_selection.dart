@@ -60,6 +60,9 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
   late final Map<int, pb.EnhancementGrantRuleChoice> rows;
   late final Map<int, pb.EnhancementGrantSlot> slots;
   late DailyRuleDraft draft;
+  // An edit to an existing grant lives only for this exact read. A reread
+  // always shows Core's current mode, without carrying an old edit forward.
+  bool? _updatedDirectRace;
   int visible = _initialRuleCount;
   int retainedVisible = 6;
   _DailySavePhase phase = _DailySavePhase.editing;
@@ -68,6 +71,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
   int _savingTotal = 0;
   ({int kept, int conflicts})? restoredDraft;
   final _ruleSearch = TextEditingController();
+  final _searchAnchor = GlobalKey();
   final _ruleList = ScrollController();
   bool _selectedOnly = false;
   bool _retainedExpanded = false;
@@ -149,10 +153,21 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         : draft.backup;
   }
 
+  pb.EnhancementGrantSlot? get editableDefault {
+    final slot = slots[widget.fallback.bindingOrdinal];
+    return slot != null &&
+            managed(slot) &&
+            editableDirectRace(slot, widget.groups) &&
+            ordinaryTrafficSlots(widget.desired).length == 1
+        ? slot
+        : null;
+  }
+
   DailyRuleChanges changesFrom(Set<int> saved) => DailyRuleChanges(
       saved: saved,
       selected: draft.selection(saved),
       defaultRule: widget.fallback,
+      updatedDirectRace: _updatedDirectRace,
       groups: widget.groups,
       backup: backup);
 
@@ -226,7 +241,21 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       _selectedOnly = selectedOnly;
       visible = _initialRuleCount;
     });
-    scrollToStart(context, _ruleList);
+    if (selectedOnly || _ruleSearch.text.isEmpty) {
+      scrollToStart(context, _ruleList);
+      return;
+    }
+    // When the backup controls are tall, the retained filter may otherwise
+    // be below the fold. Show the query again without reopening the keyboard.
+    if (_ruleList.hasClients) _ruleList.jumpTo(0);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _selectedOnly) return;
+      final anchor = _searchAnchor.currentContext;
+      if (anchor != null) {
+        Scrollable.ensureVisible(anchor,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      }
+    });
   }
 
   List<pb.EnhancementGrantRuleChoice> _visibleRules(Set<int> selected) {
@@ -262,6 +291,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
 
   void selectRule(int ordinal, bool selected) {
     setState(() {
+      if (ordinal == widget.fallback.bindingOrdinal) _updatedDirectRace = null;
       remember(draft.chooseRule(ordinal,
           selected: selected,
           saved: active.contains(ordinal),
@@ -272,8 +302,13 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
   }
 
   Future<pb.EnhancementGrantReview> review(
-      int n, pb.ReadEnhancementGrantsResponse desired, String? group) async {
+      int n,
+      pb.ReadEnhancementGrantsResponse desired,
+      DailyRuleChanges changes) async {
     final rule = rows[n]!;
+    final group = changes.backupGroup;
+    final update =
+        n == widget.fallback.bindingOrdinal ? changes.updatedDirectRace : null;
     final direct = rule.originalAdapter == 'DIRECT';
     final adapterType = rule.adapterIsGroup
         ? 'group'
@@ -282,6 +317,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             : 'node';
     final originalGroup = widget.catalog.failoverGroup(rule);
     final failover = originalGroup != null;
+    final hedge = update ?? (failover || direct && draft.racingDefault == n);
     if (direct && (group == null || !widget.groups.contains(group))) {
       throw StateError('choose a backup');
     }
@@ -319,7 +355,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                 proxyToDirect: !direct,
                 otherGroupNames: direct ? [group!] : [],
                 activeProbe: false,
-                hedge: failover)));
+                hedge: hedge)));
         final p = r.permissions;
         if (!current ||
             r.profileId != desired.profileId ||
@@ -336,7 +372,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             p.proxyToDirect == direct ||
             p.directToProxy != direct ||
             p.withinOriginalGroup != failover ||
-            p.hedge != failover ||
+            p.hedge != hedge ||
             (failover &&
                 (r.originalGroup != originalGroup ||
                     r.scope.rule.originalGroup.name != rule.originalAdapter)) ||
@@ -353,13 +389,26 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         final found = desired.slots
             .where((s) => s.scopeSha256 == r.scopeSha256)
             .singleOrNull;
+        if (update != null) {
+          // Compare the entire binding, including each group's semantic and
+          // member-set hashes. Only the explicitly requested bit may differ.
+          if (found == null ||
+              found != editableDefault ||
+              r.slotRevision != found.slotRevision ||
+              r.scope != found.record.scope ||
+              update == found.record.permissions.hedge ||
+              p != (found.record.permissions.deepCopy()..hedge = update)) {
+            throw StateError('changed default permission');
+          }
+        } else if (found != null && !_terminal(found) && !_renewable(found)) {
+          throw StateError('existing permission');
+        }
         if (found == null
             ? r.replacesRecordId.isNotEmpty || r.replacesState.isNotEmpty
-            : (!_terminal(found) && !_renewable(found)) ||
-                r.replacesState != found.desiredState ||
+            : r.replacesState != found.desiredState ||
                 r.replacesRecordId != found.record.recordId ||
                 r.replacesRecordRevision != found.record.revision) {
-          throw StateError('existing permission');
+          throw StateError('replacement changed');
         }
         return r.deepCopy()..freeze();
       } on NetPilotControlV1Exception catch (e) {
@@ -387,7 +436,11 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       selectRule(widget.fallback.bindingOrdinal, false);
     } else {
       if (!widget.groups.contains(group)) return false;
-      setState(() => remember(draft.chooseBackup(group)));
+      if (group != backup || saveChanges != null) {
+        setState(() => remember(draft.chooseBackup(group,
+            racingDefault:
+                choice.race ? widget.fallback.bindingOrdinal : null)));
+      }
     }
     return true;
   }
@@ -411,7 +464,11 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       changes = changesFrom(saved);
       if (!canSubmit(changes) || changes.needsBackup) return;
     }
-    final add = changes.additions, remove = changes.removals;
+    final add = [
+          ...changes.additions,
+          if (changes.updatedDirectRace != null) widget.fallback.bindingOrdinal
+        ],
+        remove = changes.removals;
     setState(() {
       phase = _DailySavePhase.saving;
       _confirmed = 0;
@@ -447,7 +504,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           // Preview is pinned to the catalog the user selected from. Core
           // verifies its live publication, including rule-provider changes.
           // Confirm consumes that review before we request the next one.
-          r = await review(n, desired, changes.backupGroup);
+          r = await review(n, desired, changes);
           verifyingSelection = false;
           command.confirmEnhancementGrant = pb.ConfirmEnhancementGrantRequest(
               profileId: desired.profileId,
@@ -539,6 +596,10 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           : msg('按当前网络和目标表现，为勾选范围内的新 TCP 连接选线。已有连接保持原路。',
               'Compare paths for each destination on this network. Only new TCP connections matching your selection can switch.'),
     );
+    final canEditBackup = mutable && !needsReadback && !missingHint;
+    final savedRace = selected.contains(primary.bindingOrdinal)
+        ? editableDefault?.record.permissions.hedge
+        : null;
     final mainChoice = ExperienceSection(
       borderColor: selected.contains(primary.bindingOrdinal)
           ? NetPilotTheme.selectedRoute.withValues(alpha: .45)
@@ -547,17 +608,42 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           choice(primary),
+          if (savedRace != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: _DirectRaceSwitch(
+                value: _updatedDirectRace ?? savedRace,
+                onChanged: canEditBackup
+                    ? (v) => setState(
+                        () => _updatedDirectRace = v == savedRace ? null : v)
+                    : null,
+              ),
+            ),
           ExperienceAnimatedSize(
               child: changes.addsDirectDefault
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                      child: _OrdinaryBackupButton(
-                        key: const Key('daily-backup'),
-                        group: changes.backupGroup,
-                        onPressed: mutable && !needsReadback && !missingHint
-                            ? _chooseBackup
-                            : null,
-                      ),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _OrdinaryBackupButton(
+                              key: const Key('daily-backup'),
+                              group: changes.backupGroup,
+                              onPressed: canEditBackup ? _chooseBackup : null,
+                            ),
+                            if (changes.backupGroup case final group?)
+                              _DirectRaceSwitch(
+                                value: draft.racingDefault ==
+                                    primary.bindingOrdinal,
+                                onChanged: canEditBackup
+                                    ? (v) => setState(() => remember(
+                                        draft.chooseBackup(group,
+                                            racingDefault: v
+                                                ? primary.bindingOrdinal
+                                                : null)))
+                                    : null,
+                              ),
+                          ]),
                     )
                   : const SizedBox.shrink()),
         ],
@@ -614,7 +700,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             ),
             onChanged: (_) => setState(() => visible = _initialRuleCount),
           ),
-          const SizedBox(height: 8),
+          SizedBox(key: _searchAnchor, height: 8),
         ],
         if (filtered.isEmpty)
           Padding(
@@ -822,6 +908,12 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             : draftNotice);
     final count = selected.length;
     final total = _savingTotal;
+    final rulesWithGroup = changes.removals.isEmpty
+        ? const <String>{}
+        : rulesWithSavedGroup(widget.desired, owner._nowMs);
+    final covered = changes.removals
+        .where((n) => rulesWithGroup.contains(slots[n]?.record.recordId))
+        .length;
     final countLabel = msg('已选 $count 条', '$count selected');
     return ConnectionActionDock(
       contentWidth: NetPilotLayout.maximumContentWidth,
@@ -845,6 +937,20 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                       style: theme.textTheme.bodySmall),
                 ),
             ],
+            if (changes.updatedDirectRace == true ||
+                changes.addsDirectDefault &&
+                    draft.racingDefault == widget.fallback.bindingOrdinal)
+              Text(
+                  msg('其余流量最多可用两条线路竞速 TLS 握手。',
+                      'Remaining traffic may race TLS handshakes on up to two paths.'),
+                  key: const Key('daily-direct-race-disclosure'),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: NetPilotTheme.selectedRoute)),
+            if (changes.updatedDirectRace == false)
+              Text(
+                  msg('其余流量将改为按顺序尝试，备用组不变。',
+                      'Remaining traffic will try paths sequentially with the same backup group.'),
+                  style: theme.textTheme.bodySmall),
             if (changes.additions
                 .any((n) => widget.catalog.failoverGroup(rows[n]!) != null))
               Text(
@@ -857,11 +963,19 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
               Semantics(
                 liveRegion: true,
                 child: Text(message, key: const Key('daily-feedback')),
-              )
-            else if (!pending && !writing && changes.removals.isNotEmpty)
+              ),
+            if (!pending &&
+                !writing &&
+                changes.removals.isNotEmpty &&
+                (notice == null || covered > 0))
               Text(
-                msg('将撤销 ${changes.removals.length} 条规则的自动换线授权',
-                    'Rerouting permissions to revoke · ${changes.removals.length}'),
+                covered > 0
+                    ? msg(
+                        '将撤销 ${changes.removals.length} 条规则授权，其中 $covered 条仍有组授权，可能继续选路。',
+                        'Rule permissions to revoke · ${changes.removals.length}. Group permissions may still apply to $covered.')
+                    : msg('将撤销 ${changes.removals.length} 条规则的自动换线授权',
+                        'Rerouting permissions to revoke · ${changes.removals.length}'),
+                key: const Key('daily-revoke-notice'),
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: colors.onSurfaceVariant),
               ),
@@ -938,7 +1052,9 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
     if (changes.needsBackup) {
       return msg('选择备用组并保存', 'Choose backup and save');
     }
-    if (changes.removals.isNotEmpty) return msg('保存更改', 'Save changes');
+    if (changes.removals.isNotEmpty || changes.updatedDirectRace != null) {
+      return msg('保存更改', 'Save changes');
+    }
     if (changes.isEmpty) {
       return selectedCount > 0
           ? msg('已保存', 'Saved')

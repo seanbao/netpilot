@@ -1,8 +1,17 @@
 package mihomo
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"encoding/binary"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
+	"io"
+	"net"
+	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,4 +85,113 @@ func TestScopedResponseStartActualFacadeKeepsOriginalWaitingSeparate(t *testing.
 	if len(priors) != 1 || priors[0].SampleCount != 3 || priors[0].MeasurementKind != "dial_to_first_down" || priors[0].WaitingP50Ms == 0 || priors[0].SourceCurrent == nil || !*priors[0].SourceCurrent || priors[0].EligibleForRank == nil || !*priors[0].EligibleForRank {
 		t.Fatal("actual OP162 did not project the original captured current I/O source", priors)
 	}
+}
+
+// A peer can reject a ClientHello even when the path does not support a
+// pre-business race. Compare the exact same response on a non-TLS stream.
+func TestScopedResponseStartRejectsTLSAlertOnOrdinaryRelay(t *testing.T) {
+	l := newScopedTransferNativeLab(t)
+	alert := []byte{21, 3, 3, 0, 2, 2, 40}
+	l.slow.mu.Lock()
+	l.slow.respondTCP = func(c net.Conn) {
+		var head [5]byte
+		if _, err := io.ReadFull(c, head[:]); err != nil {
+			return
+		}
+		if head[0] == 22 {
+			if _, err := io.CopyN(io.Discard, c, int64(binary.BigEndian.Uint16(head[3:]))); err != nil {
+				return
+			}
+		} else if string(head[:]) != "plain" {
+			return
+		}
+		_, _ = c.Write(alert)
+	}
+	l.slow.mu.Unlock()
+
+	const host = "scope.example"
+	timed := 0
+	for i := 0; i < 6; i++ {
+		hello := i < 3
+		client, ingress := net.Pipe()
+		m := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DNSMode: C.DNSNormal, Host: host,
+			DstIP: netip.MustParseAddr("198.51.100.10"), DstPort: 80, SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: uint16(32100 + i)}
+		done := make(chan struct{})
+		go func() { tunnel.Tunnel.HandleTCPConn(ingress, m); close(done) }()
+		_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+		if hello {
+			s := tls.Client(client, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.CurveP256}})
+			if err := s.Handshake(); err == nil || !strings.Contains(err.Error(), "handshake failure") {
+				t.Fatal("expected the original peer alert", err)
+			}
+		} else {
+			if _, err := io.WriteString(client, "plain"); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(alert))
+			if _, err := io.ReadFull(client, got); err != nil || !bytes.Equal(got, alert) {
+				t.Fatal("opaque reply changed", err)
+			}
+		}
+		_ = client.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("relay did not close")
+		}
+		if m.RouteScopedExecution == nil || l.slow.tcpConnects.Load() != int64(i+1) || l.fast.tcpConnects.Load() != 0 {
+			t.Fatal("unexpected extra dial or missing execution")
+		}
+		rows := DrainScopedEnhancementTCPOutcomes(64)
+		var terminal *appservice.RuntimeEnhancementTargetFlow
+		for _, r := range rows {
+			f := r.Facts()
+			if f.Kind != "transport_closed" {
+				continue
+			}
+			if terminal != nil || f.UploadBytes == 0 || f.DownloadBytes != uint64(len(alert)) || f.TLSReplyExcluded != hello {
+				t.Fatal("lost terminal, classification or counters", i, f.UploadBytes, f.DownloadBytes, f.TLSReplyExcluded)
+			}
+			provider, ok := r.(appservice.RuntimeEnhancementResponseStartTimingWitness)
+			if !ok {
+				t.Fatal("missing response timing provider")
+			}
+			if _, valid := provider.ResponseStartTiming(); valid {
+				if hello {
+					t.Fatal("rejection produced a timing receipt")
+				}
+				timed++
+			}
+			l.query, terminal = f.Query, f.Flow
+		}
+		scopedTransferIngestLiveOriginalRows(t, l.learner, rows)
+		if terminal == nil || !terminal.TerminalSettled() {
+			t.Fatal("missing settlement", i)
+		}
+		if i == 2 {
+			session := installedScopedEnhancements.Load().sessions[0]
+			health, _ := l.learner.Read(session.lease, l.query, time.Now().UnixMilli())
+			for _, row := range health.Health {
+				h := row.Health
+				if h.ResponseStartSampleCount > 0 || h.ShortExchangeSampleCount > 0 || h.ConsecutiveFailures > 0 || h.AvailabilityConfidenceBPS > 0 {
+					t.Fatal("rejected handshakes affected health", h)
+				}
+			}
+		}
+	}
+	// All three ordinary exchanges prove delivery. Their independent
+	// timing prior requires three receipts with Write completed before
+	// Read. Never backfill a timing for a faster, concurrent reply.
+	var wantTimings uint32
+	if timed == 3 {
+		wantTimings = 3
+	}
+	health := l.health(t)
+	for _, row := range health.Health {
+		if row.Identity == l.query.OriginalCandidateIdentity && row.Health.ResponseStartSampleCount == wantTimings &&
+			row.Health.EvidenceCount == 3 && row.Health.ConsecutiveFailures == 0 && row.Health.AvailabilityConfidenceBPS > 0 {
+			return
+		}
+	}
+	t.Fatal("only the three opaque replies should count", timed, health)
 }

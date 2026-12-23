@@ -5,6 +5,104 @@ import 'package:netpilot/diagnostics/connection_readiness.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test('catalog replacement retires only the old profile guidance', () {
+    final issue = networkStartFailureFixture(
+        metadata: const {'vpn_start_config': 'PROVIDERS_UNAVAILABLE'});
+    final target = issue.lifecycle.artifactApply.targetCoreStateVersion!;
+    final newer = CoreStateVersionView(
+        lineage: target.lineage, generation: target.generation + 1);
+    final restored = CoreStateVersionView(
+        lineage: 's1:22222222222222222222222222222222', generation: 1);
+    expect(issue.forCatalog(target).lastStartNetworkIssue,
+        StartNetworkIssue.providers);
+    expect(issue.forCatalog(null), same(issue));
+    for (final catalog in [newer, restored]) {
+      final display = issue.forCatalog(catalog);
+      expect(display.lastStartNetworkIssue, isNull);
+      expect(display.forCatalog(catalog), same(display));
+      expect(display.forCatalog(target).lastStartNetworkIssue,
+          StartNetworkIssue.providers);
+      expect(display.lifecycle, same(issue.lifecycle));
+      expect(display.runtime, same(issue.runtime));
+      expect(display.lifecycle.failure, isNotNull);
+      expect(
+          networkStartFailureFixture()
+              .forCatalog(catalog)
+              .lastStartNetworkIssue,
+          StartNetworkIssue.unvalidated);
+    }
+    expect(issue.lastStartNetworkIssue, StartNetworkIssue.providers);
+  });
+
+  test('service cleanup outlives the stopped VPN and keeps the same retry hint',
+      () {
+    for (final active in [true, false]) {
+      final status = networkStartFailureFixture(hostActive: active);
+      expect(status.lastStartNetworkIssue, StartNetworkIssue.unvalidated);
+      expect(vpnReadiness(hasProfile: true, tunnelStatus: status).state,
+          VpnReadinessState.ready);
+    }
+  });
+
+  test('a stopped startup timeout only offers the existing retry action', () {
+    for (final reason in [
+      'UNVALIDATED',
+      'NO_INTERNET',
+      'SUSPENDED',
+      'BLOCKED',
+      'AWAITING_NETWORK',
+      'LOST',
+      'DNS_MISSING',
+      'CALLBACK_UNAVAILABLE'
+    ]) {
+      final status = networkStartFailureFixture(reason: reason);
+      expect(status.lastStartNetworkIssue, isNotNull);
+      final action =
+          TunnelActionState(status: status, hasProfile: true, busy: false);
+      expect(action.startButtonKind, TunnelStartButtonKind.retry);
+      expect(action.canStart, isTrue);
+      expect(action.hasSecondaryAction, isFalse);
+      expect(
+          TunnelActionState(status: status, hasProfile: true, busy: true)
+              .canStart,
+          isFalse);
+      expect(
+          TunnelActionState(
+                  status: status,
+                  hasProfile: true,
+                  busy: false,
+                  startInProgress: true)
+              .startButtonKind,
+          TunnelStartButtonKind.pendingStatus);
+    }
+  });
+
+  test('startup hints require the same failed apply and stopped Host outcome',
+      () {
+    for (final status in [
+      networkStartFailureFixture(reason: 'OTHER'),
+      networkStartFailureFixture(reason: 'PROVIDERS_UNAVAILABLE'),
+      networkStartFailureFixture(
+          metadata: const {'vpn_start_config': 'unknown'}),
+      networkStartFailureFixture(metadata: const {
+        'vpn_start_config': 'PROVIDERS_UNAVAILABLE',
+        'vpn_start_network': 'DNS_MISSING'
+      }),
+      networkStartFailureFixture(origin: 1),
+      networkStartFailureFixture(code: 3),
+      networkStartFailureFixture(mismatched: true),
+      networkStartFailureFixture(retryable: true),
+      networkStartFailureFixture(recovery: true),
+      networkStartFailureFixture(ingress: true),
+      networkStartFailureFixture(state: TunnelLifecycleStateView.running),
+      networkStartFailureFixture(state: TunnelLifecycleStateView.starting),
+      networkStartFailureFixture(state: TunnelLifecycleStateView.stopping),
+      TunnelStatusView.stopped(),
+    ]) {
+      expect(status.lastStartNetworkIssue, isNull);
+    }
+  });
+
   test(
       'notification readiness only requires settings when permission is denied',
       () {

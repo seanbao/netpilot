@@ -187,7 +187,8 @@ func (e *Executor) executePreviewEnhancementGrant(ctx context.Context, q *pb.Pre
 	p := q.Permissions
 	intent := appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: cloneEnhancementOptionalBool(p.WithinOriginalGroup),
 		OtherGroupNames: append([]string{}, p.OtherGroupNames...), DirectToProxy: cloneEnhancementOptionalBool(p.DirectToProxy),
-		ProxyToDirect: cloneEnhancementOptionalBool(p.ProxyToDirect), ActiveProbe: cloneEnhancementOptionalBool(p.ActiveProbe), Hedge: cloneEnhancementOptionalBool(p.Hedge)}
+		ProxyToDirect: cloneEnhancementOptionalBool(p.ProxyToDirect), ActiveProbe: cloneEnhancementOptionalBool(p.ActiveProbe),
+		Hedge: cloneEnhancementOptionalBool(p.Hedge), BackgroundHandshake: p.BackgroundHandshake}
 	var review appservice.EnhancementGrantReview
 	switch scope := q.Scope.(type) {
 	case *pb.PreviewEnhancementGrantRequest_Group:
@@ -341,7 +342,7 @@ func enhancementGrantScopeMessage(s model.EnhancementGrantScope) *pb.Enhancement
 func enhancementGrantPermissionsMessage(p model.EnhancementGrantPermissions) *pb.EnhancementGrantPermissions {
 	out := &pb.EnhancementGrantPermissions{WithinOriginalGroup: cloneEnhancementOptionalBool(p.WithinOriginalGroup),
 		DirectToProxy: cloneEnhancementOptionalBool(p.DirectToProxy), ProxyToDirect: cloneEnhancementOptionalBool(p.ProxyToDirect),
-		ActiveProbe: cloneEnhancementOptionalBool(p.ActiveProbe), Hedge: cloneEnhancementOptionalBool(p.Hedge)}
+		ActiveProbe: cloneEnhancementOptionalBool(p.ActiveProbe), Hedge: cloneEnhancementOptionalBool(p.Hedge), BackgroundHandshake: p.BackgroundHandshake}
 	for _, g := range p.OtherGroups {
 		out.OtherGroups = append(out.OtherGroups, enhancementGrantGroupMessage(g))
 	}

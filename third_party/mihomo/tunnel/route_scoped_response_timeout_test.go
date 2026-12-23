@@ -52,6 +52,55 @@ func TestScopedResponseTimeoutRequiresOneCompleteClientHello(t *testing.T) {
 	}
 }
 
+func TestScopedHelloPeerStopRequiresAnUnansweredInitialHello(t *testing.T) {
+	kernelReset := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"eof", io.EOF, true}, {"reset", kernelReset, true}, {"bare-reset", syscall.ECONNRESET, true},
+		{"ordinary-write", io.EOF, false}, {"additional-write", kernelReset, false},
+		{"read-closed", kernelReset, false}, {"write-closed", io.EOF, false},
+		{"other-connection", io.EOF, false}, {"response", kernelReset, false},
+		{"write-race", io.EOF, false}, {"rejected", io.EOF, false},
+		{"cancelled", errors.Join(context.Canceled, kernelReset), false},
+		{"ambiguous", errors.Join(io.EOF, net.ErrClosed), false},
+		{"deadline", os.ErrDeadlineExceeded, false}, {"timeout", syscall.ETIMEDOUT, false},
+		{"not-read", &net.OpError{Op: "write", Net: "tcp", Err: syscall.ECONNRESET}, false},
+		{"not-tcp", &net.OpError{Op: "read", Net: "udp", Err: syscall.ECONNRESET}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &routeScopedTCPConn{}
+			w := &routeScopedResponseWrite{conn: c, bytes: 800, helloBytes: 800}
+			c.upload.Store(800)
+			switch tc.name {
+			case "ordinary-write":
+				w.helloBytes = 0
+			case "additional-write":
+				c.upload.Add(1)
+			case "read-closed":
+				c.localReadClosed.Store(true)
+			case "write-closed":
+				c.helloStop.Store(helloLocalWriteEnd)
+			case "other-connection":
+				w.conn = &routeScopedTCPConn{}
+			case "response":
+				c.download.Add(1)
+			case "write-race":
+				c.ongoingWrites.Add(1)
+			case "rejected":
+				c.quietRejected.Store(true)
+			}
+			c.responseWrite.Store(w)
+			c.observeHelloPeerStop(tc.err)
+			if (c.helloStop.Load() == helloPeerReadEnd) != tc.want || c.responseTimeout.Load() != 0 {
+				t.Fatal("a peer stop is separate from an inconclusive read and a timeout")
+			}
+		})
+	}
+}
+
 func TestScopedResponseTimeoutOnlyOverlappingTLSWaitAndKernelTimeout(t *testing.T) {
 	origin := time.Now()
 	kernel := &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ETIMEDOUT)}

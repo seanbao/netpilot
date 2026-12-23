@@ -16,6 +16,96 @@ func (h *PathHealth) hasShortExchangeTiming() bool {
 	return h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ShortExchangeSampleCount >= 3
 }
 
+// Waiting for a fixed amount of downstream data can distinguish a quick
+// server handshake from a quick response. This is a latency observation.
+// It never fills in throughput, proves a completed exchange or creates health.
+func (h *PathHealth) hasInitialDataTiming() bool {
+	return h.hasResponseStartTiming() && h.Initial64KiBSampleCount >= 3 &&
+		2*h.Initial64KiBSampleCount >= h.ResponseStartSampleCount
+}
+
+func (h *PathHealth) hasPayloadTiming() bool {
+	return h.hasInitialDataTiming() && h.Initial512KiBSampleCount >= 3 &&
+		2*h.Initial512KiBSampleCount >= h.ResponseStartSampleCount
+}
+
+// Choose a common clock from measured activity, not from a hostname or port.
+// A short control message and a body chunk can share the same endpoint.
+type responseCoverage struct {
+	starts, exchanges, blocks, payloads int
+	bodyDominant                        int
+}
+
+func (c *responseCoverage) observe(h PathHealth) {
+	if h.hasResponseStartTiming() {
+		c.starts++
+	}
+	if h.hasShortExchangeTiming() {
+		c.exchanges++
+	}
+	if h.hasInitialDataTiming() {
+		c.blocks++
+		if h.hasPayloadTiming() {
+			c.payloads++
+		}
+		if h.hasShortExchangeTiming() && h.Initial64KiBSampleCount > h.ShortExchangeSampleCount {
+			c.bodyDominant++
+		}
+	}
+}
+
+type deliveryPhase uint8
+
+const (
+	shortExchange deliveryPhase = iota
+	initialBlock
+	initialPayload
+)
+
+// Favor the phase shared by more routes. On a tie use the complete exchange
+// unless the same routes all delivered more blocks than short exchanges.
+func (c responseCoverage) phase() (deliveryPhase, int) {
+	if c.blocks > c.exchanges || c.blocks == c.exchanges && c.blocks == c.bodyDominant && c.blocks > 0 {
+		if c.payloads == c.blocks {
+			return initialPayload, c.blocks
+		}
+		return initialBlock, c.blocks
+	}
+	return shortExchange, c.exchanges
+}
+
+func (phase deliveryPhase) wait(h PathHealth) uint32 {
+	switch phase {
+	case initialPayload:
+		if h.hasPayloadTiming() {
+			return h.Initial512KiBWaitingP50MS
+		}
+	case initialBlock:
+		if h.hasInitialDataTiming() {
+			return h.Initial64KiBWaitingP50MS
+		}
+	case shortExchange:
+		if h.hasShortExchangeTiming() {
+			return h.ShortExchangeWaitingP50MS
+		}
+	}
+	return 0
+}
+
+// A third route without a comparable payload must not allow a faster TLS
+// handshake or an unrelated historical speed to undo this pair's lead.
+func measuredDeliveryLead(a, b PathHealth) bool {
+	var c responseCoverage
+	c.observe(a)
+	c.observe(b)
+	phase, count := c.phase()
+	if count < 2 {
+		return false
+	}
+	first, second := phase.wait(a), phase.wait(b)
+	return first > 0 && second > first && second-first >= minimumHedgeDelayMS
+}
+
 // Separate proxy command waiting can supply a latency prior ONLY after real
 // target availability and three independent ACKs. It is never copied into the
 // target TCP fields or used to create health; normal DIRECT timing stays exact.
@@ -34,36 +124,71 @@ func observedConnectionWaitingMS(h PathHealth) uint32 {
 	return 0
 }
 
-// normalizeRankFeaturesWithHealth gives every strategy the same
+// After an exceptionally fast completed trial, a lone dial sample
+// cannot establish which of two healthy paths delivers the response
+// sooner. With no response medians, a sole observed dial otherwise
+// receives the maximum score while the other path stays neutral.
+// Compare this pair on the same footing for this rerank only. Keep
+// the actual health, hedge timing, third paths and all other features.
+func (v rankValidation) neutralizeUnpairedSetup(paths []BoundPathRef, features []normalizedFeatures, pair *scopedShortPath) {
+	a, b := slices.Index(paths, pair.path), slices.Index(paths, *pair.against)
+	if a < 0 || b < 0 {
+		return
+	}
+	left, right := v.healthByPath.get(pathIdentityOf(paths[a])), v.healthByPath.get(pathIdentityOf(paths[b]))
+	if left.State != PathHealthHealthy || right.State != PathHealthHealthy || left.AvailabilityConfidenceBPS != right.AvailabilityConfidenceBPS ||
+		left.hasResponseStartTiming() || right.hasResponseStartTiming() || left.hasShortExchangeTiming() || right.hasShortExchangeTiming() ||
+		(observedConnectionWaitingMS(left) == 0) == (observedConnectionWaitingMS(right) == 0) {
+		return
+	}
+	neutral := inverseNormalizedFeature(0, 0, 0, false)
+	features[a].connectLatency, features[b].connectLatency = neutral, neutral
+}
+
+func unobservedRankFeatures() normalizedFeatures {
+	var unknown PathHealth
+	return normalizedFeatures{
+		availability:   availabilityFeature(unknown, false),
+		connectLatency: inverseNormalizedFeature(0, 0, 0, false),
+		jitterLoss:     jitterLossFeature(unknown, false),
+		stability:      stabilityFeature(unknown, false),
+		throughput:     normalizedFeature(0, 0, 0, false),
+	}
+}
+
+// normalizeRankFeatures gives every strategy the same
 // feature vocabulary and normalization bounds.
-func normalizeRankFeaturesWithHealth(
+func normalizeRankFeatures(
 	paths []BoundPathRef,
-	healthByPath map[pathIdentity]PathHealth,
+	healthByPath rankHealthIndex,
 	metered bool,
 ) []normalizedFeatures {
-	exchangeCandidates := 0
-	responseCandidates := 0
-	for _, path := range paths {
-		h := healthByPath[pathIdentityOf(path)]
-		if h.hasResponseStartTiming() {
-			responseCandidates++
+	result := make([]normalizedFeatures, len(paths))
+	if len(healthByPath) == 0 {
+		// All missing samples are neutral. Metered cost still depends on
+		// the path type and speed priors may change this per-call result.
+		var unknown PathHealth
+		base := unobservedRankFeatures()
+		for i := range paths {
+			base.meteredCost = meteredCostFeature(paths[i], unknown, false, metered)
+			result[i] = base
 		}
-		if h.hasShortExchangeTiming() {
-			exchangeCandidates++
-		}
+		return result
 	}
-	completePhase := exchangeCandidates >= 2 && exchangeCandidates == responseCandidates
+	var coverage responseCoverage
+	for _, path := range paths {
+		coverage.observe(healthByPath.get(pathIdentityOf(path)))
+	}
+	phase, later := coverage.phase()
+	completePhase := later >= 2 && later == coverage.starts
 	waiting := func(h PathHealth) uint32 {
 		// The later phase is comparable only after independent measurements
 		// on at least two eligible paths. Do not mix phases or assign a zero
 		// delay to unsampled paths.
 		if completePhase {
-			if h.hasShortExchangeTiming() {
-				return h.ShortExchangeWaitingP50MS
-			}
-			return 0
+			return phase.wait(h)
 		}
-		if responseCandidates > 0 {
+		if coverage.starts > 0 {
 			if h.hasResponseStartTiming() {
 				return h.ResponseStartWaitingP50MS
 			}
@@ -71,42 +196,39 @@ func normalizeRankFeaturesWithHealth(
 		}
 		return observedConnectionWaitingMS(h)
 	}
-	latencies := make([]uint64, 0, len(paths))
-	throughputs := make([]uint64, 0, len(paths))
+	var latency, throughput rankFeatureRange
 	for _, path := range paths {
-		health := healthByPath[pathIdentityOf(path)]
+		health := healthByPath.get(pathIdentityOf(path))
 		if health.EvidenceCount == 0 {
 			continue
 		}
-		if wait := waiting(health); wait > 0 {
-			latencies = append(latencies, uint64(wait))
-		}
-		if health.ThroughputEWMABPS > 0 {
-			throughputs = append(throughputs, health.ThroughputEWMABPS)
-		}
+		latency.observe(uint64(waiting(health)))
+		throughput.observe(health.ThroughputEWMABPS)
 	}
-	latencyMin, latencyMax := minMax(latencies)
-	throughputMin, throughputMax := minMax(throughputs)
 	latencyFeature := inverseNormalizedFeature
-	if responseCandidates >= 2 {
+	if coverage.starts >= 2 {
 		latencyFeature = normalizedResponseSpeed
 	}
-	result := make([]normalizedFeatures, len(paths))
 	for index, path := range paths {
 		identity := pathIdentityOf(path)
-		health, observed := healthByPath[identity]
+		health, observed := healthByPath.lookup(identity)
 		wait := uint64(waiting(health))
 		result[index] = normalizedFeatures{
 			availability:   availabilityFeature(health, observed),
-			connectLatency: latencyFeature(wait, latencyMin, latencyMax, health.EvidenceCount > 0),
+			connectLatency: latencyFeature(wait, latency.low, latency.high, health.EvidenceCount > 0),
 			jitterLoss:     jitterLossFeature(health, observed),
 			meteredCost:    meteredCostFeature(path, health, observed, metered),
 			stability:      stabilityFeature(health, observed),
-			throughput:     normalizedFeature(health.ThroughputEWMABPS, throughputMin, throughputMax, health.EvidenceCount > 0),
+			throughput:     normalizedFeature(health.ThroughputEWMABPS, throughput.low, throughput.high, health.EvidenceCount > 0),
 		}
 	}
-	if exchangeCandidates >= 2 && !completePhase {
-		reorderCompletedLatencyFeatures(paths, healthByPath, result, exchangeCandidates)
+	if later >= 2 && !completePhase {
+		reorderCompletedLatencyFeatures(paths, healthByPath, result, phase, later)
+	}
+	// Refine only the paths measured at 512 KiB. Paths with first-byte
+	// or 64 KiB evidence keep their own scores and position boundaries.
+	if phase == initialBlock && coverage.payloads >= 2 {
+		reorderCompletedLatencyFeatures(paths, healthByPath, result, initialPayload, coverage.payloads)
 	}
 	return result
 }
@@ -114,7 +236,7 @@ func normalizeRankFeaturesWithHealth(
 // Each mature path keeps one of the positions its subset earned on first
 // downstream I/O. Only that subset can use the later exchange to change its
 // ordering. Missing terminal evidence therefore changes no other path's score.
-func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath map[pathIdentity]PathHealth, features []normalizedFeatures, count int) {
+func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath rankHealthIndex, features []normalizedFeatures, phase deliveryPhase, count int) {
 	type measured struct {
 		index   int
 		waiting uint32
@@ -123,9 +245,9 @@ func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath map[path
 	scores := make([]uint16, 0, count)
 	firstOnly := make([]uint16, 0, len(paths)-count)
 	for i, path := range paths {
-		h := healthByPath[pathIdentityOf(path)]
-		if h.hasShortExchangeTiming() {
-			mature = append(mature, measured{i, h.ShortExchangeWaitingP50MS})
+		h := healthByPath.get(pathIdentityOf(path))
+		if wait := phase.wait(h); wait > 0 {
+			mature = append(mature, measured{i, wait})
 			scores = append(scores, features[i].connectLatency)
 		} else if h.hasResponseStartTiming() {
 			firstOnly = append(firstOnly, features[i].connectLatency)
@@ -160,19 +282,18 @@ func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath map[path
 	}
 }
 
-// Normalize reciprocal response time so one stalled path cannot flatten
-// the differences between faster paths. A 50 ms resolution floor and a
-// span of at least one base interval keep millisecond jitter from using
-// the full score range. The actual timings and policy weights stay intact.
-// validatePathHealth bounds the waits at 120 s (30 s for short exchanges).
-func normalizedResponseSpeed(wait, best, worst uint64, observed bool) uint16 {
+// Score response cost against the fastest comparable path, independently
+// of the slowest backup. The curve is flat near a tie. A quarter of the
+// best wait (at least 12.5 ms) costs half the latency feature. The strategy
+// still applies its own weights, switch penalty and hysteresis exactly once.
+// All durations are bounded to 120,000 ms before this calculation.
+func normalizedResponseSpeed(wait, best, _ uint64, observed bool) uint16 {
 	if !observed || wait == 0 {
-		return 5_000
+		return PolicyWeightScale / 2
 	}
 	base := max(best, minimumResponseScaleMS)
-	span := max(worst-best, base)
-	delta := wait - best
-	return uint16(PolicyWeightScale * base * (span - delta) / ((base + delta) * span))
+	excess := 4 * (wait - best)
+	return uint16(PolicyWeightScale * base * base / (base*base + excess*excess))
 }
 
 func availabilityFeature(health PathHealth, observed bool) uint16 {
@@ -248,17 +369,23 @@ func inverseNormalizedFeature(value uint64, minimum uint64, maximum uint64, obse
 	return PolicyWeightScale - normalizedFeature(value, minimum, maximum, true)
 }
 
-func minMax(values []uint64) (uint64, uint64) {
-	if len(values) == 0 {
-		return 0, 0
+// Zero denotes a missing observation. Normalization only needs the
+// nonzero endpoints, not sorted copies of both measurement series.
+type rankFeatureRange struct{ low, high uint64 }
+
+func (r *rankFeatureRange) observe(v uint64) {
+	if v == 0 {
+		return
 	}
-	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
-	return values[0], values[len(values)-1]
+	if r.low == 0 || v < r.low {
+		r.low = v
+	}
+	r.high = max(v, r.high)
 }
 
 // Work only on paths left by Rank's hard filters. A pair with an omitted or
 // unhealthy opponent cannot warm a lone path. A conflict in a comparable tier
-// is a cold result, even when a less specific tier has an apparent winner.
+// never falls through to scores from a less specific tier.
 func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPathRef, features []normalizedFeatures) speedPriorDecision {
 	dedicated := input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil
 	if len(input.SpeedPriors) == 0 || v.prepared.policy.Weights.Throughput == 0 || len(paths) < 2 ||
@@ -267,7 +394,7 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 	}
 	indices := make(map[BoundPathRef]int, len(paths))
 	for i, p := range paths {
-		if transferPathHasNoAvailabilityLoss(v.healthByPath[pathIdentityOf(p)], v, input.NowUnixMS) {
+		if transferPathHasNoAvailabilityLoss(v.healthByPath.get(pathIdentityOf(p)), v, input.NowUnixMS) {
 			indices[p] = i
 		}
 	}
@@ -313,7 +440,7 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 		for _, index := range decision.pairs {
 			pair := input.SpeedPriors[index]
 			if !TransferRateDecisive(bounds[pair.Winner.Path].Lower, bounds[pair.Other.Path].Upper, v.prepared.policy, TransferSameRequestedDestination) {
-				return speedPriorDecision{}
+				return coldSpeedRecheck(input, v, decision)
 			}
 		}
 		if input.ColdOriginalPath != nil {
@@ -335,11 +462,24 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 			if other.Path == best.Path {
 				continue
 			}
-			if !TransferRateDecisive(best.Lower, other.Upper, v.prepared.policy, TransferSameRequestedDestination) ||
-				transferAvailabilityLower(v.healthByPath[pathIdentityOf(best.Path)], v.healthByPath[pathIdentityOf(other.Path)]) {
+			if transferAvailabilityLower(v.healthByPath.get(pathIdentityOf(best.Path)), v.healthByPath.get(pathIdentityOf(other.Path))) {
 				return speedPriorDecision{}
 			}
+			if !TransferRateDecisive(best.Lower, other.Upper, v.prepared.policy, TransferSameRequestedDestination) {
+				return coldSpeedRecheck(input, v, decision)
+			}
 			low = min(low, other.Lower)
+		}
+		// A sibling download is a useful cold hint. Once this target
+		// has an opposing measured delivery lead, preserving the borrowed
+		// speed bonus on top of switch hysteresis can lock in the slow path.
+		if tier != SpeedPriorTarget && !dedicated {
+			winner := v.healthByPath.get(pathIdentityOf(best.Path))
+			for path := range bounds {
+				if path != best.Path && measuredDeliveryLead(v.healthByPath.get(pathIdentityOf(path)), winner) {
+					return speedPriorDecision{}
+				}
+			}
 		}
 		// An exact prior can veto a cold hello race even while a dedicated
 		// transfer lane owns the order. It must pass the same eligibility,
@@ -371,4 +511,69 @@ func applySpeedPriorFeatures(input RankInput, v rankValidation, paths []BoundPat
 		return decision
 	}
 	return speedPriorDecision{}
+}
+
+// Two downloads can favor the same path even if the slow download's winner
+// could not beat the fast download's loser. Keep the comparison within each
+// sealed pair. Require independent observation times and the same opponent.
+// Do not pool speeds, change a score, or establish a strong exact prior.
+func coldSpeedRecheck(input RankInput, v rankValidation, d speedPriorDecision) speedPriorDecision {
+	if !v.prepared.scopedNative || input.ColdOriginalPath == nil || input.PreviousRoutePlan != nil ||
+		input.TransferComparison != nil || input.TransferTrialPreference != nil || input.TransferCollectionPreference != nil {
+		return speedPriorDecision{}
+	}
+	policy := v.prepared.policy
+	until := min(d.until, saturatedAddInt64(d.observed, 6*3_600_000))
+	// A weak hint must not shorten the ordinary plan enough to invalidate
+	// the caller's setup window. Scoped Rank passes the admitted lease as
+	// the health deadline even when it has no measurements.
+	planUntil := min(input.Health.ValidUntilUnixMS, saturatedAddInt64(input.NowUnixMS, int64(policy.PlanTTLSeconds)*1_000))
+	if len(d.pairs) < 2 || planUntil <= input.NowUnixMS || until < planUntil {
+		return speedPriorDecision{}
+	}
+	// Compare the ratios to the shared original within each observation.
+	// At MaxHealthThroughputBPS (2^50), scaling by 10,000 and rounding
+	// the upper bound outward still fits in uint64.
+	type relativeSpeed struct {
+		low, high   uint64
+		first, last int64
+	}
+	ranges := make(map[BoundPathRef]relativeSpeed)
+	for _, i := range d.pairs {
+		p := input.SpeedPriors[i]
+		if p.Other.Path != *input.ColdOriginalPath ||
+			!TransferRateDecisive(p.Winner.Lower, p.Other.Upper, policy, TransferSameRequestedDestination) {
+			return speedPriorDecision{}
+		}
+		low := p.Winner.Lower * 10000 / p.Other.Upper
+		high := (p.Winner.Upper*10000 + p.Other.Lower - 1) / p.Other.Lower
+		r, ok := ranges[p.Winner.Path]
+		if !ok {
+			r.first, r.low = p.ObservedMS, low
+		}
+		r.low, r.high = min(r.low, low), max(r.high, high)
+		r.first, r.last = min(r.first, p.ObservedMS), max(r.last, p.ObservedMS)
+		ranges[p.Winner.Path] = r
+	}
+	// A shared address block or a stable exit does not establish a service
+	// relationship across different challengers.
+	if len(ranges) > 1 && d.tier != SpeedPriorTarget && d.tier != SpeedPriorCNAME && d.tier != SpeedPriorRegistrable {
+		return speedPriorDecision{}
+	}
+	var winner BoundPathRef
+	var best uint64
+	for path, r := range ranges {
+		if r.first == r.last {
+			return speedPriorDecision{}
+		}
+		if r.low > best {
+			winner, best = path, r.low
+		}
+	}
+	for path, r := range ranges {
+		if path != winner && best <= r.high {
+			return speedPriorDecision{}
+		}
+	}
+	return speedPriorDecision{recheckOnly: true, winner: winner, pairs: d.pairs, until: until}
 }

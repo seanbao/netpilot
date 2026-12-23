@@ -16,6 +16,28 @@ const runtimeEnhancementExecutionCheckBudget = 25 * time.Millisecond
 
 type runtimeEnhancementSourceWaitKey struct{}
 
+// RuntimeEnhancementSourceWaitDeadline separates lock contention from
+// verification of already assigned TCP connections. Native owns the whole
+// guard. Every source shares the first 25 ms for waiting; a runnable reader
+// must verify all live facts before the original TCP setup deadline.
+// This optional facet conveys timing only, never a capability or a verdict.
+func RuntimeEnhancementSourceWaitDeadline(ctx context.Context) (time.Time, bool) {
+	guard, ok := ctx.(interface{ RouteScopedTCPGuardStart() time.Time })
+	if !ok {
+		return time.Time{}, false
+	}
+	started := guard.RouteScopedTCPGuardStart()
+	until, bounded := ctx.Deadline()
+	if !bounded || started.IsZero() || started.After(time.Now()) || until.Sub(started) > 5*time.Second {
+		return time.Time{}, false
+	}
+	waitUntil := started.Add(runtimeEnhancementExecutionCheckBudget)
+	if until.Before(waitUntil) {
+		waitUntil = until
+	}
+	return waitUntil, true
+}
+
 // RuntimeEnhancementExecutionSourceWaitContext marks only an already bounded
 // caller's permission to wait for a source lock. It grants no source authority.
 // Ordinary Current's internally created deadline must remain a one-shot read.
@@ -26,10 +48,27 @@ func RuntimeEnhancementExecutionSourceWaitContext(ctx context.Context) context.C
 	if _, bounded := ctx.Deadline(); !bounded {
 		return ctx
 	}
+	if _, shared := RuntimeEnhancementSourceWaitDeadline(ctx); shared {
+		return ctx
+	}
 	if allowed, _ := ctx.Value(runtimeEnhancementSourceWaitKey{}).(bool); allowed {
 		return ctx
 	}
 	return context.WithValue(ctx, runtimeEnhancementSourceWaitKey{}, true)
+}
+
+// A synchronous check can borrow an already tighter caller deadline.
+// Avoid registering another cancellable child on every nested source read.
+// The outer allocation and each independent operation still own cancellation.
+// Waiting permission is decided separately, before imposing an internal cap.
+func enhancementCheckContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if until, bounded := parent.Deadline(); bounded && time.Until(until) <= runtimeEnhancementExecutionCheckBudget {
+		return parent, func() {}
+	}
+	if _, shared := RuntimeEnhancementSourceWaitDeadline(parent); shared {
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, runtimeEnhancementExecutionCheckBudget)
 }
 
 func RuntimeEnhancementExecutionSourceMayWait(ctx context.Context) bool {
@@ -37,6 +76,9 @@ func RuntimeEnhancementExecutionSourceMayWait(ctx context.Context) bool {
 		return false
 	}
 	_, bounded := ctx.Deadline()
+	if until, shared := RuntimeEnhancementSourceWaitDeadline(ctx); shared {
+		return time.Now().Before(until)
+	}
 	allowed, _ := ctx.Value(runtimeEnhancementSourceWaitKey{}).(bool)
 	return bounded && allowed
 }
@@ -109,7 +151,7 @@ func (l *RuntimeEnhancementExecutionLease) ObservationCurrentWithContext(parent 
 	if !runtimeEnhancementObservationHeadCurrent(p, head, now) {
 		return reject()
 	}
-	ctx, cancel := context.WithTimeout(parent, runtimeEnhancementExecutionCheckBudget)
+	ctx, cancel := enhancementCheckContext(parent)
 	defer cancel()
 	if err := v.ValidateRuntimeEnhancementObservationSource(ctx, p.source); err != nil || ctx.Err() != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -194,7 +236,7 @@ func (l *RuntimeEnhancementExecutionLease) Binding() RuntimeEnhancementBinding {
 func cloneRuntimeEnhancementBinding(b RuntimeEnhancementBinding) RuntimeEnhancementBinding {
 	r := cloneEnhancementGrantRecord(model.EnhancementGrantRecord{Scope: b.Scope, Permissions: b.Permissions})
 	b.Scope, b.Permissions = r.Scope, r.Permissions
-	b.Roots = append([]RuntimeEnhancementRootBinding{}, b.Roots...)
+	b.Roots = cloneStateSlice(b.Roots)
 	return b
 }
 
@@ -256,7 +298,7 @@ func (l *RuntimeEnhancementExecutionLease) currentWithContextReason(parent conte
 		p.retired.Store(true)
 		return declined("lease_initial_generation")
 	}
-	ctx, cancel := context.WithTimeout(parent, runtimeEnhancementExecutionCheckBudget)
+	ctx, cancel := enhancementCheckContext(parent)
 	defer cancel()
 	reject := func(stage string) bool {
 		p.retired.Store(true)
@@ -274,6 +316,9 @@ func (l *RuntimeEnhancementExecutionLease) currentWithContextReason(parent conte
 		return declined("lease_before_validator_context")
 	}
 	if err := p.validator.ValidateRuntimeEnhancementExecutionSource(ctx, p.source); err != nil {
+		if ctx.Err() == nil && errors.Is(err, errRuntimeEnhancementSourceBusy) && !errors.Is(err, context.Canceled) {
+			return declined("lease_validator_busy")
+		}
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return declined("lease_validator_context_or_cancellation")
 		}
@@ -459,6 +504,10 @@ func (s *Service) IssueRuntimeEnhancementExecution(ctx context.Context, req Runt
 }
 
 func (s *Service) issueRuntimeEnhancementExecution(ctx context.Context, req RuntimeEnhancementBindingRequest, clock func() time.Time) (*RuntimeEnhancementExecutionLease, error) {
+	return s.issueRuntimeEnhancementExecutionForWindow(ctx, req, clock, 0)
+}
+
+func (s *Service) issueRuntimeEnhancementExecutionForWindow(ctx context.Context, req RuntimeEnhancementBindingRequest, clock func() time.Time, newReviewLead time.Duration) (*RuntimeEnhancementExecutionLease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -470,11 +519,7 @@ func (s *Service) issueRuntimeEnhancementExecution(ctx context.Context, req Runt
 	store := s.stateStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	return issueRuntimeEnhancementExecutionLocked(ctx, store, req, clock)
-}
-
-func issueRuntimeEnhancementExecutionLocked(ctx context.Context, store *stateStore, req RuntimeEnhancementBindingRequest, clock func() time.Time) (*RuntimeEnhancementExecutionLease, error) {
-	binding, err := prepareRuntimeEnhancementBindingLocked(ctx, store, req, clock)
+	binding, err := prepareRuntimeEnhancementBindingLocked(ctx, store, req, clock, newReviewLead)
 	if err != nil {
 		return nil, err
 	}
@@ -528,16 +573,28 @@ func issueRuntimeEnhancementExecutionLocked(ctx context.Context, store *stateSto
 		return nil, err
 	}
 	store.enhancementRuntimeClockUnixMS = now.UnixMilli()
-	anchor.Roots = append([]RuntimeEnhancementRootBinding{}, anchor.Roots...)
 	publishRuntimeEnhancementAuthorityLocked(store)
 	head, available := readRuntimeEnhancementAuthority(store)
-	if !available {
+	if !available || head.catalog != accepted {
 		return nil, ErrRuntimeEnhancementExecution
 	}
-	private := &runtimeEnhancementExecutionLease{store: store, catalog: accepted, anchor: anchor,
-		version: store.versionLocked(), collectionEpoch: store.state.EnhancementGrants.Epoch, slotEpoch: slot.Revision, clockIncarnation: head.clockEpoch,
-		binding: cloneRuntimeEnhancementBinding(binding), source: reference, validator: validator, clock: clock, issued: now,
+	return issueBoundLease(store, head, validator, reference, binding, anchor, slot.Revision, now, clock)
+}
+
+// A validated binding and its independent, original committed anchor are
+// joined to the final published head. The binding is already detached and
+// owned by this call. Public accessors still return private copies.
+func issueBoundLease(store *stateStore, head *runtimeEnhancementAuthorityHead, validator RuntimeEnhancementExecutionSourceValidator,
+	reference RuntimeEnhancementExecutionSourceReference, binding RuntimeEnhancementBinding, anchor enhancementGrantCommittedAnchor, slotEpoch uint64,
+	now time.Time, clock func() time.Time) (*RuntimeEnhancementExecutionLease, error) {
+	anchor.Roots = append([]RuntimeEnhancementRootBinding{}, anchor.Roots...)
+	private := &runtimeEnhancementExecutionLease{store: store, catalog: head.catalog, anchor: anchor,
+		version: store.versionLocked(), collectionEpoch: store.state.EnhancementGrants.Epoch, slotEpoch: slotEpoch, clockIncarnation: head.clockEpoch,
+		binding: binding, source: reference, validator: validator, clock: clock, issued: now,
 		deadline: now.Add(time.Duration(binding.ValidUntilUnixMS-now.UnixMilli()) * time.Millisecond)}
+	if !runtimeEnhancementExecutionHeadCurrent(private, head, now) {
+		return nil, ErrRuntimeEnhancementExecution
+	}
 	private.lastGeneration.Store(store.versionLocked().Generation)
 	return &RuntimeEnhancementExecutionLease{private: private}, nil
 }

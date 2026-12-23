@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +102,7 @@ func readScopedProxySetupPriorsSnapshot(live runtimeEnhancementTargetLearningEnt
 		if !consistent || len(samples) == 0 || len(samples) > 16 {
 			continue
 		}
-		sort.Slice(samples, func(a, b int) bool { return samples[a] < samples[b] })
+		slices.Sort(samples)
 		p.SampleCount, p.WaitingP50MS = uint32(len(samples)), samples[(len(samples)-1)/2]
 		copyBool := func(v *bool) *bool {
 			if v == nil {
@@ -253,66 +252,42 @@ func retainScopedProxySetup(e runtimeEnhancementTargetLearningEntry, value Runti
 	return e
 }
 
-func projectScopedProxySetup(e runtimeEnhancementTargetLearningEntry, target routing.TargetIdentity, now int64, health *RuntimeEnhancementTargetHealth) {
-	evidence, err := runtimeEnhancementTargetEvidenceAt(e.snapshot, now)
-	if err != nil {
+func projectProxyTiming(e runtimeEnhancementTargetLearningEntry, now, through int64, row *routing.ScopedNativeRankHealth, health *RuntimeEnhancementTargetHealth) {
+	var timings [maxScopedProxySetupSamplesPerCandidate]uint32
+	samples := timings[:0]
+	var protocol, requested string
+	until := int64(0)
+	consistent := true
+	for i := range e.proxySetups {
+		sample := &e.proxySetups[i]
+		if sample.ValidUntilUnixMS <= through || !sample.currentFor(row.Identity, now) {
+			continue
+		}
+		if len(samples) == 0 {
+			protocol, requested = sample.Protocol, sample.RequestedAddress
+		} else if protocol != sample.Protocol || requested != sample.RequestedAddress {
+			consistent = false
+		}
+		samples = append(samples, sample.ElapsedMS)
+		if until == 0 || sample.ValidUntilUnixMS < until {
+			until = sample.ValidUntilUnixMS
+		}
+	}
+	if !consistent || len(samples) < 3 {
 		return
 	}
-	for i := range health.Health {
-		row := &health.Health[i]
-		// A successful proxy ACK alone never makes the target healthy. Require
-		// independent current bidirectional availability and three ACK attempts.
-		if row.Health.State != routing.PathHealthHealthy || row.Health.EvidenceCount < 3 {
-			continue
-		}
-		eligible := false
-		for index, candidate := range e.candidates {
-			if candidate.Identity == row.Identity && !scopedTransferCandidateChainWithdrawn(e, row.Identity) {
-				eligible = scopedProxySetupPathHealthy(evidence, target, e.paths[index], now)
-				break
-			}
-		}
-		if !eligible {
-			continue
-		}
-		var samples []uint32
-		var protocol, requested string
-		until := int64(0)
-		consistent := true
-		for _, sample := range scopedProxySetupSamples(e, row.Identity, now, true) {
-			if len(samples) == 0 {
-				protocol, requested = sample.Protocol, sample.RequestedAddress
-			} else if protocol != sample.Protocol || requested != sample.RequestedAddress {
-				consistent = false
-			}
-			samples = append(samples, sample.ElapsedMS)
-			if until == 0 || sample.ValidUntilUnixMS < until {
-				until = sample.ValidUntilUnixMS
-			}
-		}
-		if !consistent || len(samples) < 3 {
-			continue
-		}
-		sort.Slice(samples, func(a, b int) bool { return samples[a] < samples[b] })
-		row.Health.ProxySetupLatencyP50MS, row.Health.ProxySetupSampleCount = samples[(len(samples)-1)/2], uint32(len(samples))
-		if health.ValidUntilUnixMS == 0 || until < health.ValidUntilUnixMS {
-			health.ValidUntilUnixMS = until
-		}
+	slices.Sort(samples)
+	row.Health.ProxySetupLatencyP50MS, row.Health.ProxySetupSampleCount = samples[(len(samples)-1)/2], uint32(len(samples))
+	if health.ValidUntilUnixMS == 0 || until < health.ValidUntilUnixMS {
+		health.ValidUntilUnixMS = until
 	}
 }
 
-// Shared by Rank and public diagnostics: old deadlines and changed native
-// generations never contribute to a current median. Pure bounded memory only.
-func scopedProxySetupSamples(e runtimeEnhancementTargetLearningEntry, candidate string, now int64, currentOnly bool) []runtimeScopedProxySetup {
-	var samples []runtimeScopedProxySetup
-	for _, sample := range e.proxySetups {
-		if sample.CandidateIdentity != candidate || sample.ObservedAtUnixMS > now || currentOnly &&
-			(sample.ValidUntilUnixMS <= now || !scopedNativeChainCaptureCurrent(sample.chain)) {
-			continue
-		}
-		samples = append(samples, sample)
-	}
-	return samples
+// Rank always rechecks the original live chain. The public page uses
+// its own read-only observation callback below.
+func (sample *runtimeScopedProxySetup) currentFor(candidate string, now int64) bool {
+	return sample.CandidateIdentity == candidate && sample.ObservedAtUnixMS <= now &&
+		sample.ValidUntilUnixMS > now && scopedNativeChainCaptureCurrent(sample.chain)
 }
 
 // PAGE projection consumes only this callback's opaque observations. Rank's
@@ -334,15 +309,18 @@ func scopedProxySetupPageSamples(e runtimeEnhancementTargetLearningEntry, candid
 	return result
 }
 
-func scopedProxySetupPathHealthy(evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, path routing.BoundPathRef, now int64) bool {
-	bidi := false
+func hasBidirectionalSamples(evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, path routing.BoundPathRef, now int64) bool {
 	for _, record := range evidence.Records {
 		if record.Key.Path == path && record.Key.Target == target && record.Key.Level == routing.TargetEvidenceBidirectional && record.Key.VerificationID == "" &&
 			record.Summary.State == routing.TargetEvidenceAvailable && record.Summary.SuccessCount >= 3 && record.Summary.ValidUntilUnixMS > now && record.Summary.CooldownUntilUnixMS <= now {
-			bidi = true
+			return true
 		}
 	}
-	if !bidi {
+	return false
+}
+
+func scopedProxySetupPathHealthy(evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, path routing.BoundPathRef, now int64) bool {
+	if !hasBidirectionalSamples(evidence, target, path, now) {
 		return false
 	}
 	projected := runtimeEnhancementTargetRankHealth(routing.PathHealthSnapshot{}, evidence, target, now)

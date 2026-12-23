@@ -279,6 +279,47 @@ public  final class EnhancementGrantPermissions extends
     hedge_ = false;
   }
 
+  public static final int BACKGROUND_HANDSHAKE_FIELD_NUMBER = 7;
+  private boolean backgroundHandshake_;
+  /**
+   * <pre>
+   * Explicit permission to contact a recently visited endpoint. The
+   * older active_probe preference alone never authorizes a background dial.
+   * </pre>
+   *
+   * <code>bool background_handshake = 7;</code>
+   * @return The backgroundHandshake.
+   */
+  @java.lang.Override
+  public boolean getBackgroundHandshake() {
+    return backgroundHandshake_;
+  }
+  /**
+   * <pre>
+   * Explicit permission to contact a recently visited endpoint. The
+   * older active_probe preference alone never authorizes a background dial.
+   * </pre>
+   *
+   * <code>bool background_handshake = 7;</code>
+   * @param value The backgroundHandshake to set.
+   */
+  private void setBackgroundHandshake(boolean value) {
+    
+    backgroundHandshake_ = value;
+  }
+  /**
+   * <pre>
+   * Explicit permission to contact a recently visited endpoint. The
+   * older active_probe preference alone never authorizes a background dial.
+   * </pre>
+   *
+   * <code>bool background_handshake = 7;</code>
+   */
+  private void clearBackgroundHandshake() {
+    
+    backgroundHandshake_ = false;
+  }
+
   public static app.netpilot.contract.v1.EnhancementGrantPermissions parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -656,6 +697,49 @@ public  final class EnhancementGrantPermissions extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Explicit permission to contact a recently visited endpoint. The
+     * older active_probe preference alone never authorizes a background dial.
+     * </pre>
+     *
+     * <code>bool background_handshake = 7;</code>
+     * @return The backgroundHandshake.
+     */
+    @java.lang.Override
+    public boolean getBackgroundHandshake() {
+      return instance.getBackgroundHandshake();
+    }
+    /**
+     * <pre>
+     * Explicit permission to contact a recently visited endpoint. The
+     * older active_probe preference alone never authorizes a background dial.
+     * </pre>
+     *
+     * <code>bool background_handshake = 7;</code>
+     * @param value The backgroundHandshake to set.
+     * @return This builder for chaining.
+     */
+    public Builder setBackgroundHandshake(boolean value) {
+      copyOnWrite();
+      instance.setBackgroundHandshake(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Explicit permission to contact a recently visited endpoint. The
+     * older active_probe preference alone never authorizes a background dial.
+     * </pre>
+     *
+     * <code>bool background_handshake = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearBackgroundHandshake() {
+      copyOnWrite();
+      instance.clearBackgroundHandshake();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.EnhancementGrantPermissions)
   }
   @java.lang.Override
@@ -680,10 +764,12 @@ public  final class EnhancementGrantPermissions extends
             "proxyToDirect_",
             "activeProbe_",
             "hedge_",
+            "backgroundHandshake_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u1007\u0000\u0002" +
-              "\u001b\u0003\u1007\u0001\u0004\u1007\u0002\u0005\u1007\u0003\u0006\u1007\u0004";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0001\u0000\u0001\u1007\u0000\u0002" +
+              "\u001b\u0003\u1007\u0001\u0004\u1007\u0002\u0005\u1007\u0003\u0006\u1007\u0004\u0007" +
+              "\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

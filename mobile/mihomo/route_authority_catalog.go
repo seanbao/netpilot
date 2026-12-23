@@ -56,7 +56,7 @@ type routeAuthorityReadPage struct {
 
 // One bounded control-plane read session. It owns no TUN descriptor and never
 // closes the retained identity; keeping that object alive prevents pointer ABA
-// after Stop/Start. All access is serialized by the existing operations mutex.
+// after Stop/Start. Readers share the published immutable session.
 type routeAuthorityReadSession struct {
 	catalog *tunnel.RouteAuthorityCatalog
 	tun     io.Closer
@@ -76,28 +76,14 @@ var errRouteAuthorityReadCapacity = errors.New("native route authority read exce
 // ACKs observations, or applies native configuration. A new successful Begin
 // replaces only this bounded read slot; old capture IDs cannot resume it.
 func BeginRouteAuthorityCatalogReadJSON() (string, error) {
-	operations.Lock()
-	defer operations.Unlock()
-	state.mu.RLock()
-	tun := state.tun
-	active := state.initialized && state.configLoaded && tun != nil
-	state.mu.RUnlock()
-	if !active || !reflect.TypeOf(tun).Comparable() || dnsLoadedArtifactSHA256 == "" || dnsRuntimeToken == "" {
-		return "", errRouteAuthorityReadStale
-	}
-	catalog, err := tunnel.CaptureRouteAuthorityCatalog()
+	operations.RLock()
+	previous := currentRouteAuthorityRead
+	operations.RUnlock()
+	session, err := freezeRouteAuthorityCatalog()
 	if err != nil {
 		return "", err
 	}
-	var nonce [16]byte
-	if _, err = rand.Read(nonce[:]); err != nil {
-		return "", fmt.Errorf("capture identity unavailable: %w", err)
-	}
-	session := &routeAuthorityReadSession{catalog: catalog, tun: tun, pages: make(map[uint32]string)}
-	session.header = routeAuthorityReadHeader{SchemaVersion: RouteAuthorityReadSchemaVersion,
-		CaptureID: hex.EncodeToString(nonce[:]), Source: catalog.Source(), LoadedArtifactSHA256: dnsLoadedArtifactSHA256,
-		NativeRuntimeToken: dnsRuntimeToken, Mode: "rule", RuleObjectCount: uint32(catalog.RuleObjectCount()), BindingCount: uint32(catalog.Len()), Complete: true,
-		Pages: []routeAuthorityReadPageDescriptor{}}
+	// Keep the potentially large page encoding off the lifecycle lane.
 	if err = session.buildPages(); err != nil {
 		return "", err
 	}
@@ -109,11 +95,39 @@ func BeginRouteAuthorityCatalogReadJSON() (string, error) {
 		return "", errRouteAuthorityReadCapacity
 	}
 	session.encoded = string(header)
-	if !session.currentLocked() {
+	operations.Lock()
+	defer operations.Unlock()
+	if currentRouteAuthorityRead != previous || !session.currentLocked() {
 		return "", errRouteAuthorityReadStale
 	}
 	currentRouteAuthorityRead = session
 	return session.encoded, nil
+}
+
+func freezeRouteAuthorityCatalog() (*routeAuthorityReadSession, error) {
+	operations.RLock()
+	defer operations.RUnlock()
+	state.mu.RLock()
+	tun := state.tun
+	active := state.initialized && state.configLoaded && tun != nil
+	state.mu.RUnlock()
+	if !active || !reflect.TypeOf(tun).Comparable() || dnsLoadedArtifactSHA256 == "" || dnsRuntimeToken == "" {
+		return nil, errRouteAuthorityReadStale
+	}
+	catalog, err := tunnel.CaptureRouteAuthorityCatalog()
+	if err != nil {
+		return nil, err
+	}
+	var nonce [16]byte
+	if _, err = rand.Read(nonce[:]); err != nil {
+		return nil, fmt.Errorf("capture identity unavailable: %w", err)
+	}
+	session := &routeAuthorityReadSession{catalog: catalog, tun: tun, pages: make(map[uint32]string)}
+	session.header = routeAuthorityReadHeader{SchemaVersion: RouteAuthorityReadSchemaVersion,
+		CaptureID: hex.EncodeToString(nonce[:]), Source: catalog.Source(), LoadedArtifactSHA256: dnsLoadedArtifactSHA256,
+		NativeRuntimeToken: dnsRuntimeToken, Mode: "rule", RuleObjectCount: uint32(catalog.RuleObjectCount()), BindingCount: uint32(catalog.Len()), Complete: true,
+		Pages: []routeAuthorityReadPageDescriptor{}}
+	return session, nil
 }
 
 // ReadRouteAuthorityCatalogPageJSON returns the exact frozen UTF-8 bytes whose
@@ -123,8 +137,8 @@ func ReadRouteAuthorityCatalogPageJSON(captureID string, offset int32) (string, 
 	if offset < 0 || !dnsPublicationTokenPattern.MatchString(captureID) {
 		return "", errors.New("invalid route authority page request")
 	}
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	session := currentRouteAuthorityRead
 	if session == nil || session.header.CaptureID != captureID || !session.currentLocked() {
 		return "", errRouteAuthorityReadStale
@@ -145,8 +159,8 @@ func ValidateRouteAuthorityCatalogReadJSON(captureID string) (string, error) {
 	if !dnsPublicationTokenPattern.MatchString(captureID) {
 		return "", errors.New("invalid route authority capture identity")
 	}
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	session := currentRouteAuthorityRead
 	if session == nil || session.header.CaptureID != captureID {
 		return "", appservice.ErrRuntimeCatalogReadUnavailable
@@ -164,6 +178,14 @@ func (s *routeAuthorityReadSession) currentLocked() bool {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
 	return state.initialized && state.configLoaded && state.tun == s.tun
+}
+
+// Join both independent identities to exactly the same TUN and publication
+// under one state read. A replacement cannot pass two separate comparisons.
+func (s *routeAuthorityReadSession) currentForOwnerLocked(owner *routeAuthorityOwner) bool {
+	return s != nil && owner != nil && owner.tun == s.tun &&
+		owner.ArtifactSHA256 == s.header.LoadedArtifactSHA256 && owner.RuntimeToken == s.header.NativeRuntimeToken &&
+		s.currentLocked()
 }
 
 func (s *routeAuthorityReadSession) buildPages() error {

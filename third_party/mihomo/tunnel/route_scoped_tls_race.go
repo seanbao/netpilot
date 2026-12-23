@@ -44,6 +44,7 @@ type scopedTLSAttempt struct {
 	dialStarted, dialFinished, helloWritten time.Time
 	firstDown                               time.Time
 	overlappedPeer                          bool
+	overlapBytes                            int
 	response                                scopedServerHello
 }
 
@@ -129,6 +130,11 @@ func writeSealedClientHello(ctx context.Context, a *scopedTLSAttempt, socket C.C
 	}
 	n, err := socket.Write([]byte(hello.wire))
 	a.helloWritten = time.Now()
+	if a.overlappedPeer && n > 0 {
+		a.overlapBytes = n
+		reviews.tcpHelloOverlapWrites.Add(1)
+		reviews.tcpHelloOverlapBytes.Add(int64(n))
+	}
 	if err != nil {
 		return err
 	}
@@ -160,7 +166,8 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 	// Keep a bounded stage and the shared six-second transaction deadline.
 	const stageBudget = RouteScopedTCPOverallBudget - RouteScopedTCPAttemptBudget
 	dialCtx, finishDial := context.WithTimeoutCause(ctx, stageBudget, errRouteScopedTCPAttemptBudget)
-	socket, err := a.actor.openTCPLeaf(dialCtx, a.metadata, a)
+	leaf := scopedTCPLeafAttempt{parent: ctx}
+	socket, err := leaf.dial(dialCtx, a.actor, a.metadata, a)
 	finishDial()
 	if err != nil {
 		return err
@@ -219,6 +226,12 @@ func (r *scopedTLSRace) start(parent context.Context, index int, peer *scopedTLS
 			!errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, C.ErrScopedExecutionRevoked) && !errors.Is(err, context.Canceled)
 		a.fatalAlert = failedExchange && errors.Is(err, errScopedTLSFatalAlert)
 		a.transportFailed = failedExchange && !a.fatalAlert && !errors.Is(err, errScopedTLSHello)
+		switch index {
+		case 0:
+			reviews.tcpHelloPrimary.record(a, err, parent.Err() != nil)
+		case 1:
+			reviews.tcpHelloStandby.record(a, err, parent.Err() != nil)
+		}
 		failed := a.transportFailed
 		hadStream := a.conn != nil
 		a.finished = true
@@ -243,6 +256,7 @@ func (r *scopedTLSRace) start(parent context.Context, index int, peer *scopedTLS
 }
 
 type scopedTLSHandoff struct {
+	primaryOnly      bool
 	conn             C.Conn
 	metadata         *C.Metadata
 	actor            *routeScopedProxy
@@ -251,26 +265,51 @@ type scopedTLSHandoff struct {
 
 // The count returned without a winner advances the serial sequence only after
 // the entire raced prefix failed and closed before any client-facing write.
-func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) (*scopedTLSHandoff, int) {
+func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) (handoff *scopedTLSHandoff, exhausted int) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	results := make(chan scopedTLSResult, len(r.actors))
 	var attempts []*scopedTLSAttempt
+	var opportunity <-chan struct{}
 	pending, failed := 0, 0
 	startNext := func(peer *scopedTLSAttempt) {
 		if len(attempts) < len(r.actors) && ctx.Err() == nil {
+			// Once the standby is starting, leave the two notification
+			// slots to other followers that still have an outstanding timer.
+			opportunity = nil
 			a := r.start(ctx, len(attempts), peer, m, hello, results)
 			attempts = append(attempts, a)
 			pending++
 		}
 	}
+	// Inspect one proposal for the already-admitted opening. The control
+	// keeps the sealed timer. Neither arm can schedule a second race.
+	delay, comparison := r.openingTimer()
+	started := time.Now()
 	startNext(nil)
+	if r.stagger == scopedTLSOpeningDelay {
+		reviews.tcpHelloOpening.Add(1)
+	}
 	var winner *scopedTLSAttempt
-	timer := time.NewTimer(r.stagger)
+	if t, ok := r.actors[0].selectionTicket.(interface{ OpeningTLSOpportunity() <-chan struct{} }); ok && isRouteScopedCoreTicket(r.actors[0].selectionTicket) {
+		opportunity = t.OpeningTLSOpportunity()
+	}
+	if comparison != nil {
+		defer func() { comparison.record(attempts, handoff, len(hello.wire), time.Since(started)) }()
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for pending > 0 && winner == nil && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+		case <-opportunity:
+			// Keep the same validated pair, one timer and the original deadline.
+			// A sibling can only bring this timer forward to the opening floor.
+			opportunity = nil
+			if elapsed := time.Since(started); len(attempts) == 1 && elapsed < r.stagger && r.stagger > scopedTLSOpeningDelay {
+				timer.Reset(scopedTLSOpeningDelay - elapsed)
+				reviews.tcpHelloFollowup.Add(1)
+			}
 		case <-timer.C:
 			if len(attempts) == 1 {
 				startNext(attempts[0])
@@ -306,6 +345,9 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		if a != winner && a.stopAndJoin() != nil {
 			cancel()
 		}
+	}
+	if len(attempts) == 1 {
+		reviews.tcpHelloStandby.idle.Add(1)
 	}
 	if winner == nil || ctx.Err() != nil {
 		winner.stopAndJoin()
@@ -344,6 +386,11 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		winner.stopAndJoin()
 		return nil, 0
 	}
+	if len(attempts) == 2 && winner == attempts[1] && receipt.Hedged() && !receipt.retry && ctx.Err() == nil {
+		if t, ok := winner.actor.selectionTicket.(interface{ NoteOpeningChallenger(string) }); ok && isRouteScopedCoreTicket(winner.actor.selectionTicket) {
+			t.NoteOpeningChallenger(receipt.WinnerIdentity())
+		}
+	}
 	conn := winner.actor.promoteTCPLeaf(winner.metadata, winner.conn, winner.dialStarted)
 	// Only the committed stream can publish timing. Losers, alerts and
 	// failed client handoffs have no promoted flow or response-start sample.
@@ -364,5 +411,23 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	}); ok {
 		observer.ObserveRouteScopedTLSHello(receipt)
 	}
-	return &scopedTLSHandoff{conn, winner.metadata, winner.actor, discarded, n}, 0
+	primaryOnly := winner == attempts[0] && (len(attempts) == 1 || attempts[1].dialStarted.IsZero())
+	return &scopedTLSHandoff{conn: conn, metadata: winner.metadata, actor: winner.actor, upload: discarded, download: n, primaryOnly: primaryOnly}, 0
+}
+
+// Called by the worker while publishing its terminal state. Keep
+// HRR, invalid hellos and alerts distinct from a measured ServerHello.
+func (r *helloAttemptTotals) record(a *scopedTLSAttempt, err error, parentCancelled bool) {
+	switch {
+	case a.dialStarted.IsZero():
+		r.idle.Add(1)
+	case err == nil && !a.response.retry:
+		r.valid.Add(1)
+	case a.transportFailed:
+		r.failed.Add(1)
+	case a.stopped || parentCancelled || errors.Is(err, context.Canceled) || errors.Is(err, C.ErrScopedExecutionRevoked):
+		r.cancelled.Add(1)
+	default:
+		r.other.Add(1)
+	}
 }

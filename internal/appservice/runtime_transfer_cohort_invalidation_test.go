@@ -70,7 +70,7 @@ func TestTransferCohortSchema26MigrationPreservesExactPayload(t *testing.T) {
 	if err := db.QueryRow("SELECT state_schema FROM core_state_meta WHERE singleton=1").Scan(&schema); err != nil {
 		t.Fatal(err)
 	}
-	if schema != coreStateSQLiteStorageSchema || !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.version != store.versionLocked() {
+	if schema != coreStateSQLiteStorageSchema || !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.version != store.versionLocked() {
 		t.Fatal("migration altered payload or lineage")
 	}
 }

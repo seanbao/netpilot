@@ -40,14 +40,17 @@ func actualTargetReview(t *testing.T, f enhancementGrantNativeFixture, within bo
 }
 
 func TestTargetSpecificityUsesOnlyUniqueExactGrantAndNeverBorrowsLowerPermission(t *testing.T) {
-	for _, rule := range []bool{false, true} {
-		t.Run(map[bool]string{false: "target-over-group", true: "target-over-rule"}[rule], func(t *testing.T) {
+	for _, lower := range []string{"group", "rule", "rule-and-group"} {
+		t.Run("target-over-"+lower, func(t *testing.T) {
 			drainScopedTCPQueueForTest()
 			f, socks, planning := scopedSocketFixture(t)
 			socks.mu.Lock()
 			socks.allowedTCP = map[string]bool{"other.example:80": true}
 			socks.mu.Unlock()
-			_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, rule, true), 48201)
+			if lower == "rule-and-group" {
+				scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 48203)
+			}
+			lowerOwner := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, lower != "group", true), 48201)
 			first, learner := scopedMigrationRefresh(t, f, planning, nil)
 			if body, _, err := scopedTCPExchange(t, "scope.example"); err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) {
 				t.Fatal("lower real grant positive", err)
@@ -85,7 +88,8 @@ func TestTargetSpecificityUsesOnlyUniqueExactGrantAndNeverBorrowsLowerPermission
 				t.Fatal("duplicate exactTARGET owner merged permissions")
 			}
 			installedScopedEnhancements.Store(actualSet)
-			if body, _, err := scopedTCPExchange(t, "other.example"); err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != before+2 {
+			if body, m, err := scopedTCPExchange(t, "other.example"); err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) ||
+				socks.tcpConnects.Load() != before+2 || m.RouteGrantSHA256 != lowerOwner.Binding().RecordSHA256 {
 				t.Fatal("different endpoint lost independent lower grant", err)
 			}
 			_ = DrainScopedEnhancementTCPOutcomes(64)
@@ -276,7 +280,7 @@ func TestTargetObservedCaptureReadIsStableDetachedAndCannotUseLiteralReference(t
 		t.Fatal(err)
 	}
 	privateRequest := appservice.RuntimeEnhancementTargetCaptureRequest{CatalogCaptureID: first.CatalogCaptureID,
-		EnhancementCaptureID: privateState.session.header.CaptureID, Publication: first.Publication,
+		EnhancementCaptureID: privateState.session.Load().header.CaptureID, Publication: first.Publication,
 		ObservationReference: first.ObservationReference, Target: first.Target.Identity}
 	privateCapture, err := private.TargetCaptureRead(t.Context(), privateRequest)
 	if err != nil || privateCapture.ValidUntilUnixMS > first.ValidUntilUnixMS || privateCapture.ValidUntilUnixMS > observed.deadline.UnixMilli() ||
@@ -306,5 +310,31 @@ func TestTargetObservedCaptureReadIsStableDetachedAndCannotUseLiteralReference(t
 	operations.Unlock()
 	if !unchanged || private.TargetCaptureValidate(t.Context(), privateCapture) == nil {
 		t.Fatal("expired original observation was revived by a fresh review")
+	}
+}
+
+func TestTargetReadDuringExecutionKeepsExactSource(t *testing.T) {
+	f, _, _ := scopedSocketFixture(t)
+	_, _, _ = scopedTCPExchange(t, "scope.example")
+	reader := scopedMigrationReader()
+	cat, err := reader.ReadRuntimeRouteCatalog(t.Context())
+	if err != nil || cat.Publication.OwnerEpoch != f.catalog.Catalog.Source.OwnerEpoch {
+		t.Fatal("catalog", err)
+	}
+	parent, err := reader.(appservice.RuntimeEnhancementCaptureReader).ReadRuntimeEnhancementCapture(t.Context(), cat.CaptureID, cat.Publication)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operations.RLock()
+	defer operations.RUnlock()
+	req := appservice.RuntimeEnhancementTargetChoicesCaptureRequest{CatalogCaptureID: cat.CaptureID, EnhancementCaptureID: parent.CaptureID, Publication: cat.Publication}
+	choices, err := ReadRuntimeEnhancementTargetChoices(t.Context(), req)
+	if err != nil || len(choices) == 0 {
+		t.Fatal("target choices excluded by an active reader", err)
+	}
+	first := choices[0]
+	capture, err := ReadRuntimeEnhancementTargetCapture(t.Context(), appservice.RuntimeEnhancementTargetCaptureRequest{CatalogCaptureID: first.CatalogCaptureID, EnhancementCaptureID: first.EnhancementCaptureID, Publication: first.Publication, ObservationReference: first.ObservationReference, Target: first.Target.Identity})
+	if err != nil || capture.IssuedAtUnixMS != first.IssuedAtUnixMS || capture.ValidUntilUnixMS != first.ValidUntilUnixMS || ValidateRuntimeEnhancementTargetCapture(t.Context(), capture) != nil {
+		t.Fatal("lost or renewed the exact stored capture", err)
 	}
 }

@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/diagnostic_findings.dart';
+
+import 'support/tunnel_status_fixtures.dart' show networkStartFailureFixture;
 
 void main() {
   const strings = AppStrings(AppLanguage.zh);
@@ -437,6 +440,69 @@ void main() {
       findings.where((item) => item.key == 'candidate_paths_missing'),
       isEmpty,
     );
+  });
+
+  group('Android start network diagnostics', () {
+    List<DiagnosticFinding> report(TunnelStatusView status,
+            [AppStrings t = strings]) =>
+        diagnosticFindings(
+          t: t,
+          profile: profile(),
+          runtimeConfig: runtimeConfig(),
+          smartRouting: true,
+          compileWarningCount: 0,
+          tunnelStatus: status,
+          hostDiagnostics: null,
+          notificationPermission: null,
+          pathProbeResult: null,
+        );
+
+    test('gives one failure and no export or import detour', () {
+      final rows = report(networkStartFailureFixture());
+      final issue =
+          rows.singleWhere((r) => r.severity == DiagnosticSeverity.error);
+      expect(issue.key, 'runtime_start_network_timeout');
+      expect(issue.title, '等待网络超时');
+      expect(issue.detail, 'Android 当时未能确认网络可用。');
+      expect(issue.action, contains('Wi-Fi'));
+      expect(issue.intent, isNull);
+      expect(rows.any((r) => r.key == 'runtime_apply_failed'), isFalse);
+      expect(rows.any((r) => r.action.contains('导入配置')), isFalse);
+      expect(
+          rows.any((r) => r.detail.contains('private host detail')), isFalse);
+      expect(diagnosticState(networkStartFailureFixture(), null), 'stopped');
+    });
+
+    test('uses the specific cause without sending users back here', () {
+      final dns = finding(
+          report(networkStartFailureFixture(reason: 'DNS_MISSING'),
+              const AppStrings(AppLanguage.en)),
+          'runtime_start_network_timeout');
+      expect(dns.detail, contains('DNS'));
+      expect(dns.action, contains('retry'));
+      final unavailable = finding(
+          report(networkStartFailureFixture(reason: 'CALLBACK_UNAVAILABLE')),
+          'runtime_start_network_timeout');
+      expect(unavailable.action, isNot(contains('查看系统诊断')));
+      expect(unavailable.action, contains('重试'));
+    });
+
+    test('other failures and desktop keep the original diagnosis', () {
+      for (final rows in [
+        report(networkStartFailureFixture(mismatched: true)),
+        report(networkStartFailureFixture(recovery: true)),
+        report(networkStartFailureFixture(reason: 'ARBITRARY')),
+        report(
+            networkStartFailureFixture(),
+            const AppStrings(AppLanguage.zh,
+                desktopPlatform: TargetPlatform.windows)),
+      ]) {
+        expect(
+            rows.any((r) => r.key == 'runtime_start_network_timeout'), isFalse);
+        expect(finding(rows, 'runtime_apply_failed').intent,
+            DiagnosticIntent.exportLog);
+      }
+    });
   });
 
   test('reports pending and failed runtime apply outcomes', () {

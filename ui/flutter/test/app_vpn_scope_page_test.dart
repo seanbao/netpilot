@@ -98,6 +98,7 @@ Widget _app(_Client client,
     Future<void> Function({required bool includeInventory})?
         clearInstalledAppCaches,
     Future<bool?> Function()? readLockdownEnabled,
+    Widget Function(String revision, Widget saved)? savedActionBuilder,
     Future<void> Function(RuntimeMutationCommit)? onSaved}) {
   Widget scopePage() => AppVpnScopePage(
       client: client,
@@ -107,6 +108,7 @@ Widget _app(_Client client,
       clearInstalledAppCaches: clearInstalledAppCaches,
       readLockdownEnabled: readLockdownEnabled,
       onSaved: onSaved,
+      savedActionBuilder: savedActionBuilder,
       connectionControlsBuilder: controller == null
           ? null
           : (context, {required localOperationInProgress, required compact}) =>
@@ -151,12 +153,15 @@ void main() {
     await tester.pumpWidget(_app(client));
     await tester.pumpAndSettle();
     expect(client.inventoryReads, 0);
+    final dependencyTip = find.textContaining('App says it’s offline?');
+    expect(dependencyTip, findsNothing);
     for (final mode in ['include', 'all', 'exclude']) {
       final tile = find.byKey(ValueKey('app-scope-mode-$mode'));
       await _reveal(tester, tile);
       await tester.tap(tile);
       await tester.pumpAndSettle();
       expect(client.inventoryReads, 1);
+      expect(dependencyTip, mode == 'all' ? findsNothing : findsOneWidget);
     }
   });
 
@@ -1006,6 +1011,47 @@ void main() {
       expect(client.scope.packages, ['org.missing.app']);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final connected in [false, true]) {
+    testWidgets(
+        'review requires an explicit action after the scope commit, connected=$connected',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = _Client()..failUpdate = false;
+      var reviews = 0;
+      await tester.pumpWidget(_app(client, language: AppLanguage.zh,
+          savedActionBuilder: (revision, saved) {
+        expect(revision, 'revision-b');
+        return AppScopeReviewAction(
+            connected: connected, onPressed: () => reviews++);
+      }));
+      await tester.pumpAndSettle();
+      final item = find.byKey(const ValueKey('app-scope-org.browser.app'));
+      await _reveal(tester, item);
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-save')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('选路授权会暂停'), findsOneWidget);
+      final action = find.byKey(const Key('app-scope-review'));
+      expect(action, findsNothing);
+      expect(client.calls, isEmpty);
+      await tester.tap(find.byKey(const Key('app-scope-confirm')));
+      await tester.pumpAndSettle();
+      expect(action, findsOneWidget);
+      expect(reviews, 0);
+      expect(tester.widget<FilledButton>(action).onPressed != null, connected);
+      if (connected) await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(reviews, connected ? 1 : 0);
+      expect(client.calls, hasLength(1));
+      expect(tester.takeException(), isNull);
     });
   }
 

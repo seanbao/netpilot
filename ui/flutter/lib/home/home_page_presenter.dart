@@ -483,6 +483,8 @@ class HomePagePresenter {
             localOperationInProgress: localOperationInProgress,
             compact: compact);
 
+    late final Widget Function(String revision, Widget saved)? savedScopeAction;
+
     void openAppScope(
         {String? initialSearchQuery, String? initialHighlightPackage}) {
       final client = controller.dailyUseClient;
@@ -512,6 +514,7 @@ class HomePagePresenter {
           readLockdownEnabled:
               controller.androidInspections?.readVpnLockdownEnabled,
           onSaved: controller.synchronizeProfileMaintenanceCommit,
+          savedActionBuilder: savedScopeAction,
           connectionControlsBuilder: targetConnectionControls,
         ),
       ));
@@ -631,6 +634,45 @@ class HomePagePresenter {
               )));
     }
 
+    final scopeGrants = controller.enhancementGrants;
+    savedScopeAction =
+        profile == null || scopeGrants == null || targetOperations == null
+            ? null
+            : (revision, saved) => RoutingGrantReader(
+                client: scopeGrants,
+                profileId: profile.id,
+                configurationRevision: revision,
+                child: ListenableBuilder(
+                  listenable: controller.presentationChanges,
+                  builder: (context, _) {
+                    final latest = controller.state;
+                    final status = RoutingGrantStatus.maybeOf(context);
+                    if (status == null ||
+                        status.reviewCount == 0 ||
+                        latest.workspace.profile?.id != profile.id ||
+                        latest.workspace.profile?.contentSha256 !=
+                            profile.contentSha256 ||
+                        latest.workspace.runtimeConfig?.configurationRevision !=
+                            revision) {
+                      return saved;
+                    }
+                    final tunnel = latest.tunnelStatus.lifecycle;
+                    final canReview =
+                        tunnel.state == TunnelLifecycleStateView.running &&
+                            tunnel.profileId == profile.id &&
+                            !latest.tunnelStatusUnconfirmed;
+                    return AppScopeReviewAction(
+                      connected: canReview,
+                      onPressed: !canReview ||
+                              latest.operation.busy ||
+                              latest.tunnelMutationBlocked ||
+                              latest.profileEditor.hasUnsavedChanges
+                          ? null
+                          : () => openEnhancementGrants(
+                              ordinary: !status.needsFullReview),
+                    );
+                  },
+                ));
     final openTargetPermission = profile == null ||
             controller.enhancementGrants == null ||
             targetOperations == null
@@ -892,6 +934,8 @@ class HomePagePresenter {
                 dialogs.confirmBuiltInPolicySelection(policy));
 
     if (route == HomeRoute.home) {
+      final introduceProfile =
+          profile != null && controller.showsProfileIntroduction(profile);
       // Match the onboarding actions after the guide has been dismissed.
       // Only the policy screen can resume a paused routing preference.
       Future<void> openHomeRouting({bool requireLiveScope = false}) async {
@@ -899,12 +943,17 @@ class HomePagePresenter {
           if (!requireLiveScope || currentLiveScope()) openSmartRouting();
           return;
         }
+        final full =
+            RoutingGrantStatus.maybeOf(context)?.needsFullReview ?? false;
         await openEnhancementGrants(
-            ordinary: true, requireLiveScope: requireLiveScope);
+            ordinary: !full,
+            requireLiveScope: requireLiveScope,
+            onOrdinarySetupFinished:
+                requireLiveScope && !full && introduceProfile
+                    ? () => controller.dismissProfileIntroduction(profile)
+                    : null);
       }
 
-      final introduceProfile =
-          profile != null && controller.showsProfileIntroduction(profile);
       final canGuideRouting = profile != null &&
           controller.enhancementGrants != null &&
           targetOperations != null;
@@ -1620,6 +1669,26 @@ class HomePagePresenter {
             client: client,
             profileId: profile.id,
             configurationRevision: liveRevision ?? '',
+            onActiveRead: route == HomeRoute.advancedPolicy &&
+                    routingConnected &&
+                    !routingPaused
+                ? () {
+                    if (!controller.isActive) return;
+                    final current = controller.state;
+                    if (current.lifecycleState != 'resumed' ||
+                        current.operation.busy ||
+                        current.route != HomeRoute.advancedPolicy ||
+                        current.workspace.profile?.id != profile.id ||
+                        current.workspace.runtimeConfig
+                                ?.configurationRevision !=
+                            liveRevision) {
+                      return;
+                    }
+                    // Coalesce with resume and lifecycle reads. Never supersede a
+                    // pending command or force another host read behind one.
+                    unawaited(controller.syncTunnelStatus());
+                  }
+                : null,
             child: advancedChild)
         : advancedChild;
     if (!route.isSecondary) return child;

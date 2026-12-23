@@ -1,164 +1,90 @@
-# NetPilot embedded Mihomo fork
+# NetPilot Embedded Mihomo Fork (`third_party/mihomo`)
 
-`third_party/mihomo` 是 Android 生产数据面的源码依赖，不是示例、构建产物或可选开发工具。
-根模块通过 `replace github.com/metacubex/mihomo => ./third_party/mihomo` 使用它，Go Mobile AAR
-直接编译 `mobile/mihomo` 与该模块。桌面守护进程也链接此 fork。
+`third_party/mihomo` 是 NetPilot Android 与桌面端生产数据面的直接源码依赖（由根 `go.mod` 通过 `replace github.com/metacubex/mihomo => ./third_party/mihomo` 本地链接，并非示例或可选开发工具）。本文汇总在锁定上游基线之上维护的所有 NetPilot 最小化数据面扩展边界。
+
+---
 
 ## Upstream identity
 
-- Module: `github.com/metacubex/mihomo`
-- Version: `v1.19.28`
-- Commit: `cbd11db1e13a75d8e680e0fe7742c95be4cba2be`
-- Module sum: `h1:hRiy/RKZsfXJtj0JnULnMJ1sAvqW9SkUREzjU2JFamU=`
-- License: GPL-3.0; full upstream text is retained in `LICENSE`
+- **Module**: `github.com/metacubex/mihomo`
+- **Version**: `v1.19.28`
+- **Commit**: `cbd11db1e13a75d8e680e0fe7742c95be4cba2be`
+- **Module sum**: `h1:hRiy/RKZsfXJtj0JnULnMJ1sAvqW9SkUREzjU2JFamU=`
+- **License**: `GPL-3.0`（上游许可证全文完整保留于 `third_party/mihomo/LICENSE`）
+
+---
 
 ## NetPilot extension boundaries
 
 ### RoutePlan data-plane seam
 
-`constant/metadata.go`、`tunnel/tunnel.go`、`tunnel/route_resolution.go` 和
-`tunnel/route_dial.go` 在 Mihomo 完成真实规则匹配后、发送业务数据前消费 NetPilot
-RoutePlanSnapshot。TCP 只在发送业务数据前尝试有限的获准候选。普通 UDP 沿用一个关联。
+在 Mihomo 完成原生规则匹配之后、正式发出应用层业务字节之前，`constant/metadata.go`、`tunnel/tunnel.go`、`tunnel/route_resolution.go` 与 `tunnel/route_dial.go` 消费由 Go Core 下发的不可变 `RoutePlanSnapshot`：
 
-截至 2026-12-07，`route_scoped_tls_hello.go` 和 `route_scoped_tls_race.go` 可在严格校验首个 TLS ClientHello 后，在业务数据前进行有界竞速，只向胜出路径交付后续数据。`route_scoped_packet_fallback.go` 针对获准的 QUIC Initial 顺序重试，最多暂存 4 个 Initial 数据报、合计 8 KiB。遇到 0-RTT（包括与 Initial 合并发送的报文）立即停用重试。重试前先关闭旧套接字，再通过替代路径发送暂存的 Initial。
+- **有界建连交接与无损快照续期**：获准选路的 TCP 建连由 `BeginRouteScopedTCPHandoff` 统一标记（覆盖并行握手竞速与顺序回退，进入转发前或失败时立即释放）。后台快照续期可在原有效期内短暂等待在途交接，而撤权、换网及每次拨号前后的权限核验始终即时生效。
+- **备用组直接成员展开**：当 `MATCH,DIRECT` 显式授权单个备用策略组时，`route_scoped_execution.go` 核对备用组身份、成员集合与权限后按直接成员生成可执行代理候选（嵌套组沿用自身当前选择，不改动原组默认选中项，也不放大单连接并发或回退次数上限）。
+- **冷启动 TLS 握手竞速**：`route_scoped_tls_hello.go` 与 `route_scoped_tls_race.go` 在严格校验完整首个 TLS `ClientHello`（支持经长度与版本核验的 ALPS、`record_size_limit`、`delegated_credential`；遇到 `early_data`、ECH 或不支持扩展时退回单路串行，并优先统计 `early_data`、其次隐私扩展）后允许主备双路竞速，仅胜出连接交付业务流。支持 `DIRECT`、HTTP CONNECT、SOCKS5、Shadowsocks（原生 / `simple-obfs`）、SSR、独立 TCP 流上的 Trojan / VMess / VLESS（含 Vision / REALITY）及独立 QUIC 流上的标准 Hysteria2（TFO、smux、AnyTLS、TUIC 与 Hysteria2 Realm 保持串行）。若双路套接字真实重叠且晚拨号的第二路先收到有效 `ServerHello`、首路尚未回包，回执附带实际启动间隔供 Core 识别失真旧耗时（取消另一路保持中性不记失败）。
+- **首批请求协同**。仅在 Core 已签发本次作用域内的双路握手资格时，`route_scoped_tcp_sequence.go` 接受 10 毫秒首轮间隔，常规比较仍保留 50 毫秒下限。备选先完成有效握手并交给客户端后，`route_scoped_tls_race.go` 可提前触发同一批中至多两个已有的等待计时器。此信号不增加并发名额，不携带新授权或路径分数。
+- **新子域等待时间对照**。在上述已授权的 10 毫秒首轮中，`route_scoped_tls_comparison.go` 仅接受原 Core 票据的建议。试用组的首次计时器可缩短至 4 毫秒，每个进程每 60 秒最多 8 次。保持原分支、并发上限、截止时间和业务单次交付。工作协程退出后按组累计握手开销与交接结果，未拨号、请求取消和无法比较的情况均不能提供落败线路的时延。
+- **选路观测**。受授权约束的 TCP 直连在检查最终目的地址时，分别统计回环和其他受限地址。只记校验次数，不保存地址，不改变拒绝结果和普通原配置路径。`route_selection_counts.go` 对主路和备选的未启动、取消、有效、失败和其他结果分别计数，同时记录额外握手写入次数和字节数。`route_observation_source.go` 与 `route_selection_diagnostic.go` 保留 `interaction_history_preferred` 决策依据。实际出口仍以本次承载连接为准。
+- **VLESS 错误链保留**：`adapter/outbound/vless.go` 通过 Go 错误包装完整保留底层拨号与流建立的取消、超时及网络错误类型，确保已取消的竞速副本不会被误计为节点失败。
+- **QUIC 进展信号**。已收到首包且没有回退的授权会话，在一次短首部数据报完成发送后，若同一对端又发来完整的短首部数据报，则设置单向布尔标记。只向学习层提供这一标记的只读视图，不持有会话或报文。该判断不改变已有数据报的转发、回退和记账。
+- **受限 QUIC `Initial` 顺序回退**：`route_scoped_packet_fallback.go` 仅针对确认以 `ClientHello` 起始且不含 `0-RTT` 的 QUIC v1/v2 `Initial` 握手提供顺序回退（最多暂存 **4 个** `Initial` 数据报、合计 **8 KiB**，先关闭旧套接字再通过替补路径重发；选路阶段仅传递已验证类型而不缓存报文）。
+- **同一 Fake-IP 下的不同解析结果**。仅在原入口尚无固定 IP、原生映射持续有效、尚未收到答复时，允许备用线路按原域名和端口分别解析。发包和收包都按真实对端核验，应用保留同一个映射。覆盖两个回退方向、映射撤回、非公网目标、错误来源和真实 HTTP/3 请求。
 
-TCP 竞速支持 DIRECT、HTTP CONNECT、SOCKS5、Shadowsocks（原生或 simple-obfs）、ShadowsocksR，以及独立 TCP 流上的 Trojan、VMess 和 VLESS（含 Vision/REALITY）。标准 Hysteria2 使用独立 QUIC 流。竞速取消只中断该流的 I/O，等读写退出并关闭流后才交付胜出的 ServerHello。真实的建连或握手等待超时按目标和候选记账，取消尚在等待的副本保持中性。
+### 单独授权的后台比较
 
-TFO、自定义拨号链、WebSocket early data、未验证的封装及 smux 使用串行路径。当前 AnyTLS 的控制帧写入使用共享会话期限，TUIC 的错误清理可能关闭共享 QUIC 会话，Hysteria2 Realm 另有会合拨号流程。ClientHello 可携带经过长度与版本校验的 ALPS、record_size_limit 和 delegated_credential。ECH 隐藏内部 ClientHello，携带 ECH 或 early_data 的连接保持串行。
+`tunnel/route_scoped_background.go` 只接受原始已关闭流、同一规则匹配的原生候选和移动端的一次性授权。原流的完整 ClientHello 只提供明文 SNI 与 DNS 名称一致的标志。对于 Fake-IP，`dns/background_verification.go` 在原映射有效期间允许一次直连 DoH 查询，不写入常规 DNS 缓存。两路固定到同一已核验公网 IP，分别通过受限适配器和系统证书校验完成 TLS 握手。不导出套接字，不传入应用内容，不复用竞速报文，不产生普通流量回执。架构测试单独约束这个握手客户端、收发上限、调用位置和唯一写入口。
+
+### AnyTLS 会话回收
+
+`transport/anytls/session` 以原子操作发布流的首次关闭原因。对端关闭与本机读写并发时，只回收一次。发送新流请求前先登记回调，发送关闭帧后才把会话放回空闲池。客户端停止后丢弃迟到的连接。以上变动不改变协议格式或握手竞速权限。
 
 ### Provider lifecycle and atomic apply
 
-`adapter/provider/`、`component/resource/`、`hub/executor/`、`hub/hub.go` 和
-`hub/route/configs.go` 在发布新 engine/controller 状态前完成 provider 初始化，并在退休时等待
-fetch 与 health-check producer 结束。
+`adapter/provider/`、`component/resource/`、`hub/executor/`、`hub/hub.go` 与 `hub/route/configs.go` 确保运行状态原子切换与资源安全生命周期：
 
-截至 2026-12-07，provider 和资源更新先写入候选文件，在发布前校验地理数据、MMDB 和编译规则提供者，失败时保留已发布资源。原生规则与组检查提供实际匹配位置、成员及作用范围，供固定路径、临时选路和持久修复使用。主规则与子规则合计最多 **8,192 条用户规则**。原生目录最多 **9,216 项**，含最多 **1,024 项编译生成条目**。
+- 在发布新引擎/控制器状态前完成全部 Provider 初始化，并在旧实例退役时等待后台拉取与健康检查协程干净退出；策略组与 `URLTest` 缓存命中支持并发读取。
+- GeoData、MMDB 与规则集更新统一先写入候选临时文件并完成完整性校验后再原子替换，失败时完整保留线上已生效资源。
+- 原生规则与策略组检查器向上层暴露精确匹配序号、成员集合与语义摘要，支撑单目标固定、临时换线与持久修复；用户主/子规则合计上限 **8,192 条**，原生目录上限 **9,216 项**（含最多 **1,024 项**编译生成条目）。
+- **Selector 默认项与选路授权解耦**：手动切换 `select` 组默认成员仅更新新连接的基线出口并使旧执行句柄失效；当应用内切换前后的原生代次可连续核验时，Core 可在同一会话内平滑复核既有选路授权。受限局域网混合监听器（LAN mixed listener）仅在用户显式开启共享并通过网卡接口与来源校验时放行连接。
 
-### DNS filter defaults
+### DNS 与启动资源的 HTTPS 握手
 
-`config/config.go` 默认不按地区筛选备用 DNS 答案，也不预置 Fake-IP 例外域名。配置了 `dns.fallback` 时，只有明确启用 GeoIP 或填写非空 `geoip-code` 才按地区过滤。单独启用 GeoIP 时沿用上游的 `CN`，显式关闭 GeoIP 时忽略地区代码。配置中的域名、CIDR、GeoSite 和 Fake-IP 过滤规则仍按原逻辑生效。
+`component/proxydialer/https_recovery.go` 只对明确配置自动 `fallback` 组的 HTTPS 解析和候选配置的远程资源下载生效。允许选择组当前指向该备用组。HTTP 请求交给连接前，首路建连或 TLS 握手超时，可在原有截止时间内重试一次。备用组重新核验成员、顺序和手动固定状态。优先使用健康检查通过的成员。如果整组都没通过检查，沿用原顺序的首个节点，实际握手超时后允许试用第二个节点。只有一个成员通过时沿用该成员。两次都限定为普通代理节点。保持原有信任配置和服务器名称，下层网络变化、证书错误或父请求取消时停止重试。普通应用请求、明文 DNS、HTTP/3 解析和手动指定的单节点不走这条逻辑。
+
+多个连接可以等待同一次 DNS 解析。只有缓存未命中的首个等待者会提供一个时间提示，供明确指定自动备用组的 DoH 使用。全组健康检查失败且等待时间在 1.5 到 4.5 秒之间时，首个节点最多使用剩余等待时间的三分之一，给备用握手和后续建连留出时间。共享解析本身保留独立时限，一个等待者退出不会取消其他人的查询。后台刷新和启动资源不使用这个提示。
 
 ### Android DNS publication
 
-`dns/patch_android.go` 与 `dns/system_resolver_store.go` 使用带锁不可变快照同步 Android system DNS，
-避免网络回调与解析线程并发访问可变切片。
+`config/config.go`、`dns/patch_android.go`、`dns/system_resolver_store.go`、`dns/transport_cache.go` 与 Fake-IP 地址池针对移动与多网络切换做了确定性加固：
 
-截至 2026-12-07，Android 在 UDP 入口保存连接归属，并以网络或会话代次隔离旧回调和 NAT 关联。网络变化时分离旧 DNS 传输，发布新 resolver 状态并记录 DNS 观察与恢复。fake-IP 映射按实际目标固定，嗅探得到的域名不能替换原始 NAT 身份。`WithAllowIPv6Literal` 允许调用方显式启用 IPv6 字面地址拨号。桌面 DNS 报告记录系统提供的解析信息。
+- **中性 DNS 过滤默认值**：`config/config.go` 默认不预置地区过滤或 Fake-IP 例外名单；配置 `dns.fallback` 时仅在显式开启 GeoIP 或指定非空 `geoip-code` 时启用地区过滤。
+- **不可变系统 DNS 快照与物理换网隔离**：使用带锁不可变快照同步 Android 系统 DNS。Android 物理网络撤销时先阻断新套接字绑定旧网络，再按代次隔离旧回调、NAT 映射与连接清理（单纯设备唤醒不推进网络代次）。`dns/transport_cache.go` 让同上游 DoH / DoQ 共享建连，旧代次迟到失败不会误删新连接；`adapter/outbound/hysteria2.go` 与 `TrustTunnel` 连接池在换网时按代次独立重建与回收；内嵌 `sing-tun` TCP 映射严格绑定套接字真实生命周期（详见 [`third_party/sing-tun/NETPILOT_PATCH.md`](third_party/sing-tun/NETPILOT_PATCH.md)）。
+- **并发安全的持久化 Fake-IP 池**：根域名与非 `IN` 类查询直接交回常规 DNS；持久化 Fake-IP 在单次 `bbolt` 事务内原子写入双向映射与游标（分开命名空间防止单标签主机名碰撞）；新 UDP 关联在匹配规则前临时持有同代映射引用，在用地址支持并发共享引用（跨代上限 **1,024**），未采纳或发包前终止立即释放；Fake-IP 映射按原始目标固定，不被后续流量嗅探域名篡改。
+- **固定 IP 目标验证支持**：`constant/metadata.go` 的 `WithFixedDialAddress` 允许手动「检查访问」将实际拨号地址替换为经校验的公网 IP，同时在私有字段保留原域名以维持负载均衡哈希一致性与 TLS SNI 身份校验，不产生额外选路权限或学习样本。
 
 ### Runtime observation
 
-`tunnel/statistic/manager.go` 为 Go Mobile 观察者短暂保留已关闭连接，并在 runtime 结束时清空；普通
-Mihomo controller 仍只展示活动连接。
+数据面在不拷贝载荷内容、不在转发热路径加锁或起定时器的前提下，向 Core 提供有界、可核验的双向观测事实：
 
-`tunnel/statistic/transfer.go` 从已有原子计数器生成每连接最多8个收发字节时间窗口，
-普通快照读取不消费记录，关闭时冻结终态，时钟或计数器异常时停用该连接的传输采样。
-采样仅发生在快照读取，数据复制路径不增加计时器、锁或额外读写。窗口描述加密流/报文字节进展，
-不代表下载有效内容、应用完成、路径优劣或QUIC成功；这些判断由后续Core证据与对照承担。
-
-`tunnel/route_attempt_observation.go` 仅在 TCP 胜出或已观测的 UDP 关联创建后，把该次尝试 ID
-和开始拨号时的 owner 绑定到选中连接元数据。重试、竞速失败者、取消、缺失观测身份及普通
-未观测 UDP 不产生此绑定；连接快照携带绑定与字节窗口供上层关联。该关联不是选路权限，
-Core 仍须独立接纳对应的终态事件并校验目标、实际出口、网络范围与配置来源。
-
-`tunnel/route_selection_diagnostic.go` 使用默认关闭的有界观察者记录已执行的试探准备、拨号门禁和
-握手前后检查结果。事件只保留固定阶段码及原检查的结果，不重新调用权限检查、预留额度或时钟，
-不改变检查顺序、连接预算、出口和释放行为。未采样的时钟保留为未知；mobile 的采集器只为精确
-事件、原生来源、owner、规则及 TCP 端口匹配的记录保留这类事实，仍受 60 秒、128 行和 64 KiB 上限约束。
-缺失、丢弃或未知记录不能证明某个阶段没有发生，准备成功也不表示连接、完整下载或学习已经成功。
-
-截至 2026-12-07 的运行控制和观察修改：
-
-- `TrustTunnel` 的 `PoolClient.ResetConnections` 重置池内连接。网络或会话切换时退役旧活动跟踪器。关闭一条或全部连接须匹配会话，WebSocket 观察结束时释放相关资源。
-- 连接监控提供增量和每节点累计流量。传输窗口与速度证据绑定实际节点、目标和产生样本的网络，供下一次合格连接比较。嗅探结果和 UDP 的 NAT 身份参与归属核对。
-- 活动 selector 暴露当前组和成员选择，独立延迟探测与用户选择分开。受限的 LAN mixed listener 只在显式开启共享并通过接口与客户端检查时接受 HTTP/SOCKS5 连接。
-
-### Selector defaults and routing consent
-
-手选 `select` 成员只改变新连接的默认出口。授权校验仍绑定 YAML 默认值、组类型、成员及顺序、
-依赖与权限方向。手选或重置后，旧执行句柄立即失效。仅在应用内切换前后的原生版本可以连续验证时，
-Core 才可在同一会话重新核对原授权。历史路径证据另行绑定实际选择及嵌套选择。
-`url-test` 和 `fallback` 的手动覆盖会改变自动策略，仍参与授权校验。
-
-### Scoped validation occurrence budget
-
-Scoped 同步选路校验的单次硬上限统一为 50 毫秒，selector 与 apply 共用 Native 原始发生期；
-内部检查只能继承剩余期限，不能在返回或重试时续期。此调整为真实设备上 20.832/26.182 毫秒的
-已观察选路过程保留有限余量，代价是失效检查最坏等待上限增加 25 毫秒；不把耗时归因于未证实的
-CPU 或锁，也不改变来源、权限、取消、租约、连接额度及业务请求期限。已建立传输与终端归属不受
-这个同步校验子期的取消影响；新的来源或权限失效仍必须拒绝。
-
-### Ordinary UDP association observations
-
-`tunnel/route_packet_observation.go` 在普通 UDP 关联的真实收发位置观察一次有界的双向交换。
-`route_temporary_packet.go` 将关联创建与收到响应分开；临时/持久指令仍使用各自的关联使用回执。
-发送必须完整成功、回包实际 IP/端口必须匹配，且原始目标未混用。使用源地址关联的另一个目标、不同
-实际目的地址、兼容回包地址或无响应不会成为第一个域名成功/失败的证据。匹配在 DNAT 前完成，不保留
-报文，不探测、不复制、不重放，也不改变已有会话出口。观察不持锁跨越 socket I/O；每个关联至多一次
-成功，受最初计划和 DNS 期限约束。关闭时若匹配回包已经收到、原发送尚未返回，只等待该次发送的
-原始结果再确定观察终态；真实 socket 仍立即关闭，后来的目标或回包不能替换已冻结的事实。
-完整发送成功才保留双向证据，发送失败、不完整、来源混用或过期仍只保留关闭的诊断事实。
-
-Core 将匹配回复消费为 UDP 的双向数据层证据，而不是 TCP 建连、QUIC 握手或应用请求成功。
-相邻测试包含真实 IPv4/IPv6 socket、共享 peer 负对照和通过实际 native 入口/Direct 适配器的关联保持；
-它们不代表 Android TUN 或完整 QUIC 业务已验收。
-
-### Scoped UDP setup diagnostics
-
-`tunnel/route_scoped_packet.go` 在 DEBUG 模式下以固定阶段、候选序号和 typed 错误类别记录
-原关联建连失败，不输出原始错误文本、目标或节点。容量16的队列和至多一个懒启动日志 worker
-将慢订阅者与数据面清理隔离；队列满时丢弃诊断，不等待日志发送，也不改变尝试预算或授权。
-这些日志可能缺失，只用于排障，不代表 adapter 已执行、业务成功、学习证据或失败根因已确定。
-
-### Transfer path freshness
-
-`constant/transfer_trial.go` 与 `tunnel/route_transfer_trial.go` 为发送业务数据前的有限试用提供
-失败退休回调。候选建连报错、返回空连接或耗尽自己的建连预算时，原生 owner 登记表停止该轮后续
-额度；同一运行实例内的计划重发和 owner 重绑不恢复额度。已有连接及关闭所有权保持不变，原始
-调用方取消不触发退休。该限制不新增后台探测，不将拨号结果解释为完整下载结果，也不证明跨运行
-实例冷却或业务数据发送后的恢复。
-
-`constant/transfer_path.go` 与 `adapter.Proxy.DialContext` 核对真实的组到节点拨号链。
-Core 在目标计划中下发已观测链的限制；native 可以撤销旧比较，不能自行扩大候选权限或计算排名。
-普通 Unwrap 检查覆盖比较双方，实际拨号检查避免自动组在检查之后换成员而沿用旧证据。
-控制撤销不计为网络失败、不触发组健康惩罚；tunnel 在业务数据写入前最多刷新一次已匹配规则的选择，
-取消原有建连竞速。既有连接不迁移，请求不重放。失效记录由 mobile 的有界原生登记表保存，
-跨快照发布保持失效，并经同进程可信 reader 进入 Core；结构化规则/提供者版本不因自动换组成员改变。
+- **50 ms 同步预算与 256 原子槽位回收**：Scoped 同步选路与应用共享 **50 ms** 硬上限（每次来源锁等待上限 **25 ms**），内部调用仅继承剩余期限绝不续期。未采纳凭据按对象身份原子释放；槽位满额时，已完成交接仅待补登记的 TCP 连接可安全让出选路名额，而仍在拨号、竞速或 QUIC 回退中的连接始终保留名额；在启动出口前明确放弃的票据可归还当次 QUIC 比较额度。
+- **无锁分阶段字节窗口与短时快下载标记**：`tunnel/statistic/manager.go` 为移动端观察者短暂保留已关闭连接终态（容量满时每 **4 ms** 合并高频小读写，关闭回执同时受单调时钟与墙钟截止时间约束）；`tunnel/statistic/transfer.go` 基于原子计数器在快照读取时采样每连接最多 **8 个**收发时间窗口；`tunnel/route_scoped_tcp_outcome.go` 在两次读取间新增下行 `≥ 4 MiB`（间隔 `≥ 250 ms`）且对端正常结束时发出短时内存偏好提示，与正式 `ClosedBulkProgress`（要求间隔 `≥ 1 s`）严格分离。
+- **单向等待、握手后阻塞、空闲识别与 Hysteria2 拒绝核验**：
+  - *Quiet TCP*：记录启动 `500 ms` 内完成非重叠写入（`≤ 4,096 B`）后首读阻塞至本地关闭前的等待时长；QUIC 承载流若已收到对端干净 `EOF` 及同流 `STOP_SENDING(0)`，可保留等待观察。
+  - *握手被拒绝*。普通转发与竞速共用首条明文致命告警的识别逻辑。普通转发只对完整校验过的单条 `ClientHello` 检查首个响应。跨读取只记匹配进度，未完成或已确认的告警不能用作响应速度或可用性样本。继续原样转发，并保留关闭记录。
+  - *握手后的等待*。单流 TLS 写端半关闭时，若继续发送后的读取已阻塞 4 至 15 秒，可提交一次带撤销信号的进度记录。即使此前一秒内刚写入 TLS 关闭通知，也只允许这次半关闭事件独立通过采样限频。它与普通进度共用窗口序号，完整关闭优先。该记录不会新增健康或速度样本。方向授权和并发许可由核心复核。后续字节或 I/O 错误使观察失效，无需轮询，也不会提前断开连接。
+  - *早期交付完成*。按直连票据记录前 `250 ms` 真实读取完成时的收发总量，用于区分早已传完的空闲连接和正文滞后。小于 `8 KiB` 的下行还要核对同一连接首次读取后新增的收发字节。写端半关闭后的收尾最多占先前接收量的 1%，并须在 `500 ms` 内完成。只用于取消不必要的试用。
+  - *Hysteria2 远端拒绝识别*：在获准流首次读取时校验协议上限内的完整 CONNECT 拒绝帧与底层错误（不解析或留存远端文本），区分正常读完与经核验的代理拒绝。
+- **普通 UDP 双向核验与异步有界诊断**：`tunnel/route_packet_observation.go` 在 DNAT 前核对完整发送与同源实际 IP/端口回包，每个关联至多产出一份双向数据层证据。`tunnel/route_attempt_observation.go`、`route_selection_diagnostic.go` 与 `route_scoped_packet.go` 仅绑定实际胜出尝试 ID 或在有界队列（60 秒 / 128 行 / 64 KiB 或容量 16 懒启动日志协程）内记录固定阶段码，队列满即丢弃，绝不阻塞转发。
+- **传输路径新鲜度与拨号链核验**：`constant/transfer_trial.go`、`constant/transfer_path.go` 与 `tunnel/route_transfer_trial.go` 在拨号前核对真实的策略组到节点链路；若自动组底层已切换成员，原生层可撤销过期比较并在发包前刷新一次选择（既有连接不迁移、不计为网络失败）。
 
 ### Sensitive URL handling
 
-`component/http/http.go`、`log/log.go` 与 `log/redact.go` 在错误进入 GoLog、Android receipt 或诊断
-前移除 URL userinfo、query 和 fragment，同时保留 `url.Error` 的分类语义。
+`component/http/http.go`、`log/log.go` 与 `log/redact.go` 在任何网络或 Provider 错误进入 GoLog、Android 回执或导出诊断前，自动剥离 URL 中的 `userinfo`、`query` 与 `fragment`（防止订阅 Token 与凭据泄露），同时完整保留 `url.Error` 的结构化错误类型分类。
 
-相邻 `*_test.go` 文件是这些扩展的回归合同，不得作为“上游附带测试”删除。
+---
 
-### Fixed-address target verification
+## Repository boundary & upgrade checklist
 
-`constant/metadata.go` 的 `WithFixedDialAddress` 为手动验证复制元数据，将最终出口编码改为
-已经校验的 IP，同时私有保留原域名。`adapter/outboundgroup/loadbalance.go` 用这个原域名
-保持配置中的节点哈希选择方式；普通流量继续使用原来的 Host。调用方仍须先匹配真实规则并
-校验候选许可，TLS/HTTP 的域名身份由验证器单独保留。该方法不添加路由权限或学习记录。
-
-## Repository boundary
-
-保留 Go module、协议实现、运行时资源、测试、上游 README 和许可证。上游项目自身的 GitHub
-workflow、issue template、Docker/Nix 打包、独立 CLI 构建脚本、图片和配置示例不进入 NetPilot
-仓库，因为它们不参与 AAR/APK、测试或对应源码构建。
-
-2026-12-07 移除了上游 README 中指向未随本仓库分发的 `Meta.png` 的图片标签，并更正了 Configuration example 标题拼写。上游署名和链接保留。
-
-升级 Mihomo 时必须重新核对上游 version/commit/sum、逐项验证以上扩展、运行完整主机与真机门禁，
-并同步更新第三方许可证和对应源码制品。
-
-### VLESS TCP error identity
-
-`adapter/outbound/vless.go` preserves the original dial and stream-setup error
-with Go error wrapping while retaining its existing message. Existing probe and
-scoped-attempt callers can therefore recognize cancellation, deadlines, network
-errors and transfer-path changes. This prevents canceled work from contributing
-a scoped failure and stops a transfer-path change before another attempt.
-
-The adapter and tunnel regression tests exercise constructor/dialer/socket and
-TLS failure paths, scoped outcome exclusion, original-message preservation and
-resource closure. Both ordinary and race patch gates include the outbound package.
-UDP and gRPC wrappers are unchanged. This correction does not establish why a
-particular remote VLESS endpoint closed a connection.
+- **仓库裁剪边界**：仅保留 Go module 源码、协议实现、运行时资源、回归测试（相邻 `*_test.go` 是各补丁的强制回归合同，严禁当作上游附带测试删除）、上游 `README.md`（已移除未随仓分发的 `Meta.png` 引用）及许可证文件。上游自身的 `.github`、Docker/Nix 构建文件、独立 CLI Makefile 与配置示例不纳入本仓库。
+- **升级核验清单**：升级上游 Mihomo 基线时，必须同步更新 `Version / Commit / Module sum`，逐项回归验证上述全部扩展接缝，通过完整离线主机门禁（`make verify-local`）与真机验收套件，并同步核对 `THIRD_PARTY_NOTICES.md` 与对应源码打包清单。

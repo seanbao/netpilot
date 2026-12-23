@@ -35,7 +35,7 @@ func TestEnhancementRefreshActualNativeRetiresOldReview(t *testing.T) {
 		t.Fatal("preview did not acquire actual private native read slot")
 	}
 	oldCapture, oldIssued := previous.header.CaptureID, previous.header.IssuedAtUnixMS
-	previous.revoked = true
+	previous.revoked.Store(true)
 	operations.Unlock()
 	// Native timestamps have millisecond precision. Keep the production strict
 	// retired-issuance floor rather than accepting same-ms reuse in this fixture.
@@ -100,7 +100,7 @@ func TestEnhancementBindingActualNativeAfterNormalCommit(t *testing.T) {
 		t.Fatal("prepared references alias private committed provenance or renew lease", err)
 	}
 	operations.Lock()
-	currentRouteNativeInspection.revoked = true
+	currentRouteNativeInspection.revoked.Store(true)
 	operations.Unlock()
 	nextEnhancementNativeIssuanceMillisecond(t, again.IssuedAtUnixMS)
 	refreshed, err := f.service.PrepareRuntimeEnhancementBinding(context.Background(), request)

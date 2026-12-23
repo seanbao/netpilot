@@ -78,3 +78,30 @@ func TestFakeIPMiddlewarePinnedSpaceExhaustionIsTypedErrorNotDNSAddress(t *testi
 		})
 	}
 }
+
+func TestFakeIPRootQuestionUsesResolverWithoutAllocating(t *testing.T) {
+	for _, qtype := range []uint16{D.TypeA, D.TypeAAAA, D.TypeHTTPS, D.TypeSVCB} {
+		t.Run(D.TypeToString[qtype], func(t *testing.T) {
+			v4, _ := fakeip.New(fakeip.Options{IPNet: netip.MustParsePrefix("198.18.0.0/29"), Size: 2})
+			v6, _ := fakeip.New(fakeip.Options{IPNet: netip.MustParsePrefix("2001:db8::/125"), Size: 2})
+			request := new(D.Msg)
+			request.SetQuestion(".", qtype)
+			answer := new(D.Msg).SetReply(request)
+			calls := 0
+			dispatch := withFakeIP(&fakeip.Skipper{}, v4, v6, 60)(func(_ *icontext.DNSContext, r *D.Msg) (*D.Msg, error) {
+				calls++
+				if r != request {
+					t.Error("request replaced")
+				}
+				return answer, nil
+			})
+			got, err := dispatch(&icontext.DNSContext{}, request)
+			if calls != 1 || err != nil || got != answer {
+				t.Fatal("root synthesized an address or swallowed the upstream result")
+			}
+			if v4.Lookup("example.test") != netip.MustParseAddr("198.18.0.4") || v6.Lookup("example.test") != netip.MustParseAddr("2001:db8::4") {
+				t.Fatal("root consumed an address")
+			}
+		})
+	}
+}

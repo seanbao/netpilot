@@ -176,7 +176,7 @@ func ordinaryTestNativeSourceDiagnostic(source string) string {
 	return fmt.Sprintf("source=%s nativeExists=%t sender=%T state=%T", source, exists, sender, state)
 }
 
-func awaitOrdinaryTestSettled(t *testing.T, completed <-chan *tunnel.RouteAttemptObservationWitness, buffer *routeAttemptObservationBuffer, peer netip.AddrPort, bodyBytes int, notBefore int64, deadline time.Time, nativeBefore string) {
+func awaitOrdinaryTestSettled(t *testing.T, completed <-chan *tunnel.RouteAttemptObservationWitness, buffer *routeAttemptObservationBuffer, host string, peer netip.AddrPort, bodyBytes int, notBefore int64, deadline time.Time, nativeBefore string) {
 	t.Helper()
 	var notes []string
 	fail := func(reason string) {
@@ -203,10 +203,11 @@ func awaitOrdinaryTestSettled(t *testing.T, completed <-chan *tunnel.RouteAttemp
 					facts.Stage, facts.Disposition, facts.Host, facts.DestinationIP, facts.DestinationPort, witness.Authentic(), ok,
 					matched.PeerIP, matched.PeerPort, matched.SentBytes, matched.ReceivedBytes, facts.StartedUnixNS-notBefore))
 			}
-			if facts.StartedUnixNS >= notBefore && facts.Host == "ordinary.example" &&
+			if facts.StartedUnixNS >= notBefore && facts.Host == host &&
 				facts.Stage == "settled" && facts.Disposition == "bidirectional_datagram" && ok &&
 				matched.PeerIP == peer.Addr().Unmap().String() && matched.PeerPort == peer.Port() &&
-				matched.SentBytes == uint64(bodyBytes) && matched.ReceivedBytes == uint64(bodyBytes) {
+				matched.SentBytes > 0 && matched.ReceivedBytes > 0 &&
+				(bodyBytes == 0 || matched.SentBytes == uint64(bodyBytes) && matched.ReceivedBytes == uint64(bodyBytes)) {
 				return
 			}
 		case <-timer.C:
@@ -302,7 +303,7 @@ func TestOrdinaryNativeDirectUDPToCoreWholeHistory(t *testing.T) {
 			if err := <-serverErr; err != nil {
 				t.Fatal(err)
 			}
-			awaitOrdinaryTestSettled(t, completed, buffer, destination, len(payload), socketStarted.UnixNano(), socketDeadline, nativeBefore)
+			awaitOrdinaryTestSettled(t, completed, buffer, "ordinary.example", destination, len(payload), socketStarted.UnixNano(), socketDeadline, nativeBefore)
 			// Other producers legitimately share this existing pending ring. An
 			// untrusted diagnostic row cannot authenticate itself or lend source
 			// custody, and must not block the current original socket row.
@@ -399,7 +400,7 @@ func TestOrdinaryNativeDirectUDPToCoreWholeHistory(t *testing.T) {
 				t.Fatal("ordinary bridge swallowed legacy producer", receipt)
 			}
 			buffer.mu.Lock()
-			stillPending := buffer.pending == batch.pending
+			stillPending := buffer.pending.Load() == batch.pending
 			buffer.mu.Unlock()
 			if !stillPending {
 				t.Fatal("ordinary bridge prematurely ACKed shared batch")

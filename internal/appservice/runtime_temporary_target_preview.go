@@ -79,14 +79,14 @@ type RuntimeTemporaryTargetRouteReadResult struct {
 }
 
 func runtimeTemporaryTargetClockLocked(store *stateStore, now int64) error {
-	floor := store.runtimeTemporaryTargetClockUnixMS
+	floor := store.runtimeTemporaryTargetClockUnixMS.Load()
 	if value := store.state.RuntimeTemporaryTargetRoutes; value != nil {
 		floor = max(floor, value.ClockUnixMS)
 	}
 	if now <= 0 || now < floor {
 		return routing.ErrTargetEvidenceClock
 	}
-	store.runtimeTemporaryTargetClockUnixMS = now
+	store.runtimeTemporaryTargetClockUnixMS.Store(now)
 	return nil
 }
 

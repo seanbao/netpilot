@@ -218,15 +218,15 @@ func TestEnhancementExecutionCollectionNoPartialMixedCaptureOrCancellation(t *te
 			svc, q, r, now := enhancementCollectionTwoScopes(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			reads := 0
 			r.onMetadataRead = func() {
-				reads++
 				if reason == "cancelled" {
 					cancel()
 				}
-				if reason == "mixed_capture" && reads == 3 {
-					r.graph.CaptureID = strings.Repeat("c", 32)
-				}
+			}
+			// All scopes use the same frozen graph. Change the live slot
+			// between that one read and the actual final source check.
+			if reason == "mixed_capture" {
+				r.onSource = func(context.Context) { r.graph.CaptureID = strings.Repeat("c", 32) }
 			}
 			if reason == "transient_source" {
 				r.sourceErr = context.DeadlineExceeded
@@ -236,6 +236,7 @@ func TestEnhancementExecutionCollectionNoPartialMixedCaptureOrCancellation(t *te
 				t.Fatal("partial/mixed/cancelled cohort escaped or lost unchanged anchors", err)
 			}
 			r.onMetadataRead = nil
+			r.onSource = nil
 			r.sourceErr = nil
 			fresh := enhancementCollectionPrepare(t, svc, q.ProfileID, func() time.Time { return now.Add(6 * time.Millisecond) })
 			if len(fresh.Leases()) != 2 {
@@ -500,5 +501,134 @@ func TestEnhancementExecutionCollectionClassifiedSourceABANeverRecreatesAnchors(
 	fresh := enhancementCollectionPrepare(t, svc, q.ProfileID, clock)
 	if len(fresh.Leases()) != 0 || old.Current() {
 		t.Fatal("new same-hash admitted catalog reconstructed consumed source provenance")
+	}
+}
+
+func TestEnhancementCollectionValidatesOneSharedSourceAndEveryOriginalLease(t *testing.T) {
+	svc, q, reader, now := enhancementCollectionTwoScopes(t)
+	c := enhancementCollectionPrepare(t, svc, q.ProfileID, func() time.Time { return now.Add(5 * time.Millisecond) })
+	leases := c.Leases()
+	if len(leases) != 2 || !c.ContainsLease(leases[0]) || !c.ContainsLease(leases[1]) || c.ContainsLease(nil) {
+		t.Fatal("collection membership must be the exact issued set")
+	}
+	copyOfLease := *leases[0]
+	if c.ContainsLease(&copyOfLease) {
+		t.Fatal("detached handle treated as an original lease")
+	}
+	for range 3 {
+		calls := reader.sourceCalls.Load()
+		if !c.Current() || reader.sourceCalls.Load() != calls+1 {
+			t.Fatal("one fresh source validation per full check is required")
+		}
+	}
+	// The source check is external to the head read. Retirement during it
+	// must withdraw the whole cohort before the result can be used.
+	reader.onSource = func(context.Context) { leases[1].private.retired.Store(true) }
+	if c.Current() || !c.private.retired.Load() {
+		t.Fatal("sibling retirement during validation was missed")
+	}
+}
+
+func TestEnhancementCollectionIssuesEveryAnchorFromASingleCapture(t *testing.T) {
+	svc, q, reader, now := enhancementCollectionTwoScopes(t)
+	for range 2 {
+		reads, checks, sources := reader.graphReads, reader.exactChecks, reader.sourceCalls.Load()
+		c, err := svc.prepareRuntimeEnhancementExecutionCollection(t.Context(), enhancementCollectionRequest(t, svc, q.ProfileID), func() time.Time { return now.Add(6 * time.Millisecond) })
+		if err != nil || c == nil || len(c.Leases()) != 2 {
+			t.Fatal("incomplete authorized set", err)
+		}
+		if reader.graphReads-reads != 1 || reader.exactChecks-checks != 1 || reader.sourceCalls.Load()-sources != 1 {
+			t.Fatalf("multiple acquisitions for one issuance: graph=%d exact=%d source=%d", reader.graphReads-reads, reader.exactChecks-checks, reader.sourceCalls.Load()-sources)
+		}
+		for _, l := range c.Leases() {
+			if l.private.source != c.private.source || !l.Current() {
+				t.Fatal("not the exact original child")
+			}
+		}
+		if !c.Current() {
+			t.Fatal("incomplete source after issuance")
+		}
+	}
+}
+
+func TestEnhancementCollectionRejectsChangeDuringFinalSourceCheck(t *testing.T) {
+	for _, change := range []string{"published_child", "record", "anchor", "catalog", "clock", "cancel"} {
+		t.Run(change, func(t *testing.T) {
+			svc, q, reader, now := enhancementCollectionTwoScopes(t)
+			store := svc.stateStore()
+			plan := enhancementCollectionRequest(t, svc, q.ProfileID)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reader.onSource = func(context.Context) {
+				reader.onSource = nil
+				switch change {
+				case "published_child":
+					reader.graph.CaptureID = strings.Repeat("a", 32)
+				case "anchor":
+					for id := range store.enhancementGrantCommitted {
+						delete(store.enhancementGrantCommitted, id)
+						break
+					}
+				case "record":
+					for _, slot := range store.state.EnhancementGrants.Slots {
+						if slot.Record != nil {
+							slot.Record.Revision++
+							break
+						}
+					}
+				case "catalog":
+					copy := *store.runtimeCatalogAccepted
+					store.runtimeCatalogAccepted = &copy
+				case "clock":
+					poisonRuntimeEnhancementAuthorityClock(store)
+				case "cancel":
+					cancel()
+				}
+			}
+			c, err := svc.prepareRuntimeEnhancementExecutionCollection(ctx, plan, func() time.Time { return now.Add(7 * time.Millisecond) })
+			if err == nil || c != nil {
+				t.Fatal("mixed or partial cohort escaped")
+			}
+		})
+	}
+}
+
+func TestEnhancementExecutionCollectionControlContentionIsSpecificAndNonRetiring(t *testing.T) {
+	svc, q, reader, now := enhancementCollectionTwoScopes(t)
+	core := enhancementCollectionPrepare(t, svc, q.ProfileID, func() time.Time { return now.Add(5 * time.Millisecond) })
+	member := core.Leases()[0]
+	for _, tc := range []struct {
+		err    error
+		cohort string
+		lease  string
+	}{
+		{RuntimeEnhancementSourceContention(t.Context()), "scoped_cohort_current_validator_busy", "lease_validator_busy"},
+		{context.DeadlineExceeded, "scoped_cohort_current_validator_transient", "lease_validator_context_or_cancellation"},
+		{context.Canceled, "scoped_cohort_current_validator_transient", "lease_validator_context_or_cancellation"},
+	} {
+		reader.sourceErr = tc.err
+		if ok, stage := core.CurrentWithReason(); ok || stage != tc.cohort {
+			t.Fatal("incorrect collection classification", ok, stage)
+		}
+		if ok, stage := member.CurrentWithContextAndReason(t.Context()); ok || stage != tc.lease {
+			t.Fatal("incorrect lease classification", ok, stage)
+		}
+		reader.sourceErr = nil
+		if !core.Current() || !member.Current() {
+			t.Fatal("transient read revoked original source")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := RuntimeEnhancementSourceContention(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, ErrRuntimeEnhancementControlBusy) {
+		t.Fatal("cancellation hidden as busy", err)
+	}
+	reader.sourceErr = ErrRuntimeCatalogSource
+	if core.Current() {
+		t.Fatal("real source loss was accepted")
+	}
+	reader.sourceErr = nil
+	if core.Current() {
+		t.Fatal("retired source revived")
 	}
 }

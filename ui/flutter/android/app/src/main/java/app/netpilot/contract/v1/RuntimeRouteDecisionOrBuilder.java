@@ -63,4 +63,107 @@ public interface RuntimeRouteDecisionOrBuilder extends
    */
   com.google.protobuf.ByteString
       getGrantSha256Bytes();
+
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @return The enum numeric value on the wire for selectionBasis.
+   */
+  int getSelectionBasisValue();
+  /**
+   * <pre>
+   * These fields never authorize a dial or contribute to learning. Zero
+   * candidates means there is no record of the set on this connection.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeRouteSelectionBasis selection_basis = 5;</code>
+   * @return The selectionBasis.
+   */
+  app.netpilot.contract.v1.RuntimeRouteSelectionBasis getSelectionBasis();
+
+  /**
+   * <code>uint32 candidate_count = 6;</code>
+   * @return The candidateCount.
+   */
+  int getCandidateCount();
+
+  /**
+   * <code>bool direct_candidate = 7;</code>
+   * @return The directCandidate.
+   */
+  boolean getDirectCandidate();
+
+  /**
+   * <code>bool direct_raced = 8;</code>
+   * @return The directRaced.
+   */
+  boolean getDirectRaced();
+
+  /**
+   * <pre>
+   * Winner only. Zero means no timing. No result for the losing path is implied.
+   * </pre>
+   *
+   * <code>uint64 server_hello_us = 9;</code>
+   * @return The serverHelloUs.
+   */
+  long getServerHelloUs();
+
+  /**
+   * <pre>
+   * 4 or 6 only if DIRECT was qualified but filtered by the network
+   * available to this selection. Zero gives no address-family explanation.
+   * </pre>
+   *
+   * <code>uint32 direct_missing_ip_version = 10;</code>
+   * @return The directMissingIpVersion.
+   */
+  int getDirectMissingIpVersion();
+
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @return The enum numeric value on the wire for tlsRaceSkip.
+   */
+  int getTlsRaceSkipValue();
+  /**
+   * <pre>
+   * Optional diagnostic from the selection or handshake on this TCP flow.
+   * Absence cannot establish why the candidate paths did not overlap.
+   * </pre>
+   *
+   * <code>.netpilot.v1.RuntimeTLSRaceSkip tls_race_skip = 11;</code>
+   * @return The tlsRaceSkip.
+   */
+  app.netpilot.contract.v1.RuntimeTLSRaceSkip getTlsRaceSkip();
+
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @return The enum numeric value on the wire for selectionDetail.
+   */
+  int getSelectionDetailValue();
+  /**
+   * <code>.netpilot.v1.RuntimeSelectionDetail selection_detail = 12;</code>
+   * @return The selectionDetail.
+   */
+  app.netpilot.contract.v1.RuntimeSelectionDetail getSelectionDetail();
+
+  /**
+   * <pre>
+   * Lower bound across the earlier independent short exchanges, in ms.
+   * Never a prediction, live saving, or route authorization. Zero = absent.
+   * </pre>
+   *
+   * <code>uint32 prior_delivery_gap_ms = 13;</code>
+   * @return The priorDeliveryGapMs.
+   */
+  int getPriorDeliveryGapMs();
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
@@ -28,13 +29,10 @@ type nativeObservedTargetMatch struct {
 	seen, deadline time.Time
 	// Parent-bound captures are minted once. Neither an ordinary read nor a
 	// parent recapture can change the original observed lifetime or DNS lease.
-	captures map[string]appservice.RuntimeEnhancementTargetCapture
+	captures map[string]*appservice.RuntimeEnhancementTargetCapture
 }
 
 var nativeTargetMatchRetention = newNativeTargetMatchTable()
-
-// Read-only lookup index. All removals and publications go through the table.
-var nativeObservedTargetMatches = nativeTargetMatchRetention.byReference
 
 const (
 	nativeTargetBySeen = iota
@@ -79,11 +77,45 @@ func (h *nativeTargetMatchHeap) Pop() any {
 // deadline independently of its original observation order. Each heap walks
 // at most eight levels, and every expired row is removed once.
 type nativeTargetMatchTable struct {
+	// Only the bounded indexes and lazy captures. Never call out to Core,
+	// Native, state or operations while holding this lock. An ingress hook
+	// must not queue behind control work or exclude concurrent route checks.
+	mu          sync.RWMutex
 	byReference map[string]*nativeObservedTargetMatch
 	seen        nativeTargetMatchHeap
 	deadline    nativeTargetMatchHeap
 	owner       *routeAuthorityOwner
 	dns         *dnsCaptureState
+}
+
+func (table *nativeTargetMatchTable) lookup(ref, key string) (*nativeObservedTargetMatch, *appservice.RuntimeEnhancementTargetCapture) {
+	table.mu.RLock()
+	defer table.mu.RUnlock()
+	row := table.byReference[ref]
+	if row == nil {
+		return nil, nil
+	}
+	return row, row.captures[key]
+}
+
+func (table *nativeTargetMatchTable) publish(row *nativeObservedTargetMatch, key string, capture appservice.RuntimeEnhancementTargetCapture) (appservice.RuntimeEnhancementTargetCapture, error) {
+	table.mu.Lock()
+	defer table.mu.Unlock()
+	if table.byReference[row.reference] != row || time.Now().UnixMilli() >= capture.ValidUntilUnixMS {
+		return appservice.RuntimeEnhancementTargetCapture{}, errRouteAuthorityReadStale
+	}
+	// Concurrent requests for one parent must see exactly the first issuance.
+	if old := row.captures[key]; old != nil {
+		return *old, nil
+	}
+	if len(row.captures) >= 16 {
+		return appservice.RuntimeEnhancementTargetCapture{}, errRouteAuthorityReadCapacity
+	}
+	if row.captures == nil {
+		row.captures = make(map[string]*appservice.RuntimeEnhancementTargetCapture)
+	}
+	row.captures[key] = &capture
+	return capture, nil
 }
 
 func newNativeTargetMatchTable() nativeTargetMatchTable {
@@ -134,39 +166,40 @@ func nativeObservedTargetSettlementLocked(observed *nativeObservedTargetMatch) (
 		return nil, false
 	}
 	attempt := observed.native.SettledTCPAttempt()
-	if attempt == nil || !attempt.NativeCurrent() || !attempt.NativeChainCurrent() || attempt.Facts().ObservationReference != observed.native.Facts().Reference {
+	if !observed.native.SettledTCPChainCurrent(attempt) || attempt.Facts().ObservationReference != observed.native.Facts().Reference {
 		return nil, false
 	}
 	return attempt, true
 }
 
 func recordNativeObservedTargetMatch(native *tunnel.RouteObservedTargetMatch) {
-	if native == nil || !native.Current() || !operations.TryLock() {
-		return
-	}
-	defer operations.Unlock()
-	owner, dns := currentRouteAuthorityOwner.Load(), dnsCapture
-	if owner == nil || dns == nil || dns.revoked.Load() || !owner.currentLocked() {
+	if native == nil {
 		return
 	}
 	facts := native.Facts()
-	if facts.Resolution.AuthoritySource != currentRouteNativeSource() || dns.source.OwnerEpoch != owner.OwnerEpoch || dns.source.ArtifactSHA256 != owner.ArtifactSHA256 {
-		return
-	}
 	target, err := routeResolutionTarget(facts.Resolution, facts.ObservedAtUnixMS)
-	if err != nil {
+	if err != nil || !native.Current() || !operations.TryRLock() {
 		return
 	}
-	now := time.Now()
+	defer operations.RUnlock()
+	owner, dns := currentRouteAuthorityOwner.Load(), dnsCapture
+	if checkObservationOwnerLocked(owner, dns) != nil ||
+		facts.Resolution.AuthoritySource != currentRouteNativeSource() || dns.source.OwnerEpoch != owner.OwnerEpoch || dns.source.ArtifactSHA256 != owner.ArtifactSHA256 {
+		return
+	}
 	deadline := time.UnixMilli(facts.ValidUntilUnixMS)
 	if target.DNSValidUntilUnixMS != 0 && target.DNSValidUntilUnixMS < deadline.UnixMilli() {
 		deadline = time.UnixMilli(target.DNSValidUntilUnixMS)
 	}
-	if !now.Before(deadline) {
+	row := &nativeObservedTargetMatch{reference: facts.Reference, native: native, owner: owner, dns: dns, target: target,
+		seen: time.UnixMilli(facts.ObservedAtUnixMS), deadline: deadline}
+	if !nativeTargetMatchRetention.mu.TryLock() {
 		return
 	}
-	nativeTargetMatchRetention.retain(&nativeObservedTargetMatch{reference: facts.Reference, native: native, owner: owner, dns: dns, target: target,
-		seen: time.UnixMilli(facts.ObservedAtUnixMS), deadline: deadline, captures: make(map[string]appservice.RuntimeEnhancementTargetCapture)}, now)
+	defer nativeTargetMatchRetention.mu.Unlock()
+	if now := time.Now(); now.Before(deadline) && !now.Before(row.seen) {
+		nativeTargetMatchRetention.retain(row, now)
+	}
 }
 
 func currentRouteNativeSource() (source ruleauthority.Source) { return ruleauthority.Read().Source() }
@@ -201,19 +234,16 @@ func nativeTargetCaptureLocked(ctx context.Context, req appservice.RuntimeEnhanc
 func nativeTargetCaptureForSessionLocked(ctx context.Context, session *routeNativeInspectionSession, req appservice.RuntimeEnhancementTargetCaptureRequest) (appservice.RuntimeEnhancementTargetCapture, error) {
 	var zero appservice.RuntimeEnhancementTargetCapture
 	parent, ok := targetCaptureParentCurrentForSession(ctx, session, req.CatalogCaptureID, req.EnhancementCaptureID, req.Publication)
-	observed := nativeObservedTargetMatches[req.ObservationReference]
+	key := req.CatalogCaptureID + "\x00" + req.EnhancementCaptureID
+	observed, old := nativeTargetMatchRetention.lookup(req.ObservationReference, key)
 	if !ok || !nativeTargetMatchCurrentLocked(observed, parent) || observed.target.Identity != req.Target {
 		return zero, errRouteAuthorityReadStale
 	}
-	key := req.CatalogCaptureID + "\x00" + req.EnhancementCaptureID
-	if old, exists := observed.captures[key]; exists {
+	if old != nil {
 		if time.Now().UnixMilli() >= old.ValidUntilUnixMS {
 			return zero, errRouteAuthorityReadStale
 		}
-		return old, nil
-	}
-	if len(observed.captures) >= 16 {
-		return zero, errRouteAuthorityReadCapacity
+		return *old, nil
 	}
 	facts := observed.native.Facts()
 	rows, err := parent.catalog.catalog.Page(int(facts.Binding.BindingOrdinal), 1)
@@ -240,62 +270,60 @@ func nativeTargetCaptureForSessionLocked(ctx context.Context, session *routeNati
 	if ctx.Err() != nil || !nativeTargetMatchCurrentLocked(observed, parent) {
 		return zero, errRouteAuthorityReadStale
 	}
-	observed.captures[key] = capture
-	return capture, nil
+	return nativeTargetMatchRetention.publish(observed, key, capture)
 }
 
 func ReadRuntimeEnhancementTargetCapture(ctx context.Context, req appservice.RuntimeEnhancementTargetCaptureRequest) (appservice.RuntimeEnhancementTargetCapture, error) {
-	if ctx == nil || ctx.Err() != nil || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || !operations.TryRLock() {
 		return appservice.RuntimeEnhancementTargetCapture{}, errRouteAuthorityReadStale
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	capture, err := nativeTargetCaptureLocked(ctx, req)
 	capture.Rule.Dependencies = append([]routing.RouteCatalogDependency{}, capture.Rule.Dependencies...)
 	return capture, err
 }
 
 func ValidateRuntimeEnhancementTargetCapture(ctx context.Context, capture appservice.RuntimeEnhancementTargetCapture) error {
-	if ctx == nil || ctx.Err() != nil || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || !operations.TryRLock() {
 		return errRouteAuthorityReadStale
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	return validateNativeTargetCaptureForSessionLocked(ctx, currentRouteNativeInspection, capture)
 }
 
 func validateNativeTargetCaptureForSessionLocked(ctx context.Context, session *routeNativeInspectionSession, capture appservice.RuntimeEnhancementTargetCapture) error {
 	parent, ok := targetCaptureParentCurrentForSession(ctx, session, capture.CatalogCaptureID, capture.EnhancementCaptureID, capture.Publication)
-	observed := nativeObservedTargetMatches[capture.ObservationReference]
+	observed, actual := nativeTargetMatchRetention.lookup(capture.ObservationReference, capture.CatalogCaptureID+"\x00"+capture.EnhancementCaptureID)
 	if !ok || !nativeTargetMatchCurrentLocked(observed, parent) {
 		return errRouteAuthorityReadStale
 	}
-	actual, exists := observed.captures[capture.CatalogCaptureID+"\x00"+capture.EnhancementCaptureID]
-	if !exists || time.Now().UnixMilli() >= actual.ValidUntilUnixMS || !reflect.DeepEqual(actual, capture) {
+	if actual == nil || time.Now().UnixMilli() >= actual.ValidUntilUnixMS || !reflect.DeepEqual(*actual, capture) {
 		return errRouteAuthorityReadStale
 	}
 	return nil
 }
 
 func ReadRuntimeEnhancementTargetChoices(ctx context.Context, req appservice.RuntimeEnhancementTargetChoicesCaptureRequest) ([]appservice.RuntimeEnhancementTargetCapture, error) {
-	if ctx == nil || ctx.Err() != nil || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || !operations.TryRLock() {
 		return nil, errRouteAuthorityReadStale
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	parent, ok := targetCaptureParentCurrent(ctx, req.CatalogCaptureID, req.EnhancementCaptureID, req.Publication)
 	if !ok {
 		return nil, errRouteAuthorityReadStale
 	}
-	refs := make([]string, 0, len(nativeObservedTargetMatches))
-	for ref, observed := range nativeObservedTargetMatches {
-		if nativeTargetMatchCurrentLocked(observed, parent) && (req.Target == nil || observed.target.Identity == *req.Target) {
-			refs = append(refs, ref)
+	var rows [maxNativeObservedTargetMatches]*nativeObservedTargetMatch
+	nativeTargetMatchRetention.mu.RLock()
+	n := copy(rows[:], nativeTargetMatchRetention.seen.rows)
+	nativeTargetMatchRetention.mu.RUnlock()
+	sort.Slice(rows[:n], func(i, j int) bool { return rows[i].reference < rows[j].reference })
+	result := make([]appservice.RuntimeEnhancementTargetCapture, 0, n)
+	for _, observed := range rows[:n] {
+		if req.Target != nil && observed.target.Identity != *req.Target || !nativeTargetMatchCurrentLocked(observed, parent) {
+			continue
 		}
-	}
-	sort.Strings(refs)
-	result := make([]appservice.RuntimeEnhancementTargetCapture, 0, len(refs))
-	for _, ref := range refs {
-		observed := nativeObservedTargetMatches[ref]
 		capture, err := nativeTargetCaptureLocked(ctx, appservice.RuntimeEnhancementTargetCaptureRequest{CatalogCaptureID: req.CatalogCaptureID, EnhancementCaptureID: req.EnhancementCaptureID,
-			Publication: req.Publication, ObservationReference: ref, Target: observed.target.Identity})
+			Publication: req.Publication, ObservationReference: observed.reference, Target: observed.target.Identity})
 		if err != nil {
 			return nil, fmt.Errorf("target observed choice unavailable: %w", err)
 		}

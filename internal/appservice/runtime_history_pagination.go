@@ -637,6 +637,7 @@ func runtimeMetricSampleBytes(sample model.MetricSample) int {
 			len(provenance.ProfileID) +
 			len(provenance.TunnelSession.OpaqueID) +
 			len(provenance.TunnelArtifact.ConfigSHA256) +
+			len(provenance.TunnelArtifact.RoutingPolicySHA256) +
 			len(provenance.TunnelArtifact.SourceStateVersion.Lineage) +
 			len(provenance.Producer.OpaqueID) +
 			len(provenance.Producer.Kind)

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -44,6 +45,9 @@ type RuntimeEnhancementTargetOutcome struct {
 	UploadBytes, DownloadBytes                    uint64
 	CloseFailed                                   bool
 	ClosedBulkProgress                            bool
+	ClosedDownloadActivity                        bool `json:"-"`
+	ClosedPromptDelivery                          bool `json:"-"`
+	TLSReplyExcluded                              bool `json:"-"`
 	AdapterChain                                  []string
 	OriginAddress                                 string `json:"-"`
 	RequestedAddress                              string
@@ -82,6 +86,7 @@ type RuntimeEnhancementTargetConnectTiming struct {
 }
 
 type RuntimeEnhancementTargetHealth struct {
+	recheckAt                          int64 // Earliest return of a branch excluded for this new opening only.
 	Health                             []routing.ScopedNativeRankHealth
 	ObservedAtUnixMS, ValidUntilUnixMS int64
 	TransferComparison                 *routing.TargetTransferComparison
@@ -98,29 +103,18 @@ type RuntimeEnhancementTargetIngestResult struct{ Accepted, Ignored int }
 // an exact ordinary failed-attempt event retained by the committed bounded
 // ledger may acknowledge its original opaque carrier.
 type runtimeEnhancementNonFlowSettlement struct {
-	witness RuntimeEnhancementTargetOutcomeWitness
-	key     runtimeEnhancementLearningKey
-	event   routing.TargetObservation
-	facts   RuntimeEnhancementTargetOutcome
-	prior   bool
+	source scopedAdmission
+	key    runtimeEnhancementLearningKey
+	event  routing.TargetObservation
+	facts  RuntimeEnhancementTargetOutcome
+	prior  bool
 }
 
 func scopedNonFlowEventRetained(entry runtimeEnhancementTargetLearningEntry, event routing.TargetObservation, facts RuntimeEnhancementTargetOutcome) bool {
 	if !entry.nativeAuthenticated || facts.Kind != "adapter_error" || facts.Flow != nil || facts.Trial != nil {
 		return false
 	}
-	found := false
-	for _, record := range entry.snapshot.Records {
-		for _, retained := range record.Events {
-			admission := retained.CoreAdmission
-			retained.CoreAdmission = routing.TargetColdAdmission{}
-			if retained == event && admission.TargetEpoch == record.TargetEpoch && admission.TargetEpoch != 0 &&
-				admission.SourcePlanIdentitySHA256 == event.PlanIdentitySHA256 && admission.SourcePlanGeneration == event.PlanGeneration {
-				found = true
-			}
-		}
-	}
-	if !found {
+	if !scopedObservationRetained(entry.snapshot, event) {
 		return false
 	}
 	if facts.Query.Target.Identity.Protocol == routing.TargetUDP {
@@ -141,18 +135,18 @@ func scopedNonFlowEventRetained(entry runtimeEnhancementTargetLearningEntry, eve
 	return true
 }
 
-func acknowledgeScopedNonFlowSettlement(view *runtimeEnhancementTargetLearningView, rows []runtimeEnhancementNonFlowSettlement) {
+func acknowledgeScopedNonFlowSettlement(checks *learningSourceChecks, view *runtimeEnhancementTargetLearningView, rows []runtimeEnhancementNonFlowSettlement, now int64) {
 	if view == nil {
 		return
 	}
 	for _, row := range rows {
-		if row.prior && (!enhancementLearningWitnessCurrent(row.witness) || !row.witness.Lease().Current()) {
+		if checks.parent.Err() != nil || row.event.ValidUntilUnixMS <= now || row.prior && !row.source.current(checks) {
 			continue
 		}
 		if !scopedNonFlowEventRetained(view.entries[row.key], row.event, row.facts) {
 			continue
 		}
-		if ack, ok := row.witness.(interface{ AcknowledgeCommittedTargetObservation() }); ok {
+		if ack, ok := row.source.w.(interface{ AcknowledgeCommittedTargetObservation() }); ok {
 			// A faulty private callback cannot undo the already committed view.
 			// Its original carrier stays pending; exact durable redelivery does
 			// not rewrite evidence, refresh samples or create a new transaction.
@@ -173,15 +167,17 @@ type RuntimeEnhancementTargetLearner struct {
 }
 
 type runtimeEnhancementTargetLearner struct {
-	core         *sqliteCoreStateStore
-	collection   *RuntimeEnhancementExecutionCollection
-	cache        *runtimeEnhancementTargetLearningStore
-	keys         map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey
-	clock        func() time.Time
-	profile      routing.ProfileIdentity
-	generation   uint64
-	network      routing.NetworkContext
-	policySHA256 string
+	serialRank, parallelRank atomic.Pointer[scopedRankProjection]
+	interactionScope         atomic.Pointer[interactionProjection]
+	core                     *sqliteCoreStateStore
+	collection               *RuntimeEnhancementExecutionCollection
+	cache                    *runtimeEnhancementTargetLearningStore
+	keys                     map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey
+	clock                    func() time.Time
+	profile                  routing.ProfileIdentity
+	generation               uint64
+	network                  routing.NetworkContext
+	policySHA256             string
 }
 
 type runtimeEnhancementLearningScopeKey struct {
@@ -203,13 +199,27 @@ type runtimeEnhancementLearningKey struct {
 }
 
 type runtimeEnhancementTargetLearningEntry struct {
+	recentWork                 deliveryRun
+	recentDelivery             *firstDelivery
+	displaced                  displacedReplies
+	collectionDemand           scopedCollectionDemand // RAM only. Withdraws an initial preference, never a trial or comparison.
+	bulkActivity               *scopedBulkActivity    // Local admission hint only, never restored or scored.
 	fallbackConnect            *scopedFallbackConnect
+	tlsLost                    uint8                                 // One bit per candidate for its latest authenticated comparison.
+	tlsRepeatLoss              uint8                                 // Lost two independent, recent authorized handshake comparisons.
+	backupSerial               uint8                                 // Bits for live group members without cancellable TLS support.
+	backupRounds               [routing.MaxRoutePlanCandidates]uint8 // Bounded extra handshakes per member.
+	tlsComparedAt              [routing.MaxRoutePlanCandidates]int64 // Authenticated TLS participation, never restored.
 	shortBudget                *runtimeShortExplorationBudget
+	promptDirectUntil          int64               // Live short-exchange observation, never restored.
+	quiet                      *scopedQuietHistory // Only live, authenticated, non-overlapping TCP observations.
 	shortOffer                 *runtimeShortExplorationOffer
+	shortAttempt               shortAttemptState          // Part of this view only. Never restored from the diagnostic ledger.
 	automaticGroupCurrent      func(context.Context) bool // Original non-refreshing native group versions; never restored.
 	candidates                 []routing.ScopedNativeRankCandidate
 	paths                      []routing.BoundPathRef
-	snapshot                   routing.TargetEvidenceSnapshot
+	snapshot                   routing.TargetEvidenceSnapshot  // Only live receipts once authenticated.
+	history                    *routing.TargetEvidenceSnapshot // Full raw history for a mixed-custody row, never ranked.
 	lastUsed                   int64
 	order                      string
 	nativeAuthenticated        bool                               // Never persisted; raw storage/JSON cannot mint health.
@@ -217,11 +227,15 @@ type runtimeEnhancementTargetLearningEntry struct {
 	passiveQualification       *runtimeScopedPassiveQualification // Durable fact qualification, never receipt/trial custody.
 	completedPassive           *runtimeCompletedPassiveHealth     // Sealed only by an exact durable terminal; never loaded from JSON.
 	lastTLSHelloRace           *RuntimeEnhancementTLSHelloRace
+	siblingTLS                 *siblingTLSObservation // Live only. No route, score or persisted comparison.
+	delayedWinner              *delayedWinnerWindow   // Immutable per-target timing boundaries. Never restored.
 	udpTransfer                *udpTransferLedger
+	quic                       *quicResponseWindow // Live, transport-specific. Never hydrated from diagnostics.
 	transfer                   *runtimeScopedTransferState
 	transferAuthenticated      bool                             // Never revived from durable samples by one new flow.
 	trial                      *RuntimeEnhancementTransferTrial // Never persisted or reconstructed.
 	adoptions                  []RuntimeEnhancementTargetTransferAdoption
+	rawAdoptions               []RuntimeEnhancementTargetTransferAdoption // Historical rows during partial authentication.
 	speedCohort                string
 	speedSamples               map[string]speedPriorSampleWitness         // Only original authenticated flow receipts, never restored.
 	chainCaptures              map[string]runtimeScopedNativeChainCapture // Never persisted; names cannot mint native custody.
@@ -287,9 +301,31 @@ const (
 )
 
 type runtimeEnhancementTargetLearningView struct {
+	baseline                   *trialBaseline
+	revisits                   map[string]*interactionRevisit
+	revisitExpiry              int64
 	entries                    map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry
+	siblingTLS                 []*siblingTLSObservation
 	observedAt, discardThrough int64
+	evictions                  scopedEvictionWindow
 	barriers                   []runtimeEnhancementTargetClearBarrier
+}
+
+// The published view is immutable. Writers own the successor map and
+// barriers, and copy a nested history only when replacing its contents.
+// Do not round-trip live entries through an inert persistence projection.
+func (v *runtimeEnhancementTargetLearningView) successor(now int64) *runtimeEnhancementTargetLearningView {
+	next := &runtimeEnhancementTargetLearningView{observedAt: now}
+	if v != nil {
+		next.entries = maps.Clone(v.entries)
+		next.discardThrough = v.discardThrough
+		next.evictions = v.evictions
+		next.barriers = slices.Clone(v.barriers)
+	}
+	if next.entries == nil {
+		next.entries = make(map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry)
+	}
+	return next
 }
 
 type runtimeEnhancementTargetLearningStore struct {
@@ -297,8 +333,11 @@ type runtimeEnhancementTargetLearningStore struct {
 	view               atomic.Pointer[runtimeEnhancementTargetLearningView]
 	savedAuthenticated map[string]map[runtimeEnhancementLearningKey]bool
 	flowsMu            sync.Mutex // Bounded memory-only admission; never a persistence lock.
-	flows              map[*RuntimeEnhancementTargetFlow]bool
-	flowTombstones     map[runtimeScopedFlowReplayKey]runtimeScopedFlowTombstone
+	flows              map[runtimeScopedFlowReplayKey]*RuntimeEnhancementTargetFlow
+	nextFlowExpiry     int64
+	flowTombstones     map[runtimeScopedFlowReplayKey]*runtimeScopedFlowTombstone
+	flowStarts         scopedReplayOrder
+	flowDeadlines      scopedReplayOrder
 	flowAdmissionFloor int64                                       // Original native start nanoseconds; not an evidence/DNS deadline.
 	selection          atomic.Pointer[runtimeScopedSelectionStore] // Memory-only actual adoption; never serialized/restored.
 }
@@ -311,7 +350,12 @@ func (*RuntimeEnhancementTargetLearner) UnmarshalJSON([]byte) error {
 }
 
 func (s *Service) PrepareRuntimeEnhancementTargetLearning(ctx context.Context, c *RuntimeEnhancementExecutionCollection) (*RuntimeEnhancementTargetLearner, error) {
-	if ctx == nil || ctx.Err() != nil || c == nil || c.private == nil || !c.Current() {
+	if ctx == nil || ctx.Err() != nil || c == nil || c.private == nil {
+		return nil, ErrRuntimeEnhancementTargetLearning
+	}
+	checks := newLearningSourceChecks(ctx)
+	if !checks.collectionCurrent(c) {
+		learningCounts.prepare.Add(1)
 		return nil, ErrRuntimeEnhancementTargetLearning
 	}
 	p := c.private
@@ -322,15 +366,19 @@ func (s *Service) PrepareRuntimeEnhancementTargetLearning(ctx context.Context, c
 	if err != nil {
 		return nil, err
 	}
-	if !p.store.mu.TryLock() {
-		return nil, context.DeadlineExceeded
+	cache := p.learning
+	if cache == nil {
+		if !p.store.mu.TryLock() {
+			return nil, scopedWriterContention(ctx)
+		}
+		if p.store.scopedEnhancementLearning == nil {
+			p.store.scopedEnhancementLearning = newRuntimeEnhancementTargetLearningStore(p.store.state.RuntimeScopedTargetCache)
+		}
+		cache = p.store.scopedEnhancementLearning
+		p.store.mu.Unlock()
 	}
-	if p.store.scopedEnhancementLearning == nil {
-		p.store.scopedEnhancementLearning = newRuntimeEnhancementTargetLearningStore(p.store.state.RuntimeScopedTargetCache)
-	}
+	// The backing store is fixed during Open, before it can issue leases.
 	core := p.store.coreState
-	cache := p.store.scopedEnhancementLearning
-	p.store.mu.Unlock()
 	l := &runtimeEnhancementTargetLearner{core: core, collection: c, cache: cache, keys: make(map[*RuntimeEnhancementExecutionLease]runtimeEnhancementLearningScopeKey), clock: p.clock,
 		profile: p.planning.Profile, generation: p.planning.Generation, network: p.planning.Network, policySHA256: policyID}
 	for _, lease := range p.leases {
@@ -339,10 +387,17 @@ func (s *Service) PrepareRuntimeEnhancementTargetLearning(ctx context.Context, c
 			Lineage: lp.version.Lineage, RecordID: b.RecordID, RecordSHA256: b.RecordSHA256, ScopeSHA256: b.ScopeSHA256, CatalogIdentitySHA256: b.CatalogIdentitySHA256,
 			CollectionEpoch: lp.collectionEpoch, SlotEpoch: lp.slotEpoch, Publication: b.Publication, Network: l.network}
 	}
-	if ctx.Err() != nil || !c.Current() {
+	if !checks.collectionCurrent(c) {
+		learningCounts.prepare.Add(1)
 		return nil, ErrRuntimeEnhancementTargetLearning
 	}
 	return &RuntimeEnhancementTargetLearner{private: l}, nil
+}
+
+// BelongsTo checks the original opaque issuance. It is not a liveness
+// check; the owning collection must still validate in the same operation.
+func (l *RuntimeEnhancementTargetLearner) BelongsTo(c *RuntimeEnhancementExecutionCollection) bool {
+	return l != nil && l.private != nil && c != nil && c.private != nil && l.private.collection == c
 }
 
 func (l *RuntimeEnhancementTargetLearner) Current() bool {
@@ -396,9 +451,9 @@ func (p *runtimeEnhancementTargetLearner) key(lease *RuntimeEnhancementExecution
 }
 
 // CandidateWindow chooses which authorized group members to qualify for this
-// target's next flow. A success keeps its window and a window with only fresh
-// failures yields to an untried one. Rank still validates the complete chosen
-// set, permission and live chain before any socket is allocated.
+// target's next flow. Success usually keeps its window. A DIRECT baseline
+// shared by every window must not hide the other authorized backup members.
+// Rank still validates the chosen set and live chain before any dial.
 func (l *RuntimeEnhancementTargetLearner) CandidateWindow(lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, count int, automaticGroupForWindow func(uint16) string) uint16 {
 	if l == nil || l.private == nil || count <= 0 || count > routing.MaxPolicyPaths {
 		return 1
@@ -410,6 +465,8 @@ func (l *RuntimeEnhancementTargetLearner) CandidateWindow(lease *RuntimeEnhancem
 	if !ok || view == nil || view.observedAt > now {
 		return 1
 	}
+	var backups scopedBackupWindows
+	compare := count > 1 && p.compareBackupWindows(lease, q)
 	var unknown uint16
 	oldest := int64(math.MaxInt64)
 	firstRetry := uint16(1)
@@ -419,19 +476,33 @@ func (l *RuntimeEnhancementTargetLearner) CandidateWindow(lease *RuntimeEnhancem
 			key.AutomaticGroupSHA256 = automaticGroupForWindow(window)
 		}
 		entry := view.entries[key]
-		healthy, failure := entry.candidateWindowEvidence(q, now)
-		if healthy {
-			if latest := p.cache.view.Load(); latest != view && (latest == nil || !selectionViewAllowsIssued(latest, key, view.observedAt)) {
-				return 1
+		state := entry.candidateWindowHealth(q, now)
+		if state.live != 0 {
+			if backups.first == 0 {
+				backups.first = window
 			}
-			return window
+			if !compare {
+				break
+			}
+			full := q
+			full.Candidates = entry.candidates
+			if p.collection.private.catalog.shortExplorationAllowed(lease, full) {
+				backups.observe(window, &entry, state, now)
+			}
+			continue
 		}
-		if failure == 0 && unknown == 0 {
+		if state.failure == 0 && unknown == 0 {
 			unknown = window
 		}
-		if failure < oldest {
-			oldest, firstRetry = failure, window
+		if state.failure < oldest {
+			oldest, firstRetry = state.failure, window
 		}
+	}
+	if backups.first != 0 {
+		if latest := p.cache.view.Load(); latest != view && (latest == nil || !selectionViewAllowsIssued(latest, key, view.observedAt)) {
+			return 1
+		}
+		return backups.choose(unknown)
 	}
 	if unknown != 0 {
 		return unknown
@@ -442,18 +513,27 @@ func (l *RuntimeEnhancementTargetLearner) CandidateWindow(lease *RuntimeEnhancem
 // Keep a group with a live usable path. Failure-only windows need only the
 // last actual failure to order retries, including single UDP setup failures.
 func (entry runtimeEnhancementTargetLearningEntry) candidateWindowEvidence(q RuntimeEnhancementTargetQuery, now int64) (bool, int64) {
+	state := entry.candidateWindowHealth(q, now)
+	return state.live != 0, state.failure
+}
+
+type scopedWindowHealth struct {
+	live, unavailable uint16 // Candidate-index masks, local to this exact window.
+	failure           int64
+}
+
+func (entry runtimeEnhancementTargetLearningEntry) candidateWindowHealth(q RuntimeEnhancementTargetQuery, now int64) (state scopedWindowHealth) {
 	if !entry.nativeAuthenticated || len(entry.candidates) != len(entry.paths) || len(entry.candidates) > routing.MaxRoutePlanCandidates {
-		return false, 0
+		return state
 	}
 	var current [routing.MaxRoutePlanCandidates]bool
 	for i, candidate := range entry.candidates {
-		if scopedTransferCandidateChainWithdrawn(entry, candidate.Identity) {
-			continue
-		}
 		capture, found := entry.chainCaptures[candidate.Identity]
-		current[i] = !found || scopedNativeChainCaptureCurrent(capture)
+		current[i] = !scopedTransferCandidateChainWithdrawn(entry, candidate.Identity) && (!found || scopedNativeChainCaptureCurrent(capture))
+		if !current[i] {
+			state.unavailable |= 1 << uint(i)
+		}
 	}
-	var latestFailure int64
 	var hasSuccess bool
 	for _, record := range entry.snapshot.Records {
 		if record.Key.Target != q.Target.Identity || record.Key.VerificationID != "" {
@@ -472,17 +552,18 @@ func (entry runtimeEnhancementTargetLearningEntry) candidateWindowEvidence(q Run
 				hasSuccess = true
 			case routing.TargetEvidenceFailure:
 				if event.FailureCode != routing.TargetFailureZeroDownloadStall {
-					latestFailure = max(latestFailure, event.ObservedAtUnixMS)
+					state.failure = max(state.failure, event.ObservedAtUnixMS)
+					state.unavailable |= 1 << uint(i)
 				}
 			}
 		}
 	}
 	if !hasSuccess {
-		return false, latestFailure
+		return state
 	}
 	evidence, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now)
 	if err != nil {
-		return false, 0
+		return scopedWindowHealth{}
 	}
 	health := entry.passiveRankHealth(routing.PathHealthSnapshot{ContextID: evidence.Scope.NetworkContextID}, evidence, q.Target.Identity, q.OriginalCandidateIdentity, now)
 	for _, row := range health.Paths {
@@ -491,10 +572,12 @@ func (entry runtimeEnhancementTargetLearningEntry) candidateWindowEvidence(q Run
 		}
 		i := slices.Index(entry.paths, row.Path)
 		if i >= 0 && current[i] {
-			return true, 0
+			state.live |= 1 << uint(i)
+			state.unavailable &^= 1 << uint(i)
+			state.failure = 0
 		}
 	}
-	return false, latestFailure
+	return state
 }
 
 // Read is bounded pure memory. The supplied native time is only an upper/lower
@@ -565,6 +648,24 @@ func (l *RuntimeEnhancementTargetLearner) readWithReason(lease *RuntimeEnhanceme
 }
 
 func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Context, lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, nativeNow int64, reason *string) (RuntimeEnhancementTargetHealth, bool) {
+	return l.readTargetHealth(ctx, lease, q, nativeNow, 0, reason, nil)
+}
+
+// Only a successful live read or an authenticated empty result can supply a
+// source for additional measurements. A busy or failed read is not evidence
+// that a target is cold. Never derive this distinction from a diagnostic label.
+type selectionEvidence struct {
+	through  int64 // Original admission plus the setup budget, never a clock sample.
+	view     *runtimeEnhancementTargetLearningView
+	empty    bool
+	unseen   bool // No row, including a fresh store before the first publication.
+	restored bool // A raw row is never health. Separately qualified priors may still match.
+}
+
+func (l *RuntimeEnhancementTargetLearner) readTargetHealth(ctx context.Context, lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, nativeNow, through int64, reason *string, source *selectionEvidence) (RuntimeEnhancementTargetHealth, bool) {
+	if source != nil {
+		*source = selectionEvidence{}
+	}
 	setReason := func(value string) {
 		if reason != nil {
 			*reason = value
@@ -587,6 +688,12 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	if view == nil {
+		// The first authenticated ticket can precede the first observation
+		// in this store. Only coordinate concurrent openings, never infer
+		// health or reconstruct a paid offer from the absence of a view.
+		if source != nil && p.cache.view.Load() == nil {
+			source.unseen = true
+		}
 		setReason("view_missing")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
@@ -603,20 +710,29 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 	}
 	entry, ok := view.entries[key]
 	if !ok || !entry.nativeAuthenticated {
-		if resumed, valid := p.resumedPassiveHealth(lease, key, q, view, now); valid {
+		if resumed, valid := p.resumedPassiveHealth(lease, key, q, view, now, max(now, through)); valid {
 			if !stillCurrent() {
 				setReason("final_current")
 				return RuntimeEnhancementTargetHealth{}, false
+			}
+			if source != nil {
+				source.restored = true
 			}
 			setReason("resumed_passive_health")
 			return resumed, true
 		}
 	}
 	if !ok {
+		if source != nil && p.cache.view.Load() == view {
+			source.unseen = true
+		}
 		setReason("entry_missing")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	if !entry.nativeAuthenticated {
+		if source != nil && entry.nativeAuthenticationOrigin == nativeAuthenticationRawLoad && stillCurrent() {
+			source.restored = true
+		}
 		switch entry.nativeAuthenticationOrigin {
 		case nativeAuthenticationRawLoad, nativeAuthenticationUncertainPersist, nativeAuthenticationPostPersistFlowWithdraw:
 			setReason("native_unauthenticated_" + entry.nativeAuthenticationOrigin)
@@ -633,14 +749,16 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		setReason("candidates_changed")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
-	evidence, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now)
+	through = max(now, through)
+	evidence, err := routing.ProjectTargetEvidence(entry.snapshot, now, through)
 	if err != nil {
 		setReason("evidence_declined")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	base := routing.PathHealthSnapshot{ContextID: p.network.OpaqueID, Paths: []routing.PathHealth{}}
-	projected := entry.passiveRankHealth(base, evidence, q.Target.Identity, q.OriginalCandidateIdentity, now)
-	result := RuntimeEnhancementTargetHealth{ObservedAtUnixMS: entry.snapshot.ObservedAtUnixMS, ValidUntilUnixMS: projected.ValidUntilUnixMS}
+	projected := entry.passiveRankHealthWithContext(ctx, base, evidence, q.Target.Identity, q.OriginalCandidateIdentity, now)
+	cutoff := isolateSetupCooldown(&projected, evidence, q.Target.Identity, now, through)
+	result := RuntimeEnhancementTargetHealth{recheckAt: cutoff, ObservedAtUnixMS: entry.snapshot.ObservedAtUnixMS, ValidUntilUnixMS: projected.ValidUntilUnixMS}
 	var chainWithdrawn, chainNotCurrent bool
 	for _, row := range projected.Paths {
 		for i, path := range entry.paths {
@@ -659,8 +777,9 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 			}
 		}
 	}
-	projectScopedProxySetup(entry, key.Target, now, &result)
-	projectScopedResponseStart(entry, key.Target, now, &result)
+	// All projections read this detached reduction at the same clock sample.
+	// Each still checks its own live chain and original sample deadlines.
+	projectScopedTimings(entry, key.Target, evidence, &result, through)
 	p.projectScopedTransferWithContext(ctx, entry, now, &result)
 	if entry.udpTransfer != nil && scopedTransferControlEnabled(p.collection.private.store, key.Scope.ProfileID, key.Target) && scopedComparisonWriteCurrent(entry) && scopedTransferNativeChainCustodyCurrentWithContext(ctx, entry) {
 		if c := scopedEntryComparison(entry, key, now); c != nil {
@@ -684,6 +803,9 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		case chainNotCurrent && !chainWithdrawn:
 			setReason("health_chain_not_current")
 		default:
+			if source != nil && stillCurrent() {
+				*source = selectionEvidence{view: view, empty: true}
+			}
 			setReason("health_empty")
 		}
 		return RuntimeEnhancementTargetHealth{}, false
@@ -695,6 +817,9 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 	if !stillCurrent() {
 		setReason("final_current")
 		return RuntimeEnhancementTargetHealth{}, false
+	}
+	if source != nil {
+		source.view = view
 	}
 	setReason("accepted")
 	return result, true
@@ -708,48 +833,79 @@ func runtimeEnhancementTargetEvidenceAt(snapshot routing.TargetEvidenceSnapshot,
 	return routing.ReduceTargetEvidence(routing.ReduceTargetEvidenceInput{Previous: snapshot, Scope: snapshot.Scope, ScopeEpoch: snapshot.ScopeEpoch, NowUnixMS: now})
 }
 
+// Native may enumerate a group in a different order on re-admission. A
+// match proves a one-to-one correspondence, never positional equality.
 func sameEnhancementLearningCandidates(a, b []routing.ScopedNativeRankCandidate) bool {
-	if len(a) != len(b) {
+	if len(a) != len(b) || len(a) > routing.MaxRoutePlanCandidates {
 		return false
 	}
+	var used [routing.MaxRoutePlanCandidates]bool
 	for _, candidate := range a {
-		count := 0
-		for _, other := range b {
-			if candidate == other {
-				count++
-			}
-		}
-		if count != 1 {
+		i := slices.IndexFunc(b, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == candidate.Identity })
+		if i < 0 || used[i] || b[i] != candidate {
 			return false
 		}
+		used[i] = true
 	}
 	return true
+}
+
+// All per-path ledgers (including the persisted trial debits) are indexed
+// by this entry's own candidate order, never by the latest native query.
+func (e *runtimeEnhancementTargetLearningEntry) candidateIndex(identity string) int {
+	return slices.IndexFunc(e.candidates, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == identity })
 }
 
 // A closed client can leave an inconclusive original dial and real two-way
 // handshake bytes on the fallback. Keep both facts, but require a conclusive
 // outcome on the original before those bytes alone can displace it.
 func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, original string, now int64) routing.PathHealthSnapshot {
+	return entry.passiveRankHealthWithContext(context.Background(), base, evidence, target, original, now)
+}
+
+func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealthWithContext(ctx context.Context, base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, original string, now int64) routing.PathHealthSnapshot {
 	health := runtimeEnhancementTargetRankHealth(base, evidence, target, now)
 	if target.Protocol != routing.TargetTCP || original == "" {
+		return health
+	}
+	// Once a paid comparison has actual two-way evidence, a fast dial
+	// (or a success predating the waits) must not beat that response.
+	// Keep every failed/degraded row, all fallback paths and the durable
+	// history. A new reply on a quiet path ends this projection.
+	if winner, ok := entry.quietReply(ctx, evidence, original, now); ok && slices.ContainsFunc(health.Paths, func(row routing.PathHealth) bool {
+		return row.Path == winner && row.State == routing.PathHealthHealthy
+	}) {
+		health.Paths = slices.DeleteFunc(health.Paths, func(row routing.PathHealth) bool {
+			if row.State != routing.PathHealthHealthy || row.Path == winner {
+				return false
+			}
+			i := slices.Index(entry.paths, row.Path)
+			return i >= 0 && i < len(entry.candidates) && entry.quiet.waitingOn(entry.candidates[i].Identity)
+		})
 		return health
 	}
 	for i, candidate := range entry.candidates {
 		if candidate.Identity != original {
 			continue
 		}
-		inconclusive := false
+		inconclusive, connected, conclusive := false, false, false
 		for _, record := range evidence.Records {
 			if record.Key.Target != target || record.Key.Path != entry.paths[i] || record.Key.VerificationID != "" {
 				continue
 			}
 			summary := record.Summary
-			if summary.SuccessCount > 0 || summary.FailureCount > 0 {
+			if answeredAt(record, now) {
+				health.Paths = withoutUnansweredDialBonus(health.Paths, evidence, entry.paths[i], target, now)
 				return health
 			}
+			conclusive = conclusive || summary.FailureCount > 0 || summary.SuccessCount > 0 && record.Key.Level != routing.TargetEvidenceDial
+			connected = connected || summary.SuccessCount > 0
 			if record.Key.Level == routing.TargetEvidenceDial && (summary.UnknownCount > 0 || summary.CancelledCount > 0) {
 				inconclusive = true
 			}
+		}
+		if conclusive || connected {
+			return health
 		}
 		// The fallback may close before the original dial receipt is committed.
 		// Its connect timing and handshake bytes still describe just one socket.
@@ -760,6 +916,39 @@ func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealth(base routin
 		break
 	}
 	return health
+}
+
+func answeredAt(r routing.TargetEvidenceRecord, now int64) bool {
+	s := r.Summary
+	return r.Key.Level == routing.TargetEvidenceBidirectional && s.SuccessCount > 0 &&
+		s.State == routing.TargetEvidenceAvailable && s.LastObservedUnixMS <= now && s.ValidUntilUnixMS > now
+}
+
+// TCP establishment and response delivery are different evidence levels.
+// Once the original route has answered, an inconclusive exchange on another
+// path must not turn its dial confidence into a win over that response.
+// This is a detached projection only. Keep the measurements, eligibility,
+// cooldowns and retry budget unchanged. A real reply restores normal scoring.
+func withoutUnansweredDialBonus(paths []routing.PathHealth, evidence routing.TargetEvidenceSnapshot, original routing.BoundPathRef, target routing.TargetIdentity, now int64) []routing.PathHealth {
+	if len(paths) < 2 || !slices.ContainsFunc(paths, func(p routing.PathHealth) bool {
+		return p.Path == original && p.State == routing.PathHealthHealthy
+	}) {
+		return paths
+	}
+	return slices.DeleteFunc(paths, func(p routing.PathHealth) bool {
+		if p.Path == original || p.State != routing.PathHealthHealthy || p.ConnectLatencyP50MS == 0 {
+			return false
+		}
+		// A dial can be published before either a progress or a Close
+		// receipt. A concurrent connection must see the same evidence bar.
+		for i := range evidence.Records {
+			r := &evidence.Records[i]
+			if r.Key.Path == p.Path && r.Key.Target == target && r.Key.VerificationID == "" && answeredAt(*r, now) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // A DIRECT connect can arrive before the adapter return. Keep the last such
@@ -923,13 +1112,24 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 }
 
 func enhancementLearningWitnessCurrent(w RuntimeEnhancementTargetOutcomeWitness) (ok bool) {
+	return enhancementLearningWitnessCurrentWithContext(context.Background(), w)
+}
+
+func enhancementLearningWitnessCurrentWithContext(ctx context.Context, w RuntimeEnhancementTargetOutcomeWitness) (ok bool) {
 	defer func() {
 		if recover() != nil {
 			ok = false
 		}
 	}()
-	if w == nil || reflect.ValueOf(w).Kind() == reflect.Pointer && reflect.ValueOf(w).IsNil() {
+	if ctx == nil || ctx.Err() != nil || w == nil || reflect.ValueOf(w).Kind() == reflect.Pointer && reflect.ValueOf(w).IsNil() {
 		return false
+	}
+	if _, bounded := ctx.Deadline(); bounded {
+		if native, ok := w.(interface {
+			CurrentForLearning(context.Context, RuntimeEnhancementTargetOutcomeWitness) bool
+		}); ok {
+			return native.CurrentForLearning(ctx, w) && ctx.Err() == nil
+		}
 	}
 	return w.Current()
 }
@@ -940,76 +1140,122 @@ func enhancementLearningWitnessCurrent(w RuntimeEnhancementTargetOutcomeWitness)
 // guard cancellation, local no-attempt or invalid receipt creates no target
 // failure. The immutable view is published only after final live fences.
 func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses []RuntimeEnhancementTargetOutcomeWitness) (RuntimeEnhancementTargetIngestResult, error) {
+	return l.ingest(ctx, witnesses, false)
+}
+
+// IngestPending is for the mobile consumer retaining the original batch under
+// its own finite delivery window. Only loss of a witness at a live recheck
+// asks for another pass. A canceled context, bad cache or persistence error
+// must remain distinguishable. Neither path grants an ACK on an error.
+func (l *RuntimeEnhancementTargetLearner) IngestPending(ctx context.Context, witnesses []RuntimeEnhancementTargetOutcomeWitness) (RuntimeEnhancementTargetIngestResult, error) {
+	return l.ingest(ctx, witnesses, true)
+}
+
+func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses []RuntimeEnhancementTargetOutcomeWitness, pending bool) (res RuntimeEnhancementTargetIngestResult, failure error) {
 	result := RuntimeEnhancementTargetIngestResult{}
-	if ctx == nil || ctx.Err() != nil || l == nil || l.private == nil || len(witnesses) > 64 {
+	if ctx == nil || ctx.Err() != nil || l == nil || l.private == nil || l.private.collection == nil || l.private.collection.private == nil || l.private.collection.private.store == nil || len(witnesses) > 64 {
 		return result, ErrRuntimeEnhancementTargetLearning
 	}
+	checks := newLearningSourceChecks(ctx)
+	writer := newLearningWriter(ctx, l.private.collection.private.store, pending)
 	ctx, cancel := context.WithTimeout(ctx, runtimeEnhancementCollectionBudget)
 	defer cancel()
+	checks.parent = ctx
+	writer.ctx = ctx
+	var wroteCache, writing bool
+	if pending {
+		defer func() {
+			switch {
+			case failure == nil:
+				if res.Ignored > 0 {
+					learningCounts.ignoredRows.Add(int64(res.Ignored))
+				}
+				if res.Accepted > 0 {
+					learningCounts.acceptedRows.Add(int64(res.Accepted))
+					learningCounts.committed.Add(1)
+				}
+			case ctx.Err() != nil:
+				learningCounts.deadline.Add(1)
+			case failure == ErrRuntimeEnhancementObservationPending:
+				if wroteCache {
+					learningCounts.after.Add(1)
+				} else {
+					learningCounts.before.Add(1)
+				}
+			case errors.Is(failure, ErrRuntimeEnhancementControlBusy), errors.Is(failure, context.DeadlineExceeded):
+				learningCounts.busy.Add(1)
+			case errors.Is(failure, ErrRuntimeEnhancementTargetLearning) && !writing:
+				learningCounts.invalid.Add(1)
+			default:
+				learningCounts.persistence.Add(1)
+			}
+		}()
+	}
+	unconfirmed := func() error {
+		if pending && ctx.Err() == nil {
+			return ErrRuntimeEnhancementObservationPending
+		}
+		return ErrRuntimeEnhancementTargetLearning
+	}
 	p := l.private
-	if !l.Current() {
+	if !checks.collectionCurrent(p.collection) {
 		knownFlow := false
 		for _, w := range witnesses {
-			if enhancementLearningWitnessCurrent(w) && w.Facts().Flow != nil {
+			if checks.witnessCurrent(w) && w.Facts().Flow != nil {
 				knownFlow = true
 				break
 			}
 		}
 		if !knownFlow {
-			return result, ErrRuntimeEnhancementTargetLearning
+			return result, unconfirmed()
 		}
 	}
 	if !p.cache.mu.TryLock() {
-		return result, context.DeadlineExceeded
+		if pending {
+			learningCounts.cacheBusy.Add(1)
+		}
+		return result, scopedWriterContention(ctx)
 	}
 	defer p.cache.mu.Unlock()
 	now := p.clock().UnixMilli()
 	previous := p.cache.view.Load()
 	changedFlowKeys := make(map[runtimeEnhancementLearningKey]struct{})
-	acceptedWitnesses := []RuntimeEnhancementTargetOutcomeWitness{}
+	acceptedWitnesses := make([]scopedAdmission, 0, len(witnesses))
 	qualificationEvents := make(map[runtimeEnhancementLearningKey]map[routing.TargetObservation]bool)
+	interactionSources := make(map[runtimeEnhancementLearningKey]RuntimeEnhancementTargetQuery)
 	settledNonFlows := []runtimeEnhancementNonFlowSettlement{}
-	type datagramSettlement struct {
-		w     RuntimeEnhancementTargetOutcomeWitness
-		exact RuntimeEnhancementTargetDatagramExchange
-		chain []string
-		key   runtimeEnhancementLearningKey
-	}
-	var settledDatagrams []datagramSettlement
+	var settledDatagrams []scopedDatagramSettlement
 	var udpChanges []RuntimeEnhancementTargetOutcomeWitness
+	var quicCounts quicLearningDeltas
 	stagedFlows := map[*RuntimeEnhancementTargetFlow]*runtimeTargetTransferStream{}
 	stagedShort := map[*runtimeScopedTransferFlow]*runtimeShortExplorationOffer{}
-	next := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: now}
-	if previous != nil {
-		if now < previous.observedAt {
-			return result, ErrRuntimeEnhancementTargetLearning
-		}
-		next.discardThrough = previous.discardThrough
-		next.barriers = append([]runtimeEnhancementTargetClearBarrier{}, previous.barriers...)
-		p.cache.compactClearBarriers(next, now)
-		for key, entry := range previous.entries {
-			next.entries[key] = entry
-		}
+	if previous != nil && now < previous.observedAt {
+		return result, ErrRuntimeEnhancementTargetLearning
 	}
+	next := previous.successor(now)
+	next.inheritRevisits(previous, now)
+	p.cache.compactClearBarriers(next, now)
 	for _, w := range witnesses {
 		if ctx.Err() != nil {
 			suspendScopedTransferWithdrawals(previous, next)
 			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
 		}
-		if !enhancementLearningWitnessCurrent(w) {
+		if !checks.witnessCurrent(w) {
 			result.Ignored++
 			continue
 		}
 		lease, facts := w.Lease(), w.Facts()
 		if facts.Flow != nil {
 			flow := facts.Flow
-			if flow.private == nil || flow.private.lease != lease || flow.private.learner.cache != p.cache || !flow.Current() {
+			if flow.private == nil || flow.private.learner == nil || flow.private.lease != lease || flow.private.learner.cache != p.cache {
 				result.Ignored++
 				continue
 			}
 			key := flow.private.key
 			entry, exists := next.entries[key]
-			if !exists {
+			if exists {
+				entry.isolateUnconfirmed()
+			} else {
 				var err error
 				entry, err = flow.private.learner.newEntry(key, facts.Query, flow.private.facts.ObservedAtUnixMS)
 				if err != nil {
@@ -1027,8 +1273,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 					result.Ignored++
 					continue
 				}
-				entry.snapshot, seedErr = routing.AdmitColdTargetEvidence(routing.ColdTargetEvidenceInput{Previous: entry.snapshot, Scope: entry.snapshot.Scope, ScopeEpoch: entry.snapshot.ScopeEpoch,
-					Target: key.Target, SourcePlanIdentitySHA256: event.PlanIdentitySHA256, SourcePlanGeneration: event.PlanGeneration, MinimumPlanGeneration: 1, NowUnixMS: opened.ObservedAtUnixMS, Events: []routing.TargetObservation{event}})
+				seedErr = entry.admitObservation(key.Target, event, opened.ObservedAtUnixMS)
 				if seedErr != nil {
 					result.Ignored++
 					continue
@@ -1039,8 +1284,16 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 				base = &flow.private.stream
 			}
 			stream := cloneScopedTransferStream(base)
-			updated, accepted := flow.private.learner.transferOutcome(entry, facts, now, stream, w)
-			if !accepted || !enhancementLearningWitnessCurrent(w) {
+			updated, accepted := flow.private.learner.transferOutcome(&checks, entry, facts, now, stream, w)
+			if !accepted || !checks.witnessCurrent(w) {
+				if accepted && ctx.Err() != nil {
+					// A verified stop must still withdraw the old trial if the
+					// caller cancels during the confirming source check. No
+					// staged facts or stream cursor are published on this path.
+					next.entries[key] = updated
+					suspendScopedTransferWithdrawals(previous, next)
+					return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+				}
 				result.Ignored++
 				continue
 			}
@@ -1049,26 +1302,43 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			if timing, valid := scopedProxySetupTiming(w, facts); valid {
 				updated = retainScopedProxySetup(updated, timing, lease, facts.Query, now)
 			}
-			if timing, valid := scopedResponseStartTiming(w, facts); valid {
-				updated = retainScopedResponseStart(updated, timing, lease, facts.Query, now)
+			stageShort := smallCompletedExchange(facts)
+			if ambiguousDeliveryTail(facts, stream) {
+				updated.withholdDelivery(facts)
+				stageShort = false
+			} else if timing, valid := scopedResponseStartTiming(w, facts); valid {
+				if stream.Progress.MissingWindows {
+					timing.interactionEnd, timing.delayedClose = 0, 0
+				}
+				if facts.Kind == "transport_closed" && facts.DownloadBytes >= 512<<10 {
+					timing.tail = observedDeliveryTail(facts, timing.StartedAtUnixMS, stream.Progress)
+				}
+				observed := updated.retainResponseStart(timing, facts.Query, now)
+				stageShort = stageShort || observed != measureNone || timing.postHelloCancel != nil
 			}
 			updated = retainTLSHelloRace(updated, key, w, facts, now)
-			updated.adoptions = scopedTransferAdoptions(updated.adoptions, facts)
+			updated.adopt(facts)
 			stagedFlows[flow] = stream
-			if stream.Progress.Terminal {
-				updated = flow.private.learner.stageShortExploration(updated, flow.private, facts, now)
-				if updated.shortOffer != nil && updated.shortOffer != entry.shortOffer {
-					stagedShort[flow.private] = updated.shortOffer
+			if !stream.responseOfferIssued && stageShort {
+				before := updated.shortOffer
+				updated = flow.private.learner.stageShortExploration(updated, flow.private, facts, now, w)
+				if offer := updated.shortOffer; offer != nil && offer != before {
+					stream.responseOfferIssued = true
+					writer.stageCoverage(before, offer)
+					stagedShort[flow.private] = offer
 				}
+			}
+			if stream.Progress.Terminal {
 				collectPassiveQualificationEvents(qualificationEvents, key, updated.snapshot, facts.AttemptID)
+				interactionSources[key] = facts.Query
 			}
 			next.entries[key] = updated
 			changedFlowKeys[key] = struct{}{}
 			result.Accepted++
-			acceptedWitnesses = append(acceptedWitnesses, w)
+			acceptedWitnesses = append(acceptedWitnesses, scopedAdmission{w: w, lease: lease, flow: facts.Flow, order: entry.order})
 			continue
 		}
-		if !l.Current() {
+		if !checks.collectionCurrent(p.collection) {
 			result.Ignored++
 			continue
 		}
@@ -1078,13 +1348,13 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		datagramValid := false
 		udpSetupFailure := false
 		if protocol == routing.TargetUDP {
-			datagram, datagramValid = scopedDatagramExchange(w, facts)
-			udpSetupFailure = scopedDatagramSetupFailure(w, facts)
+			datagram, datagramValid = checks.scopedDatagramExchange(w, facts)
+			udpSetupFailure = checks.scopedDatagramSetupFailure(w, facts)
 		}
 		if !ok || protocol != routing.TargetTCP && protocol != routing.TargetUDP || protocol == routing.TargetUDP && !datagramValid && !udpSetupFailure ||
 			protocol != routing.TargetUDP && (facts.Kind == "datagram_bidirectional" || facts.Kind == routing.TargetFailureQUICInitialTimeout) ||
 			facts.StartedAtUnixMS < lease.private.binding.IssuedAtUnixMS || facts.ObservedAtUnixMS < facts.StartedAtUnixMS || facts.ObservedAtUnixMS > now ||
-			facts.ObservedAtUnixMS >= lease.private.binding.ValidUntilUnixMS || facts.ObservedAtUnixMS <= next.discardThrough || facts.ElapsedMS < 0 || facts.ElapsedMS > 120000 {
+			facts.ObservedAtUnixMS >= lease.private.binding.ValidUntilUnixMS || !next.allowsIssued(key, facts.StartedAtUnixMS) || facts.ElapsedMS < 0 || facts.ElapsedMS > 120000 {
 			result.Ignored++
 			continue
 		}
@@ -1093,7 +1363,9 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			continue
 		}
 		entry, found := next.entries[key]
-		if !found {
+		if found {
+			entry.isolateUnconfirmed()
+		} else {
 			var err error
 			entry, err = p.newEntry(key, facts.Query, now)
 			if err != nil {
@@ -1110,25 +1382,32 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			result.Ignored++
 			continue
 		}
+		admission := scopedAdmission{w: w, lease: lease, order: entry.order}
+		if protocol == routing.TargetUDP {
+			admission.datagram = &scopedDatagramReceipt{facts: cloneScopedTransferFacts(facts), exact: datagram}
+		}
 		var established *establishedDatagram
 		verifiedTimeout := false
+		retryDatagram := false
 		if datagramValid {
 			if facts.Kind == routing.TargetFailureQUICInitialTimeout {
-				_, verifiedTimeout = l.datagramTicket(ctx, w, facts)
+				_, verifiedTimeout = l.datagramTicket(&checks, w, facts)
 			} else {
-				established, _ = l.AdmitEstablishedDatagram(ctx, w)
+				established, _ = l.admitEstablishedDatagram(&checks, w)
 			}
 			retained, exact := scopedDatagramAttemptRetained(entry, datagram, facts.AdapterChain)
-			if retained || scopedDatagramObservationRetained(entry, facts) {
-				if retained && exact && established != nil && len(established.windows) > 0 {
+			live := scopedDatagramObservationRetained(entry, facts)
+			retryDatagram = retained && exact && !live && entry.history != nil
+			if !retryDatagram && (retained || live) {
+				if live && retained && exact && established != nil && len(established.windows) > 0 {
 					if updated, changed := applyDatagramTransfer(next, entry, key, facts, established, now); changed {
 						udpChanges = append(udpChanges, w)
 						updated.lastUsed = now
 						next.entries[key] = updated
 						changedFlowKeys[key] = struct{}{}
 						result.Accepted++
-						acceptedWitnesses = append(acceptedWitnesses, w)
-						settledDatagrams = append(settledDatagrams, datagramSettlement{w, datagram, slices.Clone(facts.AdapterChain), key})
+						acceptedWitnesses = append(acceptedWitnesses, admission)
+						settledDatagrams = append(settledDatagrams, scopedDatagramSettlement{source: admission, key: key})
 						continue
 					}
 				}
@@ -1138,8 +1417,8 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 				if retained && exact && previous != nil {
 					durable := previous.entries[key]
 					found, same := scopedDatagramAttemptRetained(durable, datagram, facts.AdapterChain)
-					if found && same && durable.nativeAuthenticated && scopedDatagramExactCurrent(w, datagram, facts.AdapterChain) {
-						settleScopedDatagramExchange(w, datagram)
+					if found && same && durable.nativeAuthenticated && scopedDatagramObservationRetained(durable, facts) {
+						settledDatagrams = append(settledDatagrams, scopedDatagramSettlement{source: admission, key: key, prior: true})
 					}
 				}
 				result.Ignored++
@@ -1167,59 +1446,83 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 				}
 			}
 		}
-		if err != nil || !enhancementLearningWitnessCurrent(w) || !retainScopedBodyHealth(entry.snapshot, event, now) {
+		if err != nil || !checks.witnessCurrent(w) || !retainScopedBodyHealth(entry.snapshot, event, now) {
 			result.Ignored++
 			continue
 		}
 		_, canSettle := w.(interface{ AcknowledgeCommittedTargetObservation() })
 		ordinaryFailure := canSettle && facts.Kind == "adapter_error" && facts.Flow == nil && facts.Trial == nil
 		if ordinaryFailure && previous != nil && scopedNonFlowEventRetained(previous.entries[key], event, facts) {
-			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{witness: w, key: key, event: event, facts: facts, prior: true})
+			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{source: admission, key: key, event: event, facts: facts, prior: true})
 			result.Ignored++
 			continue
 		}
 		if udpSetupFailure {
-			if _, found := lookupScopedDatagramAttempt(entry, facts.AttemptID); found || scopedDatagramObservationRetained(entry, facts) {
+			stored, found := lookupScopedDatagramAttempt(entry, facts.AttemptID)
+			live := scopedDatagramObservationRetained(entry, facts)
+			retryDatagram = found && !live && entry.history != nil &&
+				stored.Stage == "adapter_error" && stored.CandidateIdentity == facts.CandidateIdentity &&
+				stored.StartedAtUnixMS == facts.StartedAtUnixMS && stored.ObservedAtUnixMS == facts.ObservedAtUnixMS &&
+				stored.ValidUntilUnixMS == event.ValidUntilUnixMS
+			if !retryDatagram && (found || live) {
 				result.Ignored++
 				continue
 			}
 		}
-		updated, err := routing.AdmitColdTargetEvidence(routing.ColdTargetEvidenceInput{Previous: entry.snapshot, Scope: entry.snapshot.Scope, ScopeEpoch: entry.snapshot.ScopeEpoch,
-			Target: key.Target, SourcePlanIdentitySHA256: event.PlanIdentitySHA256, SourcePlanGeneration: event.PlanGeneration, MinimumPlanGeneration: 1, NowUnixMS: now, Events: []routing.TargetObservation{event}})
+		// After a lost publication fence both halves must still agree.
+		// A fresh, original private witness can authenticate just its own
+		// surviving event. Never append a second diagnostic or promote a
+		// copied row that lost its receipt under bounded compaction.
+		if protocol == routing.TargetUDP && entry.history != nil &&
+			retryDatagram != scopedObservationRetained(*entry.history, event) {
+			result.Ignored++
+			continue
+		}
+		err = entry.admitObservation(key.Target, event, now)
 		if err != nil {
 			result.Ignored++
 			continue
 		}
-		if protocol == routing.TargetUDP && !scopedDatagramObservationRetained(runtimeEnhancementTargetLearningEntry{candidates: entry.candidates, paths: entry.paths, snapshot: updated}, facts) {
+		if protocol == routing.TargetUDP && !scopedDatagramObservationRetained(entry, facts) {
 			// The canonical bounded reducer can decline a late older event
 			// when its target/path history is full. Do not persist an orphan
 			// diagnostic or ACK a receipt that was not retained by that ledger.
 			result.Ignored++
 			continue
 		}
-		entry.snapshot, entry.lastUsed = updated, now
+		entry.lastUsed = now
 		entry.nativeAuthenticated = true
 		entry.nativeAuthenticationOrigin = ""
 		if timing, valid := scopedProxySetupTiming(w, facts); valid {
 			entry = retainScopedProxySetup(entry, timing, lease, facts.Query, now)
 		}
 		if timing, valid := scopedResponseStartTiming(w, facts); valid {
-			entry = retainScopedResponseStart(entry, timing, lease, facts.Query, now)
+			entry.retainResponseStart(timing, facts.Query, now)
 		}
 		if protocol == routing.TargetTCP {
+			entry.observeShortAttempt(w, facts)
 			entry = retainTLSHelloRace(entry, key, w, facts, now)
 			if facts.Kind == "target_tcp_connected" && facts.Selection != nil && coldFallback(*facts.Selection) {
 				entry.fallbackConnect = &scopedFallbackConnect{facts.AttemptID, facts.CandidateIdentity, facts.Selection.SelectedCandidateIdentity}
 			}
-			entry.adoptions = scopedTransferAdoptions(entry.adoptions, facts)
+			entry.adopt(facts)
 		} else if udpSetupFailure {
-			entry = retainScopedDatagramAttempt(entry, RuntimeEnhancementDatagramAttempt{
-				AttemptID: facts.AttemptID, CandidateIdentity: facts.CandidateIdentity, Stage: "adapter_error",
-				StartedAtUnixMS: facts.StartedAtUnixMS, ObservedAtUnixMS: facts.ObservedAtUnixMS, ValidUntilUnixMS: event.ValidUntilUnixMS,
-			})
+			if !retryDatagram {
+				entry = retainScopedDatagramAttempt(entry, key.Target, RuntimeEnhancementDatagramAttempt{
+					AttemptID: facts.AttemptID, CandidateIdentity: facts.CandidateIdentity, Stage: "adapter_error",
+					StartedAtUnixMS: facts.StartedAtUnixMS, ObservedAtUnixMS: facts.ObservedAtUnixMS, ValidUntilUnixMS: event.ValidUntilUnixMS,
+				})
+			}
 		} else {
-			entry = retainScopedDatagramAttempt(entry, scopedDatagramAttemptFromExchange(datagram, event.ValidUntilUnixMS, facts.AdapterChain))
+			if !retryDatagram {
+				entry = retainScopedDatagramAttempt(entry, key.Target, scopedDatagramAttemptFromExchange(datagram, event.ValidUntilUnixMS, facts.AdapterChain))
+			}
 			if established != nil || verifiedTimeout {
+				if established != nil && !retryDatagram {
+					before := entry.quic
+					entry.observeQUICResponse(established, event.ValidUntilUnixMS, now)
+					quicCounts.observe(before, entry.quic, established.admission)
+				}
 				var changed bool
 				if entry, changed = applyDatagramTransfer(next, entry, key, facts, established, now); changed {
 					udpChanges = append(udpChanges, w)
@@ -1229,54 +1532,61 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		next.entries[key] = entry
 		result.Accepted++
-		acceptedWitnesses = append(acceptedWitnesses, w)
+		acceptedWitnesses = append(acceptedWitnesses, admission)
 		if ordinaryFailure {
 			collectPassiveQualificationEvent(qualificationEvents, key, entry.snapshot, event)
-			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{witness: w, key: key, event: event, facts: facts})
+			interactionSources[key] = facts.Query
+			settledNonFlows = append(settledNonFlows, runtimeEnhancementNonFlowSettlement{source: admission, key: key, event: event, facts: facts})
 		}
 		if datagramValid {
 			collectPassiveQualificationEvent(qualificationEvents, key, entry.snapshot, event)
-			settledDatagrams = append(settledDatagrams, datagramSettlement{w, datagram, slices.Clone(facts.AdapterChain), key})
+			settledDatagrams = append(settledDatagrams, scopedDatagramSettlement{source: admission, key: key})
 		}
 	}
-	pruneEnhancementLearningView(next, now)
-	if result.Accepted == 0 {
-		if ctx.Err() == nil {
-			acknowledgeScopedNonFlowSettlement(previous, settledNonFlows)
-		}
-		return result, nil
-	}
+	pruneEnhancementLearningView(next, now, acceptedWitnesses)
 	if ctx.Err() != nil {
 		suspendScopedTransferWithdrawals(previous, next)
 		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
 	}
-	for _, w := range acceptedWitnesses {
-		if !enhancementLearningWitnessCurrent(w) || w.Facts().Flow == nil && !w.Lease().Current() {
-			suspendScopedTransferWithdrawals(previous, next)
-			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+	settle := func(view *runtimeEnhancementTargetLearningView) {
+		if view == nil || len(settledNonFlows)+len(settledDatagrams) == 0 {
+			return
 		}
+		at := p.clock().UnixMilli()
+		if at < now {
+			return
+		}
+		acknowledgeScopedNonFlowSettlement(&checks, view, settledNonFlows, at)
+		settleScopedDatagrams(&checks, view, settledDatagrams, at)
 	}
-	for _, ack := range settledDatagrams {
-		if !scopedDatagramExactCurrent(ack.w, ack.exact, ack.chain) {
-			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+	if result.Accepted == 0 {
+		settle(previous)
+		return result, nil
+	}
+	for _, w := range acceptedWitnesses {
+		if !w.current(&checks) {
+			suspendScopedTransferWithdrawals(previous, next)
+			return RuntimeEnhancementTargetIngestResult{}, unconfirmed()
 		}
 	}
 	for _, w := range udpChanges {
-		if _, current := l.datagramTicket(ctx, w, w.Facts()); !current {
+		if _, current := l.datagramTicket(&checks, w, w.Facts()); !current {
 			suspendScopedTransferWithdrawals(previous, next)
-			return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+			return RuntimeEnhancementTargetIngestResult{}, unconfirmed()
 		}
 	}
-	if err := persistRuntimeEnhancementTargetLearningView(ctx, p.collection.private.store, p.cache, next); err != nil {
+	writing = true
+	if err := writer.persist(p.collection.private.store, p.cache, next); err != nil {
 		suspendScopedTransferWithdrawals(previous, next)
 		return RuntimeEnhancementTargetIngestResult{}, err
 	}
+	wroteCache = true
 	finalWitnessesCurrent := func() bool {
 		if ctx.Err() != nil {
 			return false
 		}
 		for _, w := range acceptedWitnesses {
-			if !enhancementLearningWitnessCurrent(w) || w.Facts().Flow == nil && !w.Lease().Current() || ctx.Err() != nil {
+			if !w.current(&checks) || ctx.Err() != nil {
 				return false
 			}
 		}
@@ -1284,12 +1594,9 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			// Publishing a retirement can legitimately invalidate its ranking ticket.
 			// The original lease, native chain and exact pause control must still hold.
 			t := w.(datagramTransferWitness).DatagramSelectionTicket()
-			if !t.DatagramSamplingEnabled() || !scopedNativeChainCaptureCurrentWithContext(ctx, t.private.captures[w.Facts().CandidateIdentity]) {
-				return false
-			}
-		}
-		for _, ack := range settledDatagrams {
-			if !scopedDatagramExactCurrent(ack.w, ack.exact, ack.chain) || ctx.Err() != nil {
+			if !t.DatagramSamplingEnabled() || !checks.check(func(check context.Context) bool {
+				return scopedNativeChainCaptureCurrentWithContext(check, t.private.captures[w.Facts().CandidateIdentity])
+			}) {
 				return false
 			}
 		}
@@ -1298,18 +1605,20 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	withdraw := func() {
 		suspendScopedTransferWithdrawals(previous, next)
 		withdrawn := scopedIngestWithdrawnView(previous, next, changedFlowKeys)
-		// Only this terminal may retry its unpublished, already debited offer.
+		// Only the original flow and window may retry an unpublished, debited offer.
 		// The withdrawn budget pointer also fences intervening writes or reloads.
 		for flow, offer := range stagedShort {
-			flow.shortRetry = &runtimeShortExplorationRetry{offer: offer, budget: withdrawn.entries[flow.key].shortBudget}
+			if entry, ok := withdrawn.entries[flow.key]; ok {
+				flow.shortRetry = &runtimeShortExplorationRetry{offer: offer, budget: entry.shortBudget}
+			}
 		}
 		p.cache.view.CompareAndSwap(previous, withdrawn)
 	}
 	if !finalWitnessesCurrent() {
 		withdraw()
-		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+		return RuntimeEnhancementTargetIngestResult{}, unconfirmed()
 	}
-	qualified, err := p.persistPassiveQualifications(ctx, next, qualificationEvents, p.clock().UnixMilli())
+	qualified, err := p.persistPassiveQualifications(&writer, next, qualificationEvents, interactionSources, p.clock().UnixMilli())
 	if err != nil {
 		withdraw()
 		return RuntimeEnhancementTargetIngestResult{}, err
@@ -1322,11 +1631,17 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	// revalidated consent and matching trusted stable scope/branch semantics.
 	if qualified && !finalWitnessesCurrent() || ctx.Err() != nil {
 		withdraw()
-		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+		return RuntimeEnhancementTargetIngestResult{}, unconfirmed()
 	}
 	// Only a durable transaction AND all final original-source checks above can
 	// publish a comparison again. This does not unsuspend the original trial.
 	for key, entry := range next.entries {
+		// Rebuild this bounded index in the existing pass. Removed, expired
+		// or not-yet-qualified observations cannot leak into another view.
+		if s := entry.siblingTLS; s != nil && s.complete && s.until > now && entry.nativeAuthenticated &&
+			scopedComparisonWriteCurrent(entry) && !scopedTransferChainWithdrawn(entry) {
+			next.siblingTLS = append(next.siblingTLS, s)
+		}
 		if previous == nil {
 			continue
 		}
@@ -1349,61 +1664,82 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			next.entries[key] = entry
 		}
 	}
-	if wrote, err := p.persistConfirmedSpeedPriors(ctx, next, changedFlowKeys); err != nil || wrote && !finalWitnessesCurrent() {
+	if wrote, err := p.persistConfirmedSpeedPriors(&writer, next, changedFlowKeys); err != nil || wrote && !finalWitnessesCurrent() {
 		withdraw()
 		if err != nil {
 			return RuntimeEnhancementTargetIngestResult{}, err
 		}
-		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
+		return RuntimeEnhancementTargetIngestResult{}, unconfirmed()
 	}
 	for flow, stream := range stagedFlows {
+		key := flow.private.key
+		entry, retained := next.entries[key]
+		if !retained {
+			continue
+		}
 		flow.private.stream = *stream
+		if stream.responseOfferIssued {
+			flow.private.shortRetry = nil
+		}
 		if stream.Progress.Terminal {
 			// Only the durable acknowledgment AND final authenticated source
 			// checks above can retire custody. A failed write keeps the original
 			// handle/cursor available for retry; this never closes its socket.
 			flow.private.shortRetry = nil
 			retireDurableScopedTransferFlow(p.cache, flow, now)
-			key := flow.private.key
-			entry := next.entries[key]
 			entry.completedPassive = sealCompletedPassiveHealth(entry, flow.private.facts.AttemptID, flow, now)
 			next.entries[key] = entry
 		}
 	}
-	for _, witness := range acceptedWitnesses {
+	for _, admitted := range acceptedWitnesses {
+		if admitted.flow != nil {
+			continue
+		}
+		witness := admitted.w
 		facts := witness.Facts()
 		if facts.Flow != nil || facts.Kind != "adapter_error" ||
 			facts.ErrorKind != "connection_refused" && facts.ErrorKind != "proxy_connect_rejected" &&
 				facts.ErrorKind != "dial_timeout" && !scopedTCPTransportFailure(facts.ErrorKind) {
 			continue
 		}
-		if key, valid := p.key(witness.Lease(), facts.Query, now); valid {
-			entry := next.entries[key]
+		if key, valid := p.key(admitted.lease, facts.Query, now); valid {
+			entry, retained := next.entries[key]
+			if !retained {
+				continue
+			}
 			entry.completedPassive = sealCompletedPassiveHealth(entry, facts.AttemptID, nil, now)
 			next.entries[key] = entry
 		}
 	}
-	p.cache.view.Store(next)
-	acknowledgeScopedNonFlowSettlement(next, settledNonFlows)
-	for _, ack := range settledDatagrams {
-		// A larger legal input batch can truncate earlier staged diagnostics.
-		// Settlement still requires the exact original receipt to survive in
-		// the committed bounded sidecar; valid-but-unretained is not ACK.
-		found, exact := scopedDatagramAttemptRetained(next.entries[ack.key], ack.exact, ack.chain)
-		if found && exact {
-			settleScopedDatagramExchange(ack.w, ack.exact)
+	// A session-only revisit can rely on the exact completed flows above.
+	// No pre-commit, restored or unrelated observation can issue one. Do not
+	// route this through the durable passive-qualification transaction.
+	if p.network.StableUnderlaySHA256 == "" && len(interactionSources) > 0 {
+		at := p.clock().UnixMilli()
+		for key, query := range interactionSources {
+			entry, exists := next.entries[key]
+			if !exists || key.Target.Protocol != routing.TargetTCP || (len(next.revisits) == 0 && !entry.mayRevisit(query, at)) ||
+				!p.passiveRuleContextKnown(key) || len(qualificationEvents[key]) == 0 {
+				continue
+			}
+			p.confirmInteraction(ctx, key, query, entry, qualificationEvents[key], at, next)
 		}
 	}
+	next.indexDeliveries(previous, interactionSources, qualificationEvents, p.clock().UnixMilli())
+	p.cache.view.Store(next)
+	quicCounts.publish()
+	settle(next)
 	return result, nil
 }
 
 // A failed final receipt fence cannot authenticate this batch's new facts.
-// Keep already published private snapshots unchanged, including an earlier
-// accepted receipt for the same target. Committed new facts remain diagnostic
-// in Store state; they do not enter this authenticated read view. The caller
+// Preserve the committed raw ledger and intersect prior authority with
+// the surviving events. In particular the next write cannot erase a raw
+// diagnostic or resurrect an evicted event for the same target. The caller
 // CAS must not overwrite an intervening view or global durability withdrawal.
 func scopedIngestWithdrawnView(previous, next *runtimeEnhancementTargetLearningView, changedFlowKeys map[runtimeEnhancementLearningKey]struct{}) *runtimeEnhancementTargetLearningView {
 	inert := newRuntimeEnhancementTargetLearningStore(runtimeEnhancementTargetCacheStateFromView(next)).view.Load()
+	inert.evictions = next.evictions
 	for key := range changedFlowKeys {
 		if entry, retained := inert.entries[key]; retained {
 			entry.nativeAuthenticationOrigin = nativeAuthenticationPostPersistFlowWithdraw
@@ -1418,31 +1754,16 @@ func scopedIngestWithdrawnView(previous, next *runtimeEnhancementTargetLearningV
 			if _, activeFlowChanged := changedFlowKeys[key]; activeFlowChanged {
 				if passive := entry.completedPassive; passive != nil {
 					withdrawn := inert.entries[key]
-					snapshot := passive.snapshot
-					snapshot.Records = nil
-					for _, record := range next.entries[key].snapshot.Records {
-						events := []routing.TargetObservation{}
-						for _, event := range record.Events {
-							if slices.ContainsFunc(passive.snapshot.Records, func(prior routing.TargetEvidenceRecord) bool {
-								return prior.Key == record.Key && prior.TargetEpoch == record.TargetEpoch && slices.Contains(prior.Events, event)
-							}) {
-								events = append(events, event)
-							}
-						}
-						if len(events) != 0 {
-							record.Events = events
-							snapshot.Records = append(snapshot.Records, record)
-						}
-					}
-					if len(snapshot.Records) == 0 {
+					withdrawn.snapshot, withdrawn.adoptions = passive.snapshot, passive.adoptions
+					if !withdrawn.retainConfirmed(next.entries[key]) {
 						continue
-					} // Do not restore evicted/cleared facts.
-					withdrawn.snapshot, withdrawn.adoptions = snapshot, passive.adoptions
+					}
 					withdrawn.responseStarts = sealedResponseStarts(passive.responseStarts, next.entries[key].responseStarts, nil, next.observedAt)
 					withdrawn.automaticGroupCurrent = entry.automaticGroupCurrent
 					withdrawn.chainCaptures, withdrawn.chainFence = passive.chainCaptures, passive.chainFence
 					withdrawn.nativeAuthenticated, withdrawn.nativeAuthenticationOrigin = true, ""
 					sealed := *passive
+					sealed.snapshot, sealed.adoptions = withdrawn.snapshot, withdrawn.adoptions
 					sealed.checkpoint = intersectCompletedTransferCheckpoint(passive.checkpoint, next.entries[key], next.observedAt)
 					rememberCompletedPendingTrial(sealed.checkpoint, entry, next.entries[key], next.observedAt)
 					if entry.trial == nil {
@@ -1473,51 +1794,76 @@ func scopedIngestWithdrawnView(previous, next *runtimeEnhancementTargetLearningV
 				}
 				continue // This batch's running windows never enter the sealed checkpoint.
 			}
-			inert.entries[key] = entry
+			if entry.nativeAuthenticated && entry.retainConfirmed(next.entries[key]) {
+				inert.entries[key] = entry
+			}
 		}
 	}
 	return inert
+}
+
+// Records have unique keys and at most MaxTargetEvidencePerEntry events
+// per path. Match the complete original fact, including its admission and
+// deadline, without hashing and copying every observation into another map.
+func (h *runtimeCompletedPassiveHealth) priorEvents(key routing.TargetEvidenceKey) []routing.TargetObservation {
+	if h != nil {
+		for i := range h.snapshot.Records {
+			if r := &h.snapshot.Records[i]; r.Key == key {
+				return r.Events
+			}
+		}
+	}
+	return nil
+}
+
+func (h *runtimeCompletedPassiveHealth) retainedAdoption(current *RuntimeEnhancementTargetTransferAdoption) bool {
+	if h != nil {
+		for i := range h.adoptions {
+			old := &h.adoptions[i]
+			if (old.AdapterChain == nil) == (current.AdapterChain == nil) && sameScopedAdoption(old, current) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Called only after final fences for a durably settled flow or exact typed
 // non-flow failure. Neither raw history nor another active stream can mint it.
 func sealCompletedPassiveHealth(entry runtimeEnhancementTargetLearningEntry, attemptID string, flow *RuntimeEnhancementTargetFlow, now int64) *runtimeCompletedPassiveHealth {
 	completedFlow := flow != nil
-	priorEvents := map[routing.TargetObservation]bool{}
-	if old := entry.completedPassive; old != nil {
-		for _, record := range old.snapshot.Records {
-			for _, event := range record.Events {
-				priorEvents[event] = true
-			}
-		}
-	}
 	snapshot := entry.snapshot
 	snapshot.Paths, snapshot.Leases = slices.Clone(snapshot.Paths), slices.Clone(snapshot.Leases)
 	snapshot.Records = nil
 	for _, record := range entry.snapshot.Records {
-		events := make([]routing.TargetObservation, 0, len(record.Events))
-		for _, event := range record.Events {
-			if priorEvents[event] || completedFlow && (event.RequestID == attemptID || event.RequestID == attemptID+":target_tcp_connected") ||
-				!completedFlow && event.RequestID == attemptID && event.AttemptID == attemptID && event.Outcome == routing.TargetEvidenceFailure {
-				events = append(events, event)
+		prior := entry.completedPassive.priorEvents(record.Key)
+		var events []routing.TargetObservation
+		for i := range record.Events {
+			event := &record.Events[i]
+			if completedFlow && (event.RequestID == attemptID || event.RequestID == attemptID+":target_tcp_connected") ||
+				!completedFlow && event.RequestID == attemptID && event.AttemptID == attemptID && event.Outcome == routing.TargetEvidenceFailure ||
+				slices.Contains(prior, *event) {
+				if events == nil {
+					events = make([]routing.TargetObservation, 0, len(record.Events))
+				}
+				events = append(events, *event)
 			}
 		}
 		if len(events) != 0 {
+			if snapshot.Records == nil {
+				snapshot.Records = make([]routing.TargetEvidenceRecord, 0, len(entry.snapshot.Records))
+			}
 			record.Events = events
 			snapshot.Records = append(snapshot.Records, record)
 		}
 	}
-	adoptions := []RuntimeEnhancementTargetTransferAdoption{}
-	for _, adoption := range entry.adoptions {
-		// The two callers have separately proved either the exact durable
-		// flow terminal or typed non-flow failure. Preserve only that mode's
-		// terminal adoption alongside its sealed passive event.
-		if adoption.AttemptID == attemptID && (completedFlow && adoption.Stage == "transport_closed" || !completedFlow && adoption.Stage == "adapter_error") {
-			adoptions = append(adoptions, adoption)
-		} else if old := entry.completedPassive; old != nil && slices.ContainsFunc(old.adoptions, func(prior RuntimeEnhancementTargetTransferAdoption) bool {
-			return reflect.DeepEqual(prior, adoption)
-		}) {
-			adoptions = append(adoptions, adoption)
+	adoptions := make([]RuntimeEnhancementTargetTransferAdoption, 0, len(entry.adoptions))
+	for i := range entry.adoptions {
+		// Preserve only this mode's exact terminal and previously sealed rows.
+		adoption := &entry.adoptions[i]
+		if adoption.AttemptID == attemptID && (completedFlow && adoption.Stage == "transport_closed" || !completedFlow && adoption.Stage == "adapter_error") ||
+			entry.completedPassive.retainedAdoption(adoption) {
+			adoptions = append(adoptions, *adoption)
 		}
 	}
 	chains := map[string]runtimeScopedNativeChainCapture{}
@@ -1558,7 +1904,7 @@ func sealedResponseStarts(previous, retained []runtimeScopedResponseStart, compl
 	for _, s := range previous {
 		old[sampleKey{s.AttemptID, s.CandidateIdentity, s.ObservedAtUnixMS}] = s
 	}
-	var result []runtimeScopedResponseStart
+	result := make([]runtimeScopedResponseStart, 0, len(retained))
 	for _, s := range retained {
 		if s.ValidUntilUnixMS <= now {
 			continue
@@ -1570,6 +1916,9 @@ func sealedResponseStarts(previous, retained []runtimeScopedResponseStart, compl
 		if prior, ok := old[sampleKey{s.AttemptID, s.CandidateIdentity, s.ObservedAtUnixMS}]; ok && prior.ValidUntilUnixMS > now {
 			result = append(result, prior)
 		}
+	}
+	if len(result) == 0 {
+		return nil
 	}
 	return result
 }
@@ -1907,6 +2256,14 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 		// remote handshake. Retain the unknown dial prior without promoting it.
 	case "adapter_error":
 		switch facts.ErrorKind {
+		case "dns_failure", "dns_timeout":
+			// DNS for the direct target describes a pre-dial attempt, not
+			// the health, RTT or reachability of an outbound transport.
+			if facts.Query.Target.Identity.Protocol != routing.TargetTCP || entry.candidates[index].Direction != "direct" ||
+				facts.Flow != nil || facts.Trial != nil || facts.UploadBytes != 0 || facts.DownloadBytes != 0 {
+				return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
+			}
+			facts.ElapsedMS = 0
 		case "connection_refused":
 			outcome, code, confidence = routing.TargetEvidenceFailure, "dial_refused", 10000
 		case "proxy_connect_rejected":
@@ -1928,7 +2285,9 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 		}
 	case "transport_closed":
 		level = routing.TargetEvidenceBidirectional
-		outcome, code, confidence = scopedBidirectionalOutcome(facts.UploadBytes, facts.DownloadBytes, false)
+		if !facts.TLSReplyExcluded {
+			outcome, code, confidence = scopedBidirectionalOutcome(facts.UploadBytes, facts.DownloadBytes, false)
+		}
 	case "datagram_bidirectional":
 		if facts.Query.Target.Identity.Protocol != routing.TargetUDP || facts.UploadBytes == 0 || facts.DownloadBytes == 0 {
 			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
@@ -1972,45 +2331,4 @@ func scopedPassiveFactDeadline(observed, ttl, dnsUntil int64) int64 {
 		until = min(until, dnsUntil)
 	}
 	return until
-}
-
-func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, now int64) {
-	count := func() int {
-		total := 0
-		for _, entry := range view.entries {
-			seen := map[routing.BoundPathRef]bool{}
-			for _, record := range entry.snapshot.Records {
-				seen[record.Key.Path] = true
-			}
-			total += len(seen)
-		}
-		return total
-	}
-	for key, entry := range view.entries {
-		entry.adoptions = scopedAdoptionsAt(entry.adoptions, now)
-		entry.datagramAttempts = scopedDatagramAttemptsAt(entry.datagramAttempts, now)
-		view.entries[key] = entry
-		alive := now < entry.udpTransfer.until() || len(entry.adoptions) != 0 || len(entry.datagramAttempts) != 0 || entry.transfer != nil && now < entry.transfer.Decision.ValidUntilUnixMS+defaultTransferDecisionTTLMS
-		for _, record := range entry.snapshot.Records {
-			if record.Summary.ValidUntilUnixMS > now {
-				alive = true
-				break
-			}
-		}
-		if !alive {
-			delete(view.entries, key)
-		}
-	}
-	for len(view.entries) > maxRuntimeEnhancementTargetPairs || count() > maxRuntimeEnhancementTargetPairs {
-		var oldest runtimeEnhancementLearningKey
-		at := int64(0)
-		order := ""
-		for key, entry := range view.entries {
-			if at == 0 || entry.lastUsed < at || entry.lastUsed == at && entry.order < order {
-				oldest, at, order = key, entry.lastUsed, entry.order
-			}
-		}
-		delete(view.entries, oldest)
-		view.discardThrough = max(view.discardThrough, now)
-	}
 }

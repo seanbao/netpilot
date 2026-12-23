@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/seanbao/netpilot/internal/appservice"
+	native "github.com/seanbao/netpilot/mobile/mihomo"
 )
 
 // A deterministic control-worker clock/queue. These callbacks have no Core or
@@ -120,7 +121,7 @@ func awaitRenewalTest(t *testing.T, clock *renewalTestClock, predicate func() bo
 // ACK/source/bytes and the unchanged Close deadline are exercised by the Native
 // composition test, never by these scheduling literals.
 func TestScopedWorkerDeferredMaintenanceCannotBeExtendedByAnotherBatch(t *testing.T) {
-	for _, release := range []string{"clear", "successor_batch", "expiry", "busy_then_clear"} {
+	for _, release := range []string{"clear", "successor_batch", "expiry", "busy_then_clear", "handoff_after_clear"} {
 		t.Run(release, func(t *testing.T) {
 			c, service, _, _, _, _ := scopedControllerFixture(t)
 			c.learner, c.service = &appservice.RuntimeEnhancementTargetLearner{}, service
@@ -139,8 +140,13 @@ func TestScopedWorkerDeferredMaintenanceCannotBeExtendedByAnotherBatch(t *testin
 				return nil // Deliberately not a per-row ACK.
 			}
 			key := new(int)
+			var handoff chan struct{}
+			if release == "handoff_after_clear" {
+				handoff = make(chan struct{})
+			}
+			deadline := start.Add(scopedLeaseRenewalLead + 25*time.Millisecond).UnixMilli()
 			c.ports.renewals = func() []scopedLeaseRenewal {
-				return []scopedLeaseRenewal{{lane: 2, key: key, deadline: start.Add(scopedLeaseRenewalLead + 25*time.Millisecond).UnixMilli(), refresh: func(context.Context) error {
+				return []scopedLeaseRenewal{{lane: 2, key: key, deadline: deadline, pendingHandoffs: func() <-chan struct{} { return handoff }, refresh: func(context.Context) error {
 					renewals.Add(1)
 					clock.signal()
 					return nil
@@ -178,9 +184,142 @@ func TestScopedWorkerDeferredMaintenanceCannotBeExtendedByAnotherBatch(t *testin
 				c.mu.Unlock()
 			}
 			clock.advance(100 * time.Millisecond)
+			if handoff != nil {
+				awaitRenewalTest(t, clock, func() bool { return clock.activeAt(time.UnixMilli(deadline).Add(-scopedHandoffRenewalReserve)) })
+				if renewals.Load() != 0 {
+					t.Fatal("terminal release bypassed an outstanding TCP handoff")
+				}
+				close(handoff)
+			}
 			awaitRenewalTest(t, clock, func() bool { return renewals.Load() == 1 })
 			if w.until != until {
 				t.Fatal("maintenance changed the old deadline")
+			}
+		})
+	}
+}
+
+const (
+	renewalAt30s = 30*time.Second - scopedLeaseRenewalLead
+	handoffAt30s = 30*time.Second - scopedHandoffRenewalReserve
+	renewalAt60s = 60*time.Second - scopedLeaseRenewalLead
+)
+
+func TestScopedRenewalHandoffKeepsAFullSetupWindow(t *testing.T) {
+	start := time.Unix(1000, 0)
+	deadline := start.Add(30 * time.Second)
+	busy := make(chan struct{})
+	r := scopedLeaseRenewal{
+		lane: 2, deadline: deadline.UnixMilli(),
+		pendingHandoffs: func() <-chan struct{} { return busy },
+	}
+	due := start.Add(renewalAt30s)
+	done, wait := r.handoffWait(due)
+	if done != busy || wait <= 0 {
+		t.Fatal("normal maintenance must still yield to the in-flight setup")
+	}
+	end := due.Add(wait + scopedEnhancementControllerBudget)
+	if remaining := deadline.Sub(end); remaining <= native.ScopedSetupWindow {
+		t.Fatalf("after handoff and refresh only %s remains, need more than %s for setup", remaining, native.ScopedSetupWindow)
+	}
+	late := deadline.Add(-native.ScopedSetupWindow - time.Millisecond)
+	if done, wait := r.handoffWait(late); done != nil || wait != 0 {
+		t.Fatal("a late worker must not add a second delay")
+	}
+}
+
+func TestScopedWorkerWaitsForTCPHandoffWithoutDelayingPeerRenewals(t *testing.T) {
+	for _, end := range []string{"handoff", "cutoff", "expired", "replacement", "stop"} {
+		t.Run(end, func(t *testing.T) {
+			clock := &renewalTestClock{now: time.Unix(1000, 0), changed: make(chan struct{}, 32)}
+			start := clock.Now()
+			handoff := make(chan struct{})
+			var reads, checks, replacements atomic.Int32
+			var calls [3]atomic.Int32
+			var replaced atomic.Bool
+			c := &scopedEnhancementController{}
+			c.ports.now, c.ports.newTimer = clock.Now, clock.NewTimer
+			rows := []scopedLeaseRenewal{
+				{lane: 0, key: new(int), deadline: start.Add(31 * time.Second).UnixMilli()},
+				{lane: 1, key: new(int), deadline: start.Add(31500 * time.Millisecond).UnixMilli()},
+				{lane: 2, key: new(int), deadline: start.Add(30 * time.Second).UnixMilli()},
+			}
+			for i := range rows {
+				rows[i].pendingHandoffs = func() <-chan struct{} {
+					if i != 2 || !c.mu.TryLock() {
+						t.Error("handoff queried for a peer or under the controller lock")
+						return nil
+					}
+					c.mu.Unlock()
+					checks.Add(1)
+					return handoff
+				}
+				rows[i].refresh = func(context.Context) error {
+					calls[i].Add(1)
+					clock.signal()
+					return nil
+				}
+			}
+			successor := scopedLeaseRenewal{lane: 2, key: new(int), deadline: start.Add(60 * time.Second).UnixMilli(),
+				refresh: func(context.Context) error { replacements.Add(1); clock.signal(); return nil }}
+			c.ports.renewals = func() []scopedLeaseRenewal {
+				reads.Add(1)
+				defer clock.signal()
+				if replaced.Load() {
+					return []scopedLeaseRenewal{successor}
+				}
+				return rows
+			}
+			wake, done := make(chan struct{}, 1), make(chan struct{})
+			go func() { defer close(done); c.runWorker(wake) }()
+			t.Cleanup(func() {
+				select {
+				case <-done:
+				default:
+					close(wake)
+					<-done
+				}
+			})
+			at := func(d time.Duration) bool { return clock.activeAt(start.Add(d)) }
+			awaitRenewalTest(t, clock, func() bool { return at(renewalAt30s) })
+			clock.advance(renewalAt30s)
+			awaitRenewalTest(t, clock, func() bool { return at(renewalAt30s+time.Second) && at(handoffAt30s) })
+			before := reads.Load()
+			wake <- struct{}{}
+			awaitRenewalTest(t, clock, func() bool { return reads.Load() > before })
+			clock.advance(time.Second)
+			awaitRenewalTest(t, clock, func() bool { return calls[0].Load() == 1 && at(renewalAt30s+1500*time.Millisecond) })
+			clock.advance(500 * time.Millisecond)
+			awaitRenewalTest(t, clock, func() bool { return calls[1].Load() == 1 })
+			if calls[2].Load() != 0 || checks.Load() != 1 || !at(handoffAt30s) {
+				t.Fatal("wake or peer renewal bypassed or rebased the handoff wait")
+			}
+			switch end {
+			case "handoff":
+				close(handoff)
+			case "cutoff":
+				clock.advance(handoffAt30s - renewalAt30s - 1500*time.Millisecond)
+			case "expired":
+				clock.advance(scopedLeaseRenewalLead - time.Second)
+			case "replacement":
+				replaced.Store(true)
+				wake <- struct{}{}
+				awaitRenewalTest(t, clock, func() bool { return at(renewalAt60s) && !at(handoffAt30s) })
+				close(handoff)
+				clock.advance(30 * time.Second)
+				awaitRenewalTest(t, clock, func() bool { return replacements.Load() == 1 })
+			case "stop":
+				close(wake)
+				<-done
+				close(handoff)
+			}
+			want := int32(0)
+			if end == "handoff" || end == "cutoff" {
+				want = 1
+			}
+			awaitRenewalTest(t, clock, func() bool { return calls[2].Load() == want && clock.activeCount() == 0 })
+			if checks.Load() != 1 {
+				t.Fatal("the same handoff was polled")
 			}
 		})
 	}
@@ -220,13 +359,13 @@ func TestScopedWorkerRenewsWholeOwnedCollectionBeforeExpiryAndStopsWithoutPollin
 			<-done
 		}
 	})
-	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(25 * time.Second)) })
-	clock.advance(24 * time.Second)
+	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt30s)) })
+	clock.advance(renewalAt30s - time.Second)
 	if calls.Load() != 0 {
 		t.Fatal("renewal polled before its collection deadline")
 	}
 	clock.advance(time.Second)
-	awaitRenewalTest(t, clock, func() bool { return calls.Load() == 1 && clock.activeAt(start.Add(55*time.Second)) })
+	awaitRenewalTest(t, clock, func() bool { return calls.Load() == 1 && clock.activeAt(start.Add(renewalAt60s)) })
 	// Missing admission removes new work, but does not prove that the exact
 	// scheduled holder is gone. Keep only its old timer; a late delivery after
 	// the original deadline must not run or revive it.
@@ -234,7 +373,7 @@ func TestScopedWorkerRenewsWholeOwnedCollectionBeforeExpiryAndStopsWithoutPollin
 	rows = nil
 	mu.Unlock()
 	wake <- struct{}{}
-	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(55 * time.Second)) })
+	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt60s)) })
 	clock.advance(60 * time.Second)
 	close(wake)
 	<-done
@@ -281,11 +420,11 @@ func TestScopedWorkerFailedUnknownOrNonAdvancingLeaseGetsOnlyOneAttempt(t *testi
 					<-done
 				}
 			})
-			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(25 * time.Second)) })
+			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt30s)) })
 			if scenario == "expired" {
 				clock.advance(30 * time.Second)
 			} else {
-				clock.advance(25 * time.Second)
+				clock.advance(renewalAt30s)
 				awaitRenewalTest(t, clock, func() bool { return calls.Load() == 1 })
 			}
 			awaitRenewalTest(t, clock, func() bool { return snapshots.Load() >= 2 && clock.activeCount() == 0 })
@@ -373,8 +512,8 @@ func TestScopedWorkerSameDeadlineReplacementCannotBypassAttemptFloorAcrossMissin
 			<-done
 		}
 	})
-	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(25 * time.Second)) })
-	clock.advance(25 * time.Second)
+	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt30s)) })
+	clock.advance(renewalAt30s)
 	awaitRenewalTest(t, clock, func() bool { return attempts.Load() == 1 && reads.Load() >= 2 && clock.activeCount() == 0 })
 	mu.Lock()
 	visible = true // The later Install wake can now see B with the same deadline.
@@ -389,7 +528,7 @@ func TestScopedWorkerSameDeadlineReplacementCannotBypassAttemptFloorAcrossMissin
 	row = scopedLeaseRenewal{lane: 2, key: ckey, deadline: start.Add(60 * time.Second).UnixMilli(), refresh: func(context.Context) error { attempts.Add(1); clock.signal(); return nil }}
 	mu.Unlock()
 	wake <- struct{}{}
-	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(55 * time.Second)) })
+	awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt60s)) })
 	clock.advance(29 * time.Second)
 	awaitRenewalTest(t, clock, func() bool { return attempts.Load() == 2 && clock.activeCount() == 0 })
 	clock.advance(time.Hour)
@@ -474,20 +613,20 @@ func TestScopedWorkerKeepsOriginalScheduledTicketAcrossUnknownAdmissionWithoutPo
 					<-done
 				}
 			})
-			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(25 * time.Second)) })
+			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt30s)) })
 			admitted.Store(false)
 			if scenario == "cleared" || scenario == "source-revoked" {
 				sourceCurrent.Store(false)
 			}
 			wake <- struct{}{} // A successful empty flush; no later wake follows.
-			awaitRenewalTest(t, clock, func() bool { return snapshots.Load() >= 2 && clock.activeAt(start.Add(25*time.Second)) })
+			awaitRenewalTest(t, clock, func() bool { return snapshots.Load() >= 2 && clock.activeAt(start.Add(renewalAt30s)) })
 			if scenario == "closed" {
 				close(wake)
 				<-done
 				clock.advance(30 * time.Second)
 			} else {
 				reads := snapshots.Load()
-				clock.advance(24 * time.Second)
+				clock.advance(renewalAt30s - time.Second)
 				if attempts.Load() != 0 || snapshots.Load() != reads {
 					t.Fatal("unknown admission caused polling or early callback")
 				}
@@ -552,12 +691,14 @@ func TestScopedWorkerMissingLaneRetainsItsOriginalDeadlineWhileOtherLaneRemainsV
 					<-done
 				}
 			})
-			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(25 * time.Second)) })
+			awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(renewalAt30s)) })
 			visible[missing].Store(false)
 			wake <- struct{}{}
-			awaitRenewalTest(t, clock, func() bool { return reads.Load() >= 2 && clock.activeAt(start.Add(25*time.Second)) })
-			clock.advance(25 * time.Second)
-			awaitRenewalTest(t, clock, func() bool { return calls[0].Load() == 1 && clock.activeAt(start.Add(35*time.Second)) })
+			awaitRenewalTest(t, clock, func() bool { return reads.Load() >= 2 && clock.activeAt(start.Add(renewalAt30s)) })
+			clock.advance(renewalAt30s)
+			awaitRenewalTest(t, clock, func() bool {
+				return calls[0].Load() == 1 && clock.activeAt(start.Add(40*time.Second-scopedLeaseRenewalLead))
+			})
 			clock.advance(10 * time.Second)
 			awaitRenewalTest(t, clock, func() bool { return calls[1].Load() == 1 && clock.activeCount() == 0 })
 			clock.advance(time.Hour)

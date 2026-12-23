@@ -6,6 +6,7 @@ enum ProfileImportIssue {
   noProxyNodes,
   noProxyGroups,
   noStaticRules,
+  dnsOutboundReference,
   compatibilityReview,
 }
 
@@ -17,6 +18,7 @@ final class ProfileImportPresentation {
     required Iterable<String> knownTechnicalWarnings,
     this.ownerRules,
     this.localDirectDefault = false,
+    this.directMatchOnly = false,
   })  : issues = List<ProfileImportIssue>.unmodifiable(issues),
         knownTechnicalWarnings =
             List<String>.unmodifiable(knownTechnicalWarnings);
@@ -27,6 +29,7 @@ final class ProfileImportPresentation {
   final List<String> knownTechnicalWarnings;
   final ProfileOwnerRuleWarning? ownerRules;
   final bool localDirectDefault;
+  final bool directMatchOnly;
 
   int get technicalWarningCount =>
       knownTechnicalWarnings.length + compatibilityWarningCount;
@@ -36,6 +39,7 @@ const _ownerRuleCapabilityWarning =
     'profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution';
 const profileOwnerRuleLocationsWarningPrefix = 'owner-rule-locations-v1:';
 const _ownerRuleLookupDisabled = 'owner-rule-process-lookup-disabled';
+const _dnsReference = 'dns-outbound-reference';
 const _localDirectDefault = 'NetPilot local direct default';
 const _structuralWarnings = <String>{
   'no proxies found',
@@ -46,6 +50,7 @@ const _knownTechnicalWarnings = <String>{
   ..._structuralWarnings,
   _ownerRuleCapabilityWarning,
   _ownerRuleLookupDisabled,
+  _dnsReference,
   _localDirectDefault,
 };
 
@@ -124,10 +129,21 @@ ProfileOwnerRuleWarning? _parseOwnerRuleWarning(String warning) {
 ProfileImportPresentation profileImportPresentation(ProfileView profile,
     {bool androidConnectionOwnerRulesAvailable = false}) {
   final issues = <ProfileImportIssue>[];
-  if (profile.nodes.isEmpty) {
+  // Only the parsed policy can establish this. A missing section alone,
+  // the filename or a substring of the pasted YAML is never sufficient.
+  final directMatchOnly = profile.nodes.isEmpty &&
+      profile.proxyGroups.isEmpty &&
+      profile.rules.length == 1 &&
+      profile.rules.single.kind == 'MATCH' &&
+      profile.rules.single.policy == 'DIRECT' &&
+      profile.warnings.every((warning) =>
+          warning == 'no proxies found' ||
+          warning == 'no proxy-groups found' ||
+          warning == _dnsReference);
+  if (profile.nodes.isEmpty && !directMatchOnly) {
     issues.add(ProfileImportIssue.noProxyNodes);
   }
-  if (profile.proxyGroups.isEmpty) {
+  if (profile.proxyGroups.isEmpty && !directMatchOnly) {
     issues.add(ProfileImportIssue.noProxyGroups);
   }
   if (profile.rules.isEmpty) {
@@ -157,6 +173,9 @@ ProfileImportPresentation profileImportPresentation(ProfileView profile,
           (ownerRules?.locations.any(
                   (rule) => rule.externalClassical || rule.needsDesktopPath) ??
               false));
+  if (warnings.contains(_dnsReference)) {
+    issues.add(ProfileImportIssue.dnsOutboundReference);
+  }
   final compatibilityWarningCount = warnings.length - knownWarnings.length;
   if (compatibilityWarningCount > 0) {
     issues.add(ProfileImportIssue.compatibilityReview);
@@ -172,5 +191,6 @@ ProfileImportPresentation profileImportPresentation(ProfileView profile,
     knownTechnicalWarnings: knownWarnings,
     ownerRules: ownerRules,
     localDirectDefault: localDirectDefault,
+    directMatchOnly: directMatchOnly,
   );
 }

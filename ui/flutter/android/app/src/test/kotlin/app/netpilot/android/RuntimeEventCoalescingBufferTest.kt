@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -229,6 +230,44 @@ class RuntimeEventCoalescingBufferTest {
         assertEquals(0L, buffer.pendingCount())
         assertEquals(1L, buffer.droppedCount())
         assertEquals(RuntimeEventBufferOffer.Stopped, buffer.offer(listOf(2)))
+    }
+
+    @Test
+    fun `failure after receipt removes only accepted versions and does not strand new work`() {
+        val buffer = RuntimeEventCoalescingBuffer<String, Event>(maxPendingItems = 4, keyOf = Event::id)
+        buffer.offer(listOf(Event("old"), Event("active")))
+        val claim = checkNotNull(buffer.currentDrainClaim())
+        assertThrows(IllegalStateException::class.java) {
+            buffer.drainWithReceipt(claim) { _, acknowledge ->
+                acknowledge()
+                buffer.offer(listOf(Event("active", 2), Event("fresh")))
+                error("planning conflict after acknowledgement")
+            }
+        }
+        assertEquals(2L, buffer.pendingItemCount())
+        assertEquals(RuntimeEventBufferOffer.ScheduleDrain, buffer.requestDrain())
+        buffer.drainCurrent {
+            assertEquals(listOf(Event("fresh"), Event("active", 2)), it)
+            true
+        }
+        assertEquals(0L, buffer.pendingItemCount())
+    }
+
+    @Test
+    fun `late core acknowledgement cannot remove a replacement drain's payload`() {
+        val buffer = intBuffer(capacity = 4)
+        buffer.offer(listOf(1))
+        val claim = checkNotNull(buffer.currentDrainClaim())
+        buffer.drainWithReceipt(claim) { _, acknowledge ->
+            buffer.releaseDrain(claim)
+            assertEquals(RuntimeEventBufferOffer.ScheduleDrain, buffer.offer(listOf(2)))
+            acknowledge()
+        }
+        buffer.drainCurrent { items ->
+            assertEquals(listOf(1, 2), items)
+            true
+        }
+        assertEquals(0L, buffer.pendingItemCount())
     }
 
     private fun intBuffer(capacity: Int) = RuntimeEventCoalescingBuffer<Int, Int>(

@@ -6,11 +6,13 @@ import (
 	"net/netip"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/arc"
 	"github.com/metacubex/mihomo/common/lru"
 	"github.com/metacubex/mihomo/common/singleflight"
+	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
@@ -46,7 +48,7 @@ type Resolver struct {
 	fallbackDomainFilters []C.DomainMatcher
 	fallbackIPFilters     []C.IpMatcher
 	fallbackLazyQuery     bool
-	group                 *singleflight.Group[*D.Msg] // belongs to the current cache generation
+	group                 atomic.Pointer[singleflight.Group[*D.Msg]] // one per cache generation
 	cache                 dnsCache
 	cacheWriteMu          sync.Mutex
 	cacheRevision         uint64
@@ -54,61 +56,68 @@ type Resolver struct {
 	defaultResolver       *Resolver
 }
 
-func (r *Resolver) LookupIPPrimaryIPv4(ctx context.Context, host string) (ips []netip.Addr, err error) {
-	ch := make(chan []netip.Addr, 1)
-	go func() {
-		defer close(ch)
-		ip, err := r.lookupIP(ctx, host, D.TypeAAAA)
-		if err != nil {
-			return
-		}
-		ch <- ip
-	}()
-
-	ips, err = r.lookupIP(ctx, host, D.TypeA)
-	if err == nil {
-		return
-	}
-
-	ip, open := <-ch
-	if !open {
-		return nil, resolver.ErrIPNotFound
-	}
-
-	return ip, nil
+func (r *Resolver) LookupIPPrimaryIPv4(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupBoth(ctx, host, true)
 }
 
-func (r *Resolver) LookupIP(ctx context.Context, host string) (ips []netip.Addr, err error) {
-	ch := make(chan []netip.Addr, 1)
+func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupBoth(ctx, host, false)
+}
+
+// The IPv6 grace period applies only when we already have usable IPv4.
+// If A failed, AAAA may be the only answer. Its normal DNS deadline and
+// the caller's budget still apply. Never report a successful empty lookup.
+func (r *Resolver) lookupBoth(ctx context.Context, host string, primaryV4 bool) ([]netip.Addr, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, resolver.LookupError(err)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return []netip.Addr{addr.Unmap()}, nil
+	}
+	type lookupResult struct {
+		ips []netip.Addr
+		err error
+	}
+	ch := make(chan lookupResult, 1)
 	go func() {
-		defer close(ch)
-		ip, err := r.lookupIP(ctx, host, D.TypeAAAA)
-		if err != nil {
-			return
-		}
-
-		ch <- ip
+		ips, err := r.LookupIPv6(ctx, host)
+		ch <- lookupResult{ips, err}
 	}()
-
-	ips, err = r.lookupIP(ctx, host, D.TypeA)
-	var waitIPv6 *time.Timer
-	if r != nil && r.ipv6Timeout > 0 {
-		waitIPv6 = time.NewTimer(r.ipv6Timeout)
-	} else {
-		waitIPv6 = time.NewTimer(100 * time.Millisecond)
-	}
-	defer waitIPv6.Stop()
-	select {
-	case ipv6s, open := <-ch:
-		if !open && err != nil {
-			return nil, resolver.ErrIPNotFound
+	v4, err4 := r.LookupIPv4(ctx, host)
+	var grace <-chan time.Time
+	if err4 == nil {
+		if primaryV4 {
+			return v4, nil
 		}
-		ips = append(ips, ipv6s...)
-	case <-waitIPv6.C:
-		// wait ipv6 result
+		timeout := r.ipv6Timeout
+		if timeout <= 0 {
+			timeout = 100 * time.Millisecond
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		grace = timer.C
 	}
-
-	return ips, nil
+	select {
+	case v6 := <-ch:
+		if err4 == nil {
+			return append(v4, v6.ips...), nil
+		}
+		if v6.err == nil {
+			return v6.ips, nil
+		}
+		// An empty family must not mask a failed query for the other one.
+		if errors.Is(err4, resolver.ErrIPNotFound) {
+			return nil, v6.err
+		}
+		if errors.Is(v6.err, resolver.ErrIPNotFound) {
+			return nil, err4
+		}
+		return nil, resolver.LookupError(errors.Join(err4, v6.err))
+	case <-ctx.Done():
+		return nil, resolver.LookupError(ctx.Err())
+	case <-grace:
+		return v4, nil
+	}
 }
 
 // LookupIPv4 request with TypeA
@@ -186,126 +195,93 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 	if len(m.Question) == 0 {
 		return nil, errors.New("should have one question at least")
 	}
-	q := m.Question[0]
-	domain := msgToDomain(m)
-	r.cacheWriteMu.Lock()
-	if r.group == nil {
-		r.group = new(singleflight.Group[*D.Msg])
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	group := r.group
-	msg, expireTime, hit := getMsgFromCache(r.cache, q)
-	r.cacheWriteMu.Unlock()
-	continueFetch := false
-	defer func() {
-		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			go func() {
-				ctx, cancel := context.WithTimeout(resolver.CarryDNSObservationParent(context.Background(), ctx), resolver.DefaultDNSTimeout)
-				defer cancel()
-				_, _ = r.exchangeWithoutCache(ctx, m, group) // ignore result, just for putMsgToCache
-			}()
+	q := m.Question[0]
+	// ARC and LRU synchronize their own reads. Keep the publication lock
+	// off the cache-hit path, including the private response copy.
+	group := r.group.Load()
+	if group == nil {
+		group = new(singleflight.Group[*D.Msg])
+		if !r.group.CompareAndSwap(nil, group) {
+			group = r.group.Load()
 		}
-	}()
-
-	cacheState = "miss"
+	}
+	msg, expireTime, hit := getMsgFromCache(r.cache, q)
 	if hit {
 		cacheState, cacheValidUntil = "fresh", expireTime.UnixMilli()
-		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", domain, msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
-		now := time.Now()
-		if expireTime.Before(now) {
+		log.Debugln("[DNS] cache hit %s --> %s, expire at %s", msgToDomain(m), msgToLogString(msg), expireTime.Format("2006-01-02 15:04:05"))
+		if expireTime.Before(time.Now()) {
 			cacheState = "stale"
-			setMsgTTL(msg, uint32(1)) // Continue fetch
-			continueFetch = true
+			setMsgTTL(msg, 1)
+			// DoChan owns a single background exchange and a buffered result.
+			// No waiter or retry goroutine is required for stale-while-refresh.
+			r.startExchange(ctx, m, group, time.Time{})
 		} else {
-			// updating TTL by subtracting common delta time from each DNS record
 			updateMsgTTL(msg, uint32(time.Until(expireTime).Seconds()))
 		}
-		return
+		return msg, nil
 	}
-	return r.exchangeWithoutCache(ctx, m, group)
+	cacheState = "miss"
+	waitUntil, _ := ctx.Deadline()
+	ch := r.startExchange(ctx, m, group, waitUntil)
+	var res singleflight.Result[*D.Msg]
+	select {
+	case res = <-ch:
+	case <-ctx.Done():
+		select {
+		case res = <-ch:
+		default:
+			// An existing shared exchange can still satisfy other callers
+			// or populate its own generation. Do not start another query.
+			return nil, ctx.Err()
+		}
+	}
+	if res.Err != nil {
+		return nil, res.Err
+	}
+	if res.Shared {
+		return res.Val.Copy(), nil
+	}
+	return res.Val, nil
 }
 
-// ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
-func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, group *singleflight.Group[*D.Msg]) (msg *D.Msg, err error) {
+func (r *Resolver) startExchange(parent context.Context, query *D.Msg, group *singleflight.Group[*D.Msg], waitUntil time.Time) <-chan singleflight.Result[*D.Msg] {
+	// The caller may cancel or reuse the message while work is in flight.
+	m := query.Copy()
 	q := m.Question[0]
-
-	retryNum := 0
-	retryMax := 3
-	fn := func() (result *D.Msg, err error) {
-		ctx, cancel := context.WithTimeout(resolver.CarryDNSObservationParent(context.Background(), ctx), resolver.DefaultDNSTimeout) // reset timeout in singleflight
+	return group.DoChan(q.String(), func() (*D.Msg, error) {
+		shared := resolver.CarryDNSObservationParent(context.Background(), parent)
+		ctx, cancel := context.WithTimeout(proxydialer.WithDNSWaiterDeadline(shared, waitUntil), resolver.DefaultDNSTimeout)
 		defer cancel()
-		cache := false
-
-		defer func() {
-			if err != nil {
-				result = &D.Msg{}
-				result.Opcode = retryNum
-				retryNum++
-				return
+		var msg *D.Msg
+		var err error
+		cache := true
+		if isIPRequest(q) {
+			msg, err = r.ipExchange(ctx, m)
+		} else {
+			clients := r.matchPolicy(m)
+			if len(clients) == 0 {
+				clients = r.main
 			}
-
-			if cache {
-				r.cacheWriteMu.Lock()
-				defer r.cacheWriteMu.Unlock()
-				if r.group != group {
-					return // An exchange started before the flush cannot refill the cache.
-				}
-				putMsgToCache(r.cache, q, result)
+			msg, cache, err = batchExchange(ctx, clients, m)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cache {
+			r.cacheWriteMu.Lock()
+			defer r.cacheWriteMu.Unlock()
+			if r.group.Load() == group {
+				putMsgToCache(r.cache, q, msg)
 				if r.cacheRevision != ^uint64(0) {
 					r.cacheRevision++
 				}
 			}
-		}()
-
-		isIPReq := isIPRequest(q)
-		if isIPReq {
-			cache = true
-			return r.ipExchange(ctx, m)
 		}
-
-		if matched := r.matchPolicy(m); len(matched) != 0 {
-			result, cache, err = batchExchange(ctx, matched, m)
-			return
-		}
-		result, cache, err = batchExchange(ctx, r.main, m)
-		return
-	}
-
-	ch := group.DoChan(q.String(), fn)
-
-	var result singleflight.Result[*D.Msg]
-
-	select {
-	case result = <-ch:
-		break
-	case <-ctx.Done():
-		select {
-		case result = <-ch: // maybe ctxDone and chFinish in same time, get DoChan's result as much as possible
-			break
-		default:
-			go func() { // start a retrying monitor in background
-				result := <-ch
-				ret, err, shared := result.Val, result.Err, result.Shared
-				if err != nil && !shared && ret.Opcode < retryMax { // retry
-					group.DoChan(q.String(), fn)
-				}
-			}()
-			return nil, ctx.Err()
-		}
-	}
-
-	ret, err, shared := result.Val, result.Err, result.Shared
-	if err != nil && !shared && ret.Opcode < retryMax { // retry
-		group.DoChan(q.String(), fn)
-	}
-
-	if err == nil {
-		msg = ret
-		if shared {
-			msg = msg.Copy()
-		}
-	}
-
-	return
+		return msg, nil
+	})
 }
 
 func (r *Resolver) matchPolicy(m *D.Msg) []dnsClient {
@@ -411,16 +387,22 @@ func (r *Resolver) lookupIP(ctx context.Context, host string, dnsType uint16) (i
 
 	msg, err := r.ExchangeContext(ctx, query)
 	if err != nil {
-		return []netip.Addr{}, err
+		return nil, resolver.LookupError(err)
 	}
-
+	if msg.Rcode != D.RcodeSuccess {
+		return nil, resolver.ErrIPNotFound
+	}
 	ips = msgToIP(msg)
-	ipLength := len(ips)
-	if ipLength == 0 {
-		return []netip.Addr{}, resolver.ErrIPNotFound
+	filtered := ips[:0]
+	for _, addr := range ips {
+		if addr.Is4() == (dnsType == D.TypeA) {
+			filtered = append(filtered, addr)
+		}
 	}
-
-	return
+	if len(filtered) == 0 {
+		return nil, resolver.ErrIPNotFound
+	}
+	return filtered, nil
 }
 
 func (r *Resolver) asyncExchange(ctx context.Context, client []dnsClient, msg *D.Msg) <-chan *result {
@@ -541,13 +523,15 @@ func (rs Resolvers) ClearCache() {
 	rs.forEachResolver(func(r *Resolver) {
 		r.cacheWriteMu.Lock()
 		defer r.cacheWriteMu.Unlock()
-		r.group = nil
 		if r.cache != nil {
 			if r.cacheRevision != ^uint64(0) {
 				r.cacheRevision++
 			}
 			r.cache.Clear()
 		}
+		// Store a fresh generation even when no exchange has run yet. Old
+		// waiters may finish, but cannot refill or join this generation.
+		r.group.Store(new(singleflight.Group[*D.Msg]))
 	})
 }
 

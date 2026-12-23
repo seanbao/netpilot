@@ -11,6 +11,65 @@ import org.junit.Test
 
 class AndroidVpnPhysicalUnderlayRuntimeTest {
     @Test
+    fun aCommittedTunRetainsOnlyItsOwnerDuringLossAndRebinding() {
+        for (reason in listOf(
+            AndroidPhysicalNetworkInvalidationReason.LOST,
+            AndroidPhysicalNetworkInvalidationReason.UNVALIDATED,
+        )) {
+            val fixture = Fixture()
+            fixture.startReadyAndOpen()
+            val tun = fixture.tun.snapshot
+            assertFalse(fixture.runtime.snapshot().retainsTunDuringHandoff(tun))
+            fixture.invalidate(reason)
+            val offline = fixture.runtime.snapshot()
+            assertTrue(offline.retainsTunDuringHandoff(tun))
+            assertFalse(offline.readyForTun(tun))
+            assertFalse(fixture.runtime.protectSocket(9))
+            assertNull(offline.networkHandle)
+            assertTrue(offline.dnsServers.isEmpty())
+            assertFalse(offline.retainsTunDuringHandoff(tun.copy(tunGeneration = 42L)))
+            assertFalse(offline.retainsTunDuringHandoff(tun.copy(pendingTunGeneration = 42L)))
+            assertFalse(offline.retainsTunDuringHandoff(tun.copy(closingOwner = tun.owner)))
+            assertFalse(offline.retainsTunDuringHandoff(tun.copy(closeAttemptInProgress = true)))
+            assertFalse(offline.copy(cleanupPending = true).retainsTunDuringHandoff(tun))
+            var duringApply = false
+            fixture.effects.beforeDns = {
+                val applying = fixture.runtime.snapshot()
+                duringApply = applying.retainsTunDuringHandoff(tun)
+                assertFalse(applying.readyForTun(tun))
+            }
+            fixture.ready(3L, 202L, "cellular")
+            assertTrue(duringApply)
+            val resumed = fixture.runtime.snapshot()
+            assertTrue(resumed.readyForTun(tun))
+            assertFalse(resumed.retainsTunDuringHandoff(tun))
+            assertEquals(offline.physicalEpoch, resumed.physicalEpoch)
+            assertEquals(202L, resumed.networkHandle)
+            assertTrue(fixture.runtime.protectSocket(10))
+            assertEquals(listOf("protect:10:202"), fixture.routeEvents)
+            fixture.runtime.stop()
+            assertFalse(fixture.runtime.snapshot().retainsTunDuringHandoff(tun))
+        }
+    }
+
+    @Test
+    fun failedRegistrationOrRouteCleanupCannotCoverAConfirmedNetworkLoss() {
+        val registration = Fixture()
+        registration.startReadyAndOpen()
+        registration.invalidate(AndroidPhysicalNetworkInvalidationReason.REGISTRATION_FAILED)
+        assertFalse(registration.runtime.snapshot().retainsTunDuringHandoff(registration.tun.snapshot))
+
+        val cleanup = Fixture()
+        cleanup.startReadyAndOpen()
+        cleanup.effects.clearFailure = IllegalStateException("clear failed")
+        cleanup.invalidate(AndroidPhysicalNetworkInvalidationReason.LOST)
+        val snapshot = cleanup.runtime.snapshot()
+        assertFalse(snapshot.retainsTunDuringHandoff(cleanup.tun.snapshot))
+        assertFalse(snapshot.readyForTun(cleanup.tun.snapshot))
+        assertFalse(cleanup.runtime.protectSocket(11))
+    }
+
+    @Test
     fun startReserveEstablishCommitAndProtectShareOneExactPhysicalEpoch() {
         val fixture = Fixture()
         fixture.runtime.start()
@@ -831,6 +890,22 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
                 ).protectorForOwner(owner)
             },
         )
+
+        fun invalidate(reason: AndroidPhysicalNetworkInvalidationReason) {
+            checkNotNull(registration.publish).invoke(
+                AndroidPhysicalUnderlaySourceUpdate(
+                    physicalEpoch = checkNotNull(registration.physicalEpoch),
+                    update = AndroidPhysicalNetworkInvalidated(
+                        ownerGeneration = checkNotNull(registration.ownerGeneration),
+                        revision = 2L,
+                        evidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+                        previousNetworkHandle = 101L,
+                        candidateNetworkHandle = null,
+                        reason = reason,
+                    ),
+                ),
+            )
+        }
 
         fun startReadyAndOpen() {
             runtime.start()

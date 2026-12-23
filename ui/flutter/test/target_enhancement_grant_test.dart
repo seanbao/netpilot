@@ -355,6 +355,7 @@ class TargetPageClient extends old.Grants {
         directToProxy: r.permissions.directToProxy,
         proxyToDirect: r.permissions.proxyToDirect,
         activeProbe: r.permissions.activeProbe,
+        backgroundHandshake: r.permissions.backgroundHandshake ? true : null,
         hedge: r.permissions.hedge,
         otherGroups: r.permissions.otherGroupNames.map((name) =>
             pb.EnhancementGrantGroupBinding(
@@ -1241,7 +1242,7 @@ void main() {
     expect(request.permissions.proxyToDirect, isTrue);
     expect(request.permissions.directToProxy, isFalse);
     expect(request.permissions.otherGroupNames, isEmpty);
-    expect(find.text('Active probes · Not allowed'), findsOneWidget);
+    expect(find.text('Background comparison · Not allowed'), findsOneWidget);
     expect(find.textContaining('Only the winner carries application data.'),
         findsOneWidget);
     expect(client.previews, 1);

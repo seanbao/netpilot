@@ -9,8 +9,9 @@ import app.netpilot.contract.v1.RuntimeDNSBufferedEvent
 import app.netpilot.contract.v1.RuntimeDNSEventReceipt
 import app.netpilot.contract.v1.RuntimeDNSReportScope
 
-// ReportRuntimeDNSEvidenceRequest in control.proto fixes the Core envelope at eight entries.
-internal const val MAX_RUNTIME_DNS_REPORT_ENTRIES = 8
+// Pack one telemetry turn when the byte bound permits. OP144 keeps one
+// receipt per native sequence. OP145's display page remains eight rows.
+internal const val MAX_RUNTIME_DNS_REPORT_ENTRIES = 32
 
 internal data class AndroidRuntimeDNSEvidenceReceipt(
     val batchID: String,

@@ -107,7 +107,9 @@ func scopedQUICFixtureConn(t *testing.T, a *routeScopedUDPAttempt, limit uint32,
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	conn := &routeScopedUDPPacketConn{ctx: ctx, cancel: cancel, active: a, peer: a.association.peer,
-		timeout: scopedQUICFixtureTimeout, attemptLimit: limit, dialNext: dial}
+		timeout: scopedQUICFixtureTimeout, attemptLimit: limit, dialNext: func(ctx context.Context, prior *routeScopedUDPAttempt, _ *C.Metadata) (*routeScopedUDPAttempt, error) {
+			return dial(ctx, prior)
+		}}
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn
 }
@@ -843,5 +845,41 @@ func TestSelectorCutoffDuringScopedUDPFallback(t *testing.T) {
 	case <-next.closed:
 		t.Fatal("cutoff closed the replacement")
 	default:
+	}
+}
+
+func TestRouteScopedUDPShortTrialCannotMintAFullTimeout(t *testing.T) {
+	initial := scopedQUICFixtureInitial(t)
+	first, second, third := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b, d := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(second, 2), scopedQUICFixtureAttempt(third, 3)
+	c := scopedQUICFixtureConn(t, a, 3, func(_ context.Context, prior *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		if prior.association.ClosedAtUnixMS() == 0 {
+			t.Error("attempts overlapped")
+		}
+		if prior == a {
+			return b, nil
+		}
+		return d, nil
+	})
+	c.challengerWait = 10 * time.Millisecond
+	fast, timers, setup, replies := reviews.udpRescueEarly.Load(), reviews.udpRescueTimers.Load(), reviews.udpRescueSetups.Load(), reviews.udpRescueReplies.Load()
+	addr := net.UDPAddrFromAddrPort(scopedQUICFixturePeer)
+	if _, err := c.WriteTo(initial, addr); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []*scopedQUICFixtureSocket{first, second, third} {
+		if !bytes.Equal(scopedQUICFixtureTake(t, raw.writes), initial) {
+			t.Fatal("unexpected flight")
+		}
+	}
+	third.incoming <- scopedQUICFixtureRead{data: []byte("answer"), peer: addr}
+	if _, _, err := c.ReadFrom(make([]byte, 200)); err != nil {
+		t.Fatal(err)
+	}
+	if a.association.QUICInitialTimeoutOutcome() != nil || b.association.QUICInitialTimeoutOutcome() == nil || d.association.MatchedOutcome() == nil {
+		t.Fatal("wrong branch classified as a timeout")
+	}
+	if reviews.udpRescueEarly.Load() != fast+1 || reviews.udpRescueTimers.Load() != timers+2 || reviews.udpRescueSetups.Load() != setup+2 || reviews.udpRescueReplies.Load() != replies+1 {
+		t.Fatal("stages counted more than once")
 	}
 }

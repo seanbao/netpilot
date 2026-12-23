@@ -179,8 +179,12 @@ func saveProfileContent(t *testing.T, c net.Conn, data []byte, adopted bool) str
 }
 func startProfile(t *testing.T, c net.Conn, id string) *pb.TunnelStatusResponse {
 	t.Helper()
+	return startProfileWithPolicy(t, c, id, "")
+}
+func startProfileWithPolicy(t *testing.T, c net.Conn, id, policy string) *pb.TunnelStatusResponse {
+	t.Helper()
 	host := result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot()
-	r := request(t, 212, &pb.StartTunnelRequest{ProfileId: id, SmartRouting: proto.Bool(false), ExpectedTunnel: host.Durable.TunnelLifecycle.Session, ExpectedHostStateVersion: host.Durable.HostStateVersion})
+	r := request(t, 212, &pb.StartTunnelRequest{ProfileId: id, SmartRouting: proto.Bool(false), ExpectedRoutingPolicySha256: policy, ExpectedTunnel: host.Durable.TunnelLifecycle.Session, ExpectedHostStateVersion: host.Durable.HostStateVersion})
 	started := result(t, c, r).GetStartTunnel()
 	replay := result(t, c, r).GetStartTunnel()
 	if !replay.Command.Replayed || !proto.Equal(replay.Tunnel.Lifecycle, started.Tunnel.Lifecycle) {

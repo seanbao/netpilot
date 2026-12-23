@@ -5,9 +5,10 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 )
 
-// ReportRuntimeDNSEvidenceRequest in control.proto fixes the Core envelope at
-// eight entries. A native batch can span multiple exact-receipt envelopes.
-const MaxRuntimeDNSEntries = 8
+// One Android telemetry turn or a desktop dequeue. The transport also
+// bounds encoded bytes. Native acknowledgement still covers the entire
+// frozen batch, including all pieces if its payload has to be split.
+const MaxRuntimeDNSEntries = 32
 const MaxRuntimeDNSPageSize uint32 = 8
 const runtimeDNSBufferLimit = 16
 const runtimeDNSReadBufferLimit = 4

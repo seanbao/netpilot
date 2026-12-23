@@ -9,6 +9,7 @@ import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.PathRef
 import app.netpilot.contract.v1.PathType
 import app.netpilot.contract.v1.PlanRuntimePathsResponse
+import app.netpilot.contract.v1.RuntimeHostPlan
 import app.netpilot.contract.v1.ReportMetricSamplesResponse
 import app.netpilot.contract.v1.ReportRuntimeObservationsResponse
 import app.netpilot.contract.v1.RequestEnvelope
@@ -36,6 +37,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidHostInternalRuntimeCoreTest {
+    @Test
+    fun `route plan without a physical network never sends an incomplete control request`() {
+        var requests = 0
+        val builder = ports(networkContextProvider = { null }, exchange = {
+            requests++
+            error("unexpected transport")
+        })
+        assertThrows(IllegalStateException::class.java) {
+            builder.build(snapshot(), "sha256:" + "8".repeat(64))
+        }
+        assertEquals(0, requests)
+    }
+
     @Test
     fun `uncertain metric retry reuses the exact envelope batch and evidence identities`() {
         val requests = mutableListOf<ByteArray>()
@@ -141,9 +155,23 @@ class AndroidHostInternalRuntimeCoreTest {
 
     @Test
     fun `OP133 scoped control busy escapes before retry so the caller can read fresh state`() {
+        checkScopedDeferral("build_route_plan_snapshot.scoped_control_busy")
+    }
+
+    @Test
+    fun `OP133 pending observations escape before retry so the caller can read fresh state`() {
+        checkScopedDeferral("build_route_plan_snapshot.scoped_observations")
+    }
+
+    @Test
+    fun `OP133 withdrawn catalog escapes without resending stale state`() {
+        checkScopedDeferral("build_route_plan_snapshot.catalog_reference")
+    }
+
+    private fun checkScopedDeferral(field: String) {
         val generations = mutableListOf<Long>()
         val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
-        val busy = scopedControlBusyError()
+        val busy = scopedControlBusyError(field)
         val builder = ports(
             networkContextProvider = { network },
             maxAttempts = 3,
@@ -167,7 +195,7 @@ class AndroidHostInternalRuntimeCoreTest {
         assertEquals(ErrorOrigin.ERROR_ORIGIN_CORE, failure.origin)
         assertEquals(ErrorCode.ERROR_CODE_UNAVAILABLE, failure.code)
         assertTrue(failure.retryable)
-        assertTrue(failure.scopedControlBusy)
+        assertEquals(field.endsWith("scoped_control_busy"), failure.scopedControlBusy)
         assertEquals(busy.fieldViolationsList, failure.violations)
         val fresh = snapshot().copy(stateVersion = testCoreStateVersion(8))
         assertEquals(fresh.stateVersion, builder.build(fresh, artifact).sourceStateVersion)
@@ -178,8 +206,9 @@ class AndroidHostInternalRuntimeCoreTest {
     fun `OP133 other retryable errors still replay identical bytes`() {
         val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
         val busy = scopedControlBusyError()
+        val pending = scopedControlBusyError("build_route_plan_snapshot.scoped_observations")
         val other = busy.getFieldViolations(0).toBuilder()
-            .setField("build_route_plan_snapshot.scoped_observations").build()
+            .setField("build_route_plan_snapshot.unrelated").build()
         for (failure in listOf(
             busy.toBuilder().clearOrigin().build(),
             busy.toBuilder().setOrigin(ErrorOrigin.ERROR_ORIGIN_TRANSPORT).build(),
@@ -187,6 +216,10 @@ class AndroidHostInternalRuntimeCoreTest {
             busy.toBuilder().clearFieldViolations().build(),
             busy.toBuilder().setFieldViolations(0, other).build(),
             busy.toBuilder().addFieldViolations(other).build(),
+            pending.toBuilder().clearOrigin().build(),
+            pending.toBuilder().setOrigin(ErrorOrigin.ERROR_ORIGIN_TRANSPORT).build(),
+            pending.toBuilder().setCode(ErrorCode.ERROR_CODE_CONFLICT).build(),
+            pending.toBuilder().addFieldViolations(busy.getFieldViolations(0)).build(),
         )) {
             val requests = mutableListOf<ByteArray>()
             val builder = ports(networkContextProvider = { network }, exchange = { raw ->
@@ -553,6 +586,64 @@ class AndroidHostInternalRuntimeCoreTest {
         assertEquals(RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_AVAILABLE_PATHS, result.selection.source)
         assertEquals(RuntimeMatchKey("MATCH", "MATCH"), result.matchKey)
         assertNull(result.routePlan)
+    }
+
+    @Test
+    fun `one OP123 carries every exact host and checks the entire batch before return`() {
+        val hosts = List(16) { "batch-$it.example" }
+        var calls = 0
+        var corrupt: (PlanRuntimePathsResponse.Builder) -> Unit = {}
+        val ports = ports(exchange = { raw ->
+            calls++
+            val request = RequestEnvelope.parseFrom(raw)
+            val planning = request.execute.planRuntimePaths
+            assertEquals("", planning.host)
+            assertEquals(hosts, planning.additionalHostsList)
+            val root = planResponse(request)
+            val response = root.toBuilder()
+            for (host in hosts) {
+                val plan = root.toBuilder().setMatchKey(root.matchKey.toBuilder().setValue(host))
+                response.addAdditionalPlans(RuntimeHostPlan.newBuilder().setHost(host).setPlan(plan))
+            }
+            success(request, response.also(corrupt).build()).toByteArray()
+        }, maxAttempts = 1)
+        val decisions = ports.plan(snapshot(), hosts)
+        assertEquals(listOf("") + hosts, decisions.keys.toList())
+        assertEquals(hosts, hosts.map { decisions.getValue(it).matchKey.value })
+        assertEquals(1, calls)
+        for (invalid in listOf(hosts + "extra.test", listOf("a", "a"), listOf(""), listOf("x\n"))) {
+            assertThrows(IllegalArgumentException::class.java) { ports.plan(snapshot(), invalid) }
+        }
+        assertEquals(1, calls)
+        val invalidResponses = listOf<(PlanRuntimePathsResponse.Builder) -> Unit>(
+            { it.removeAdditionalPlans(15) },
+            { it.addAdditionalPlans(it.getAdditionalPlans(0)) },
+            { it.setAdditionalPlans(0, it.getAdditionalPlans(1)) },
+            { it.setAdditionalPlans(6, it.getAdditionalPlans(6).toBuilder().clearPlan()) },
+            { it.profileId = "another-profile" },
+        )
+        for (bad in invalidResponses) {
+            corrupt = bad
+            assertThrows(RuntimeException::class.java) { ports.plan(snapshot(), hosts) }
+        }
+        val badLeaf = listOf<(PlanRuntimePathsResponse.Builder) -> Unit>(
+            { it.profileId = "other" },
+            { it.sourceStateVersion = testCoreStateVersionProto(2) },
+            { it.routePlanGeneration = 8 },
+            { it.graphGeneration = 8 },
+            { it.graphSha256 = "sha256:" + "9".repeat(64) },
+            { it.clearMatchKey() },
+            { it.clearPaths() },
+            { it.addAdditionalPlans(RuntimeHostPlan.getDefaultInstance()) },
+        )
+        for (bad in badLeaf) {
+            corrupt = {
+                val last = it.getAdditionalPlans(15)
+                it.setAdditionalPlans(15, last.toBuilder().setPlan(last.plan.toBuilder().also(bad)))
+            }
+            assertThrows(RuntimeException::class.java) { ports.plan(snapshot(), hosts) }
+        }
+        assertEquals(1 + invalidResponses.size + badLeaf.size, calls)
     }
 
     @Test
@@ -945,7 +1036,7 @@ class AndroidHostInternalRuntimeCoreTest {
     private fun success(request: RequestEnvelope, execute: ExecuteResponse): ResponseEnvelope =
         envelope(request).setExecute(execute).build()
 
-    private fun scopedControlBusyError(): StructuredError {
+    private fun scopedControlBusyError(field: String = "build_route_plan_snapshot.scoped_control_busy"): StructuredError {
         val message = "Enhancement control lane is busy; read current state before retrying"
         return StructuredError.newBuilder()
             .setCode(ErrorCode.ERROR_CODE_UNAVAILABLE)
@@ -953,7 +1044,7 @@ class AndroidHostInternalRuntimeCoreTest {
             .setMessage(message)
             .setRetryable(true)
             .addFieldViolations(FieldViolation.newBuilder()
-                .setField("build_route_plan_snapshot.scoped_control_busy")
+                .setField(field)
                 .setDescription(message))
             .build()
     }

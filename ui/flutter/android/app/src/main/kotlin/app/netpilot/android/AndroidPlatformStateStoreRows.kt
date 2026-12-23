@@ -19,6 +19,7 @@ internal data class AndroidPlatformPreferencesRow(
     val generation: Long,
     val quickSettingsHintAcknowledged: Boolean = false,
     val profileIntroductionSha256: String = "",
+    val startupSelfTestDisabled: Boolean = false,
 )
 
 internal class AndroidPlatformArtifactRow(
@@ -139,6 +140,7 @@ internal object AndroidPlatformStateStoreRowCodec {
                     it.generation,
                     it.quickSettingsHintAcknowledged,
                     it.profileIntroductionSha256,
+                    it.startupSelfTestDisabled,
                 )
             },
             session = session?.toRow(),
@@ -197,6 +199,7 @@ internal object AndroidPlatformStateStoreRowCodec {
                     it.generation,
                     it.quickSettingsHintAcknowledged,
                     it.profileIntroductionSha256,
+                    it.startupSelfTestDisabled,
                 )
             },
             permissionRequests = rows.permissions.map { request ->

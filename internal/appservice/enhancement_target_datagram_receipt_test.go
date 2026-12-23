@@ -432,3 +432,95 @@ func TestScopedDatagramReceiptRetentionLossCannotAckUnstoredExchange(t *testing.
 		}
 	})
 }
+
+func TestScopedDatagramReceiptRetryAfterFinalSourceLoss(t *testing.T) {
+	for _, ipv6 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ipv6=%v", ipv6), func(t *testing.T) {
+			store, err := newFileStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, original := scopedDatagramTestWithStore(t, ipv6, store)
+			// Both independent peers are durably diagnostic. Neither passed its last fence.
+			other := datagramReceiptNext(f, original, "synthetic:other", 0)
+			original.stopAfter = 2
+			got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{other, original})
+			if err == nil || got.Accepted != 0 || original.ack != nil || other.ack != nil {
+				t.Fatal("failed final receipt published or acknowledged", got, err)
+			}
+			raw := datagramReceiptRead(t, f).DatagramAttempts
+			if len(raw) != 2 {
+				t.Fatal("missing durable controls")
+			}
+			original.stopAfter = 0
+			f.clock.Add(1)
+			original.facts.UploadBytes++
+			original.exchange.SentBytes++
+			bad, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{original})
+			if err != nil || bad.Ignored != 1 || original.ack != nil {
+				t.Fatal("mismatched byte count acknowledged", bad, err)
+			}
+			original.facts.UploadBytes--
+			original.exchange.SentBytes--
+			got, err = f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{original})
+			if err != nil || got.Accepted != 1 || original.ack == nil || *original.ack != original.exchange || other.ack != nil {
+				t.Fatal("unchanged current original was not confirmed", got, err)
+			}
+			if !reflect.DeepEqual(raw, datagramReceiptRead(t, f).DatagramAttempts) {
+				t.Fatal("retry rewrote, duplicated or renewed the raw diagnostic")
+			}
+			if health, ok := f.learner.Read(f.lease, f.query, f.clock.Load()); !ok || len(health.Health) != 1 || !scopedDatagramObservationRetained(f.entry(t), original.facts) || scopedDatagramObservationRetained(f.entry(t), other.facts) {
+				t.Fatal("retry did not isolate the single re-attested exchange")
+			}
+			original.ack = nil
+			version := store.versionLocked()
+			got, err = f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{original})
+			if err != nil || got.Accepted != 0 || original.ack == nil || store.versionLocked() != version {
+				t.Fatal("durable duplicate unnecessarily persisted", got, err)
+			}
+		})
+	}
+}
+
+// The canonical reducer evicts by observation, while a native receipt can
+// arrive much later than a newer one. Both bounded projections must agree.
+func TestScopedDatagramReceiptOutOfOrderCompaction(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, source := scopedDatagramTestWithStore(t, false, store)
+	var rows []*scopedDatagramTestWitness
+	for i := 0; i < 17; i++ {
+		rows = append(rows, datagramReceiptNext(f, source, fmt.Sprintf("shuffled:%02d", i), 1))
+	}
+	// The oldest is delivered last in the first group. The next receipt
+	// must drop that exact event without stranding a sidecar or losing another.
+	batch := make([]RuntimeEnhancementTargetOutcomeWitness, 0, 16)
+	for i := 15; i >= 0; i-- {
+		batch = append(batch, rows[i])
+	}
+	if got, err := f.learner.Ingest(t.Context(), batch); err != nil || got.Accepted != 16 {
+		t.Fatal("seed", got, err)
+	}
+	got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{rows[16]})
+	if err != nil || got.Accepted != 1 || rows[16].ack == nil {
+		t.Fatal("valid successor stalled on an orphan receipt", got, err)
+	}
+	d := datagramReceiptRead(t, f)
+	if !d.DatagramAttemptsTruncated || len(d.DatagramAttempts) != 16 {
+		t.Fatal("wrong retained range")
+	}
+	for i, w := range rows {
+		found, exact := scopedDatagramAttemptRetained(f.entry(t), w.exchange, w.facts.AdapterChain)
+		if (i > 0) != found || found != exact {
+			t.Fatal("incorrect surviving pair", i)
+		}
+	}
+	rows[0].ack = nil
+	version := store.versionLocked()
+	got, err = f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{rows[0]})
+	if err != nil || got.Ignored != 1 || rows[0].ack != nil || store.versionLocked() != version {
+		t.Fatal("compacted pair replayed", got, err)
+	}
+}

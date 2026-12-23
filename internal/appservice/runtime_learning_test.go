@@ -190,7 +190,7 @@ func TestConfirmedFailureClearsStaleDecisionCache(t *testing.T) {
 	f.sample(t, 0, "stale-real-success", "transport_closed", 12)
 	r, ticket := f.prepare(t)
 	f.adopt(t, r, ticket, 0)
-	original := ticket.private.store.priors[ticket.private.key]
+	original := ticket.private.store.prior(ticket.private.key)
 	f.sample(t, 0, "stale-failure-1", "adapter_error", 12)
 	if f.selected(t) != paths[1] {
 		t.Fatal("stale adoption displaced the untried alternate after a refusal")
@@ -200,7 +200,7 @@ func TestConfirmedFailureClearsStaleDecisionCache(t *testing.T) {
 	if next.OrderedCandidateIdentities[0] == f.query.Candidates[0].Identity || next.Plan.ReasonCode == routing.RoutePlanReasonPreviousHysteresis {
 		t.Fatal("failed actual prior survived", next)
 	}
-	if original.issued != ticket.private.store.priors[ticket.private.key].issued || original.until != ticket.private.store.priors[ticket.private.key].until {
+	if original.issued != ticket.private.store.prior(ticket.private.key).issued || original.until != ticket.private.store.prior(ticket.private.key).until {
 		t.Fatal("failure renewed original window")
 	}
 }

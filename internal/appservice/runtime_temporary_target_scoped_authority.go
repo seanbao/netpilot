@@ -2,7 +2,6 @@ package appservice
 
 import (
 	"context"
-	"encoding/json"
 	"net/netip"
 	"reflect"
 	"time"
@@ -38,13 +37,26 @@ func temporaryScopedNativeCurrent(w RuntimeTemporaryTargetScopedPreparedWitness)
 	return w != nil && w.NativeCurrent()
 }
 
-func cloneRuntimeTemporaryTargetScopedContext(v RuntimeTemporaryTargetScopedContext) RuntimeTemporaryTargetScopedContext {
-	b, _ := json.Marshal(v)
-	var result RuntimeTemporaryTargetScopedContext
-	if err := json.Unmarshal(b, &result); err != nil {
-		panic(err)
+func cloneTemporaryCandidates(rows []RuntimeTemporaryTargetScopedCandidate) []RuntimeTemporaryTargetScopedCandidate {
+	rows = cloneStateSlice(rows)
+	for i := range rows {
+		rows[i].NativeChain = cloneScopedNativeChainMetadata(rows[i].NativeChain)
 	}
-	return result
+	return rows
+}
+
+func cloneRuntimeTemporaryTargetScopedContext(v RuntimeTemporaryTargetScopedContext) RuntimeTemporaryTargetScopedContext {
+	v.Grant = cloneRuntimeEnhancementBinding(v.Grant)
+	v.Source.Rule.Dependencies = cloneStateSlice(v.Source.Rule.Dependencies)
+	v.Source.Candidates = cloneTemporaryCandidates(v.Source.Candidates)
+	v.Candidates = cloneTemporaryCandidates(v.Candidates)
+	if v.SelectedCandidate != nil {
+		selected := *v.SelectedCandidate
+		selected.NativeChain = cloneScopedNativeChainMetadata(selected.NativeChain)
+		v.SelectedCandidate = &selected
+	}
+	v.VerifiedAddresses = cloneStateSlice(v.VerifiedAddresses)
+	return v
 }
 
 // Native preparation is deliberately outside the Core mutex. Its opaque grant
@@ -183,8 +195,8 @@ func temporaryScopedFactsCurrentWithHistoryLocked(store *stateStore, b RuntimeEn
 	if target, has := enhancementScopeTarget(b.Scope); has && target != ref.Target {
 		return false
 	}
-	// A lower scope cannot borrow permission underneath a declared higher
-	// target scope, even when that higher record has no current runtime anchor.
+	// Preview and execution must use the same unique owner as normal routing.
+	// Losing the owner's runtime anchor never promotes a broader permission.
 	if !temporaryScopedSoleGrantOwnerLocked(store, b, f) {
 		return false
 	}
@@ -212,13 +224,19 @@ func temporaryScopedSoleGrantOwnerLocked(store *stateStore, b RuntimeEnhancement
 	if store.state.EnhancementGrants == nil {
 		return false
 	}
-	selectedTarget := b.Scope.Kind == "target"
+	selected := b.Scope.Specificity()
+	if selected == 0 {
+		return false
+	}
 	for _, slot := range store.state.EnhancementGrants.Slots {
 		if slot.ProfileID != b.ProfileID || slot.Record == nil || slot.Record.ID == b.RecordID || slot.State == model.EnhancementGrantRevoked ||
 			slot.Record.Source.ConfigurationRevision != b.ConfigurationRevision {
 			continue
 		}
 		scope := slot.Record.Scope
+		if scope.Specificity() < selected {
+			continue
+		}
 		if target, has := enhancementScopeTarget(scope); has {
 			rule := enhancementScopeRule(scope)
 			if target == f.Target.Identity && rule != nil && rule.BindingOrdinal == f.Rule.BindingOrdinal && rule.RuleSpace == f.Rule.RuleSpace && rule.RuleFingerprint == f.Rule.RuleFingerprint && rule.OriginalAdapter == f.Rule.OriginalAdapter {
@@ -226,7 +244,7 @@ func temporaryScopedSoleGrantOwnerLocked(store *stateStore, b RuntimeEnhancement
 			}
 			continue
 		}
-		if selectedTarget || slot.State != model.EnhancementGrantActive {
+		if slot.State != model.EnhancementGrantActive {
 			continue
 		}
 		if scope.Kind == "group" && scope.Group != nil && f.Rule.AdapterIsGroup && scope.Group.Name == f.Rule.OriginalAdapter {

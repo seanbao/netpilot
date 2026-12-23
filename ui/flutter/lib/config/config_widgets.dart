@@ -236,13 +236,21 @@ class ConfigPage extends StatelessWidget {
     final restriction = !sourcesNeedDisconnect
         ? null
         : Text(
-            canPreview
-                ? t.isZh
-                    ? '断开 VPN 后可添加或编辑，预览不受影响。'
-                    : 'Disconnect the VPN to add or edit. Preview is available.'
-                : t.isZh
-                    ? '断开 VPN 后可添加或编辑配置'
-                    : 'Disconnect the VPN to add or edit profiles.',
+            t.isDesktop
+                ? (canPreview
+                    ? (t.isZh
+                        ? '断开后可添加或编辑，仍可预览。'
+                        : 'Disconnect to add or edit. Preview is available.')
+                    : (t.isZh
+                        ? '断开后可添加或编辑配置'
+                        : 'Disconnect to add or edit profiles.'))
+                : canPreview
+                    ? t.isZh
+                        ? '断开 VPN 后可添加或编辑，预览不受影响。'
+                        : 'Disconnect the VPN to add or edit. Preview is available.'
+                    : t.isZh
+                        ? '断开 VPN 后可添加或编辑配置'
+                        : 'Disconnect the VPN to add or edit profiles.',
             style: Theme.of(context)
                 .textTheme
                 .bodySmall
@@ -377,7 +385,7 @@ class ConfigPage extends StatelessWidget {
           icon: Icons.route_outlined,
           title: t.routingWorkspaceTitle,
           description:
-              t.isZh ? '管理选线授权和排序偏好' : 'Manage permissions and ranking',
+              t.isZh ? '管理换线授权和排序偏好' : 'Manage permissions and ranking',
           onPressed: onOpenRouting,
         ),
       if (onOpenRules != null)
@@ -1229,13 +1237,13 @@ class _ImportProfilePreviewDialogState
     final window = MediaQuery.sizeOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final posture = NetPilotLayout.postureOf(window);
-    final threeColumns =
-        posture == NetPilotPosture.wideFold && textScale <= 1.25;
+    final threeColumns = !t.isDesktop &&
+        posture == NetPilotPosture.wideFold &&
+        textScale <= 1.25;
     final twoColumns =
         !threeColumns && posture != NetPilotPosture.slab && textScale <= 1.3;
-    final hasStructure = profile.nodes.isNotEmpty ||
-        profile.proxyGroups.isNotEmpty ||
-        profile.rules.isNotEmpty;
+    final hasStructure =
+        profile.nodes.isNotEmpty || profile.proxyGroups.isNotEmpty;
     const panelSpacing = 12.0;
 
     final identityPane = Column(
@@ -1277,6 +1285,8 @@ class _ImportProfilePreviewDialogState
         _ImportPreviewCounts(
           profile: profile,
           warnings: presentation.technicalWarningCount,
+          informational:
+              presentation.directMatchOnly && presentation.issues.isEmpty,
         ),
         const SizedBox(height: 8),
         Text(
@@ -1411,7 +1421,9 @@ class _ImportProfilePreviewDialogState
     final dialogWidth = threeColumns && structurePane != null
         ? 884.0
         : twoColumns
-            ? 684.0
+            ? t.isDesktop
+                ? 806.0
+                : 684.0
             : 430.0;
 
     return AlertDialog(
@@ -1472,7 +1484,8 @@ class _ImportProfilePreviewDialogState
                         ),
                       ),
                       const SizedBox(width: panelSpacing),
-                      Expanded(flex: 7, child: assessmentPane),
+                      Expanded(
+                          flex: t.isDesktop ? 6 : 7, child: assessmentPane),
                     ],
                   )
                 : Column(
@@ -1536,7 +1549,11 @@ class _ImportProfilePreviewDialogState
 }
 
 class _ImportPreviewCounts extends StatelessWidget {
-  const _ImportPreviewCounts({required this.profile, required this.warnings});
+  const _ImportPreviewCounts(
+      {required this.profile,
+      required this.warnings,
+      required this.informational});
+  final bool informational;
 
   final ProfileView profile;
   final int warnings;
@@ -1550,7 +1567,12 @@ class _ImportPreviewCounts extends StatelessWidget {
       (t.nodes, profile.nodes.length),
       (t.groups, profile.proxyGroups.length),
       (t.staticRules, profile.rules.length),
-      (t.isZh ? '告警' : 'Warnings', warnings),
+      (
+        informational
+            ? (t.isZh ? '提示' : 'Notes')
+            : (t.isZh ? '告警' : 'Warnings'),
+        warnings
+      ),
     ];
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1922,8 +1944,14 @@ class ProfileImportAssessmentCard extends StatelessWidget {
           Icons.check_circle_outline,
           ExperienceColors.positive,
           ExperienceColors.positiveSurface,
-          t.importReadyTitle,
-          t.importReadyBody,
+          presentation.directMatchOnly
+              ? (t.isZh ? '规则使用直连' : 'Direct routing')
+              : t.importReadyTitle,
+          presentation.directMatchOnly
+              ? (t.isZh
+                  ? '可以查看连接和流量。要比较直连和代理，请添加代理节点。'
+                  : 'You can view connections and traffic. Add a proxy to compare it with direct access.')
+              : t.importReadyBody,
         ),
     };
     return DecoratedBox(
@@ -1993,6 +2021,9 @@ String _importIssueText(
       ProfileImportIssue.noProxyNodes => t.importIssueNoProxyNodes,
       ProfileImportIssue.noProxyGroups => t.importIssueNoProxyGroups,
       ProfileImportIssue.noStaticRules => t.importIssueNoStaticRules,
+      ProfileImportIssue.dnsOutboundReference => t.isZh
+          ? 'DNS 指定的出口未在配置中找到。若填写的是网卡名，可忽略此提示。'
+          : 'A DNS route is missing from the profile. Ignore this if it names a network interface.',
       ProfileImportIssue.compatibilityReview =>
         t.importIssueCompatibilityReview(
           presentation.compatibilityWarningCount,

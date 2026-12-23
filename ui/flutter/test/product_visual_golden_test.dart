@@ -30,6 +30,93 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
 
+  testWidgets(
+      'visible saved permissions refresh the runtime with the same reader',
+      (tester) async {
+    final grants = _LiveMatchGrants();
+    var runtimeReads = 0;
+    Widget view(bool visible, {bool connected = true}) => MaterialApp(
+        home: TickerMode(
+            enabled: visible,
+            child: RoutingGrantReader(
+              client: grants,
+              profileId: 'fixture',
+              configurationRevision: 'fixture-revision',
+              onActiveRead: connected
+                  ? () {
+                      runtimeReads++;
+                    }
+                  : null,
+              child: const SizedBox.shrink(),
+            )));
+    await tester.pumpWidget(view(true));
+    await tester.pump();
+    expect((grants.reads, runtimeReads), (1, 1));
+    await tester.pumpWidget(view(true));
+    await tester.pump(const Duration(seconds: 21));
+    expect((grants.reads, runtimeReads), (2, 2));
+    await tester.pumpWidget(view(false));
+    await tester.pump(const Duration(seconds: 21));
+    expect((grants.reads, runtimeReads), (2, 2));
+    await tester.pumpWidget(view(true, connected: false));
+    await tester.pump();
+    expect((grants.reads, runtimeReads), (3, 2));
+    await tester.pumpWidget(view(true));
+    await tester.pump();
+    expect((grants.reads, runtimeReads), (4, 3));
+    grants.state = 'revoked';
+    await tester.pump(const Duration(seconds: 21));
+    expect((grants.reads, runtimeReads), (5, 3));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'MATCH direct shows the reviewed backup and boundaries at both widths',
+      (tester) async {
+    final client = _LiveMatchGrants();
+    final record = (await client.read("fixture")).slots.single.record;
+    addTearDown(tester.view.reset);
+    for (final width in [330.0, 720.0]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 750);
+      await tester.pumpWidget(_productSurface(
+          RoutingGrantStatus(
+              active: [record],
+              child: OrdinaryTrafficEntry(
+                safetyFences: true,
+                client: client,
+                profileId: "fixture",
+                configurationRevision: "fixture-revision",
+                connected: true,
+                onOpen: () async {},
+              )),
+          language: AppLanguage.zh));
+      await tester.pumpAndSettle();
+      for (final label in ['备用策略组', '日常代理', '比较可用节点', '直连 → 代理']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.text('未授权'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+    record.permissions.otherGroups
+        .add(pb.EnhancementGrantGroupBinding(name: 'Other'));
+    await tester.pumpWidget(_productSurface(
+        RoutingGrantStatus(
+            active: [record],
+            child: OrdinaryTrafficEntry(
+              safetyFences: true,
+              client: client,
+              profileId: "fixture",
+              configurationRevision: "fixture-revision",
+              connected: true,
+              onOpen: () async {},
+            )),
+        language: AppLanguage.zh));
+    await tester.pumpAndSettle();
+    expect(find.text('比较可用节点'), findsNothing);
+    expect(find.text('直连 → 代理'), findsOneWidget);
+  });
+
   testWidgets('cached tabs pause grant reads and refresh on return',
       (tester) async {
     final grants = _EmptyVisualGrants();
@@ -936,4 +1023,28 @@ void _useRoutingReference(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+class _LiveMatchGrants extends _EmptyVisualGrants {
+  String state = 'active';
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async {
+    final v = await super.read(profileId);
+    final slot =
+        pb.EnhancementGrantSlot(profileId: profileId, desiredState: state);
+    final r = slot.ensureRecord()..origin = 'explicit_review_confirm';
+    r.ensureSource()
+      ..profileId = profileId
+      ..configurationRevision = v.configurationRevision;
+    r.ensureScope().ensureRule()
+      ..ruleSpace = 'main'
+      ..kind = 'MATCH'
+      ..originalAdapter = 'DIRECT'
+      ..originalAdapterType = 'direct';
+    r.ensurePermissions()
+      ..directToProxy = true
+      ..otherGroups.add(pb.EnhancementGrantGroupBinding(name: '日常代理'));
+    v.slots.add(slot);
+    return v;
+  }
 }

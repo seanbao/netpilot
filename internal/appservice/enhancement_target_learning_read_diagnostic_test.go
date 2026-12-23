@@ -53,7 +53,7 @@ func (f *learningReadDiagnosticFixture) mutateEntry(t *testing.T, edit func(*run
 	f.learner.private.cache.view.Store(&view)
 }
 
-// Preserve the exact original read body as an independent diagnostic parity
+// Preserve the original read behavior as an independent diagnostic parity
 // oracle (source backup SHA b54ee1116f684f4bb60e12a719e98e96612f65c330bfe13450c8a126430bafbe).
 // It intentionally retains the original combined short-circuit expressions.
 func learningReadDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, nativeNow int64) (RuntimeEnhancementTargetHealth, bool) {
@@ -99,8 +99,13 @@ func learningReadDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, lease *R
 			}
 		}
 	}
-	projectScopedProxySetup(entry, key.Target, now, &result)
-	projectScopedResponseStart(entry, key.Target, now, &result)
+	// Keep the pre-optimization independent reductions as a parity oracle.
+	if prior, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now); err == nil {
+		projectUnoptimizedTiming(entry, key.Target, prior, &result, projectProxyTiming)
+	}
+	if prior, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now); err == nil {
+		projectUnoptimizedTiming(entry, key.Target, prior, &result, projectResponseTiming)
+	}
 	p.projectScopedTransfer(entry, now, &result)
 	if entry.transfer != nil && result.TransferComparison != nil {
 		decision, _ := scopedTransferSelectedComparison(entry.transfer, now)
@@ -387,5 +392,23 @@ func TestEnhancementTargetLearningReadDiagnosticConcurrentCallerLocal(t *testing
 	close(failures)
 	for reason := range failures {
 		t.Error("unexpected local result", reason)
+	}
+}
+
+// Preserve the old independent path-health reduction on each phase. The
+// production projection reuses the existing health row. This reference
+// deliberately recomputes it from the detached evidence to catch drift.
+func projectUnoptimizedTiming(e runtimeEnhancementTargetLearningEntry, target routing.TargetIdentity, evidence routing.TargetEvidenceSnapshot, health *RuntimeEnhancementTargetHealth, project func(runtimeEnhancementTargetLearningEntry, int64, int64, *routing.ScopedNativeRankHealth, *RuntimeEnhancementTargetHealth)) {
+	for i := range health.Health {
+		row := &health.Health[i]
+		if row.Health.State != routing.PathHealthHealthy || row.Health.EvidenceCount < 3 || scopedTransferCandidateChainWithdrawn(e, row.Identity) {
+			continue
+		}
+		for j, c := range e.candidates {
+			if c.Identity == row.Identity && scopedProxySetupPathHealthy(evidence, target, e.paths[j], evidence.ObservedAtUnixMS) {
+				project(e, evidence.ObservedAtUnixMS, evidence.ObservedAtUnixMS, row, health)
+				break
+			}
+		}
 	}
 }

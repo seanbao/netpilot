@@ -1,6 +1,7 @@
 package appservice
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"reflect"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ncruces/go-sqlite3/driver"
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
@@ -17,8 +19,10 @@ import (
 func currentScopedContinuationRepeatedReversals(t *testing.T) {
 	for _, row := range []uint32{0, 1} {
 		for _, rawFirst := range []bool{false, true} {
+			// Like the consecutive reversal matrix, each independent database
+			// performs real synchronous commits. Keep the production deadline
+			// per window without racing four unrelated SQLite fixtures.
 			t.Run(fmt.Sprintf("row%d-rawFirst%t", row, rawFirst), func(t *testing.T) {
-				t.Parallel()
 				store, err := newFileStore(t.TempDir())
 				if err != nil {
 					t.Fatal(err)
@@ -109,6 +113,78 @@ func currentScopedContinuationRepeatedReversals(t *testing.T) {
 				}
 				if err := validateScopedTransferState(defaultScopedTransferStoredEntry(t, c.f)); err != nil {
 					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// Cancel the delivery context at the actual SQLite COMMIT. The raw record
+// may survive, but no live authorization, ACK or extra sample may escape.
+// A retry can reuse only the original, still-current flow and observation.
+func TestTransferProgressCancelledDuringCommit(t *testing.T) {
+	for _, row := range []uint32{0, 1} {
+		for _, seq := range []int64{1, 2} {
+			t.Run(fmt.Sprintf("row%d-window%d", row, seq), func(t *testing.T) {
+				store, err := newFileStore(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				f := newDefaultScopedTransfer(t, store, row, false)
+				flow := f.open(t, "original-stream", 0, nil)
+				const rate = currentScopedReviewOriginalRate
+				if seq == 2 {
+					f.window(t, flow, 1, rate)
+				}
+				facts := scopedProgressWindowFacts(flow, f.clock, seq, time.Second, rate)
+				w := &enhancementLearningTestWitness{lease: flow.private.lease, current: true, facts: facts}
+				batch := []RuntimeEnhancementTargetOutcomeWitness{w}
+				original := cloneScopedTransferStream(&flow.private.stream)
+				before := store.versionLocked()
+				db := store.coreState.history.db
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				hook := func(fn func() bool) {
+					t.Helper()
+					conn, err := db.Conn(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer conn.Close()
+					if err := conn.Raw(func(c any) error {
+						c.(driver.Conn).Raw().CommitHook(fn)
+						return nil
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				hook(func() bool {
+					cancel()
+					return true
+				})
+				res, err := f.learner.IngestPending(ctx, batch)
+				hook(nil)
+				entry := f.entry(t)
+				if ctx.Err() == nil || err == nil || res.Accepted != 0 || store.versionLocked().Generation != before.Generation+1 ||
+					entry.nativeAuthenticated || entry.nativeAuthenticationOrigin != nativeAuthenticationPostPersistFlowWithdraw ||
+					!flow.Current() || !reflect.DeepEqual(original, &flow.private.stream) {
+					t.Fatal("cancelled commit lost custody or advanced a live cursor", ctx.Err(), err, res, entry.nativeAuthenticationOrigin)
+				}
+				res, err = f.learner.IngestPending(t.Context(), batch)
+				if err != nil || res.Accepted != 1 || !f.entry(t).nativeAuthenticated || !flow.Current() {
+					t.Fatal("same pending window did not recover", res, err)
+				}
+				version := store.versionLocked()
+				res, err = f.learner.IngestPending(t.Context(), batch)
+				if err != nil || res.Accepted != 0 || res.Ignored != 1 || store.versionLocked() != version {
+					t.Fatal("duplicate progress advanced the ledger", res, err)
+				}
+				for i := seq + 1; i <= 3; i++ {
+					f.window(t, flow, i, rate)
+				}
+				entry = f.entry(t)
+				if entry.transfer == nil || len(entry.transfer.Decision.Samples) != 1 || f.health(t).Trial != nil {
+					t.Fatal("retried stream counted as more than one sample or earned another trial")
 				}
 			})
 		}

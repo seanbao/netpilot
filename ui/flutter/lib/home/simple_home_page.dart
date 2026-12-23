@@ -6,6 +6,7 @@ import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../bridge/daily_use_models.dart';
 import '../diagnostics/connection_readiness.dart';
+import '../diagnostics/start_network_guidance.dart';
 import '../design/connection_controls.dart';
 import '../design/atlas_viewport.dart';
 import '../design/experience_components.dart';
@@ -322,6 +323,14 @@ class SimpleHomePage extends StatelessWidget {
         !statusReadUnconfirmed &&
         healthState == VpnReadinessState.ready &&
         state == TunnelLifecycleStateView.stopped;
+    final networkIssue = !t.isDesktop &&
+            !statusReadUnconfirmed &&
+            !startInProgress &&
+            !stopInProgress &&
+            profile != null &&
+            runtimeConfig != null
+        ? tunnelStatus.lastStartNetworkIssue
+        : null;
     final setupInProgress = introduceProfile && profile != null;
     final connectedForSetup = setupInProgress &&
         healthState == VpnReadinessState.runningHealthy &&
@@ -353,8 +362,8 @@ class SimpleHomePage extends StatelessWidget {
             : 'Allow the VPN connection if Android asks.';
         final permissionInstructions = t.isDesktop
             ? (t.isZh
-                ? '使用下方显示的本地代理地址。'
-                : 'Use the local proxy address shown below.')
+                ? '连接后可复制顶部的代理地址，或开启系统代理。'
+                : 'Then copy the proxy address above or enable the system proxy.')
             : notificationPermission?.required != false &&
                     notificationPermission?.granted != true
                 ? t.isZh
@@ -365,35 +374,47 @@ class SimpleHomePage extends StatelessWidget {
         // Only point at the persistent Connect button when it is actionable.
         final readyInHeader = offline && action.canStart && !healthNeedsAction;
         if (statusReadUnconfirmed) {
-          instruction = t.isZh
-              ? '暂时读不到 VPN 的状态。请先打开“连接详情”查看。'
-              : 'We couldn’t read the VPN status. Open Connection details to check it.';
+          instruction = t.isDesktop
+              ? (t.isZh
+                  ? '请打开连接详情核对代理状态。'
+                  : 'Check the proxy in Connection details.')
+              : t.isZh
+                  ? '暂时读不到 VPN 的状态。请先打开“连接详情”查看。'
+                  : 'We couldn’t read the VPN status. Open Connection details to check it.';
         } else if (stopAwaitingConfirmation) {
           instruction = t.isZh
               ? '请先核对断开结果，再连接这份配置。'
               : 'Confirm the disconnection before connecting with this profile.';
         } else if (stopInProgress || action.isStopping) {
-          instruction = t.isZh
-              ? 'VPN 正在停止。等它停止后，点上方“连接”。'
-              : 'The VPN is stopping. When it has stopped, tap Connect above.';
+          instruction = t.isDesktop
+              ? (t.isZh ? '代理正在停止，请稍候。' : 'Waiting for the proxy to stop.')
+              : t.isZh
+                  ? 'VPN 正在停止。等它停止后，点上方“连接”。'
+                  : 'The VPN is stopping. When it has stopped, tap Connect above.';
         } else if (action.isPreparingStart ||
             action.isPending ||
             startInProgress) {
-          instruction = t.isZh
-              ? 'VPN 正在连接。$permissionInstructions'
-              : 'The VPN is connecting. $permissionInstructions';
+          instruction = t.isDesktop
+              ? t.startingVpn
+              : t.isZh
+                  ? 'VPN 正在连接。$permissionInstructions'
+                  : 'The VPN is connecting. $permissionInstructions';
         } else if (healthNeedsAction) {
           instruction = t.isZh
               ? '连接遇到问题。可打开“连接详情”查看如何处理。'
               : 'The connection hit a problem. Open Connection details for help.';
         } else if (action.isRunning) {
-          instruction = t.isZh
-              ? 'VPN 正在使用另一份配置。先断开，再用这份配置连接。'
-              : 'The VPN is using another profile. Disconnect, then connect with this profile.';
+          instruction = t.isDesktop
+              ? t.profileSwitchBlocked
+              : t.isZh
+                  ? 'VPN 正在使用另一份配置。先断开，再用这份配置连接。'
+                  : 'The VPN is using another profile. Disconnect, then connect with this profile.';
         } else if (runtimeConfig == null) {
           instruction = t.isZh
               ? '当前还无法用这份配置连接。请打开“连接详情”查看。'
               : 'This profile can’t connect yet. Open Connection details to check why.';
+        } else if (networkIssue != null) {
+          instruction = networkIssue.help(t);
         } else if (readyInHeader) {
           instruction = permissionInstructions;
         } else {
@@ -405,9 +426,11 @@ class SimpleHomePage extends StatelessWidget {
           key: const Key('home-import-connect-step'),
           featured: offline,
           step: t.isZh ? '第 1 步' : 'Step 1',
-          title: readyInHeader
-              ? (t.isZh ? '点右上角「连接」' : 'Tap Connect above')
-              : (t.isZh ? '连接这份配置' : 'Connect with this profile'),
+          title: networkIssue != null
+              ? networkIssue.title(t)
+              : readyInHeader
+                  ? (t.isZh ? '点右上角「连接」' : 'Tap Connect above')
+                  : (t.isZh ? '连接这份配置' : 'Connect with this profile'),
           body: instruction,
           details: runtimeConfig != null &&
                   action.canStart &&
@@ -667,7 +690,9 @@ class SimpleHomePage extends StatelessWidget {
                   ? t.connectionStatusUnconfirmed
                   : action.isPreparingStart || stopAwaitingConfirmation
                       ? statusLabel
-                      : homeHealthConclusion(t, healthState, lifecycle: state),
+                      : networkIssue?.help(t) ??
+                          homeHealthConclusion(t, healthState,
+                              lifecycle: state),
               readiness: healthState,
               preparing: action.isPreparingStart,
               statusReadUnconfirmed: statusReadUnconfirmed,
@@ -791,6 +816,8 @@ class SimpleHomePage extends StatelessWidget {
                         ] else ...[
                           if (offline) ...[
                             _OfflineWelcome(
+                              networkIssue: networkIssue,
+                              onDiagnostics: busy ? null : onOpenDiagnostics,
                               width: constraints.maxWidth,
                               height: constraints.maxHeight,
                               introduction: introduction,
@@ -933,6 +960,7 @@ class SimpleHomePage extends StatelessWidget {
             return SliverToBoxAdapter(
                 child: AtlasViewport(
                     height: remaining.clamp(1.0, double.infinity),
+                    pastHeader: constraints.scrollOffset > 0,
                     child: overview));
           }),
           SliverPadding(
@@ -986,12 +1014,16 @@ class _OfflineWelcome extends StatelessWidget {
     required this.height,
     required this.introduction,
     required this.onImport,
+    required this.onDiagnostics,
+    required this.networkIssue,
   });
 
   final double width;
   final double height;
   final Widget? introduction;
   final VoidCallback? onImport;
+  final VoidCallback? onDiagnostics;
+  final StartNetworkIssue? networkIssue;
 
   @override
   Widget build(BuildContext context) {
@@ -999,6 +1031,7 @@ class _OfflineWelcome extends StatelessWidget {
     final theme = Theme.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     final guide = introduction;
+    final issue = networkIssue;
     // Use spare space for artwork. In landscape or at a large text scale
     // the permission instructions and the settings take precedence.
     final content = guide ??
@@ -1007,7 +1040,13 @@ class _OfflineWelcome extends StatelessWidget {
             Semantics(
               header: true,
               child: Text(
-                t.isZh ? 'VPN 未连接' : 'VPN disconnected',
+                issue != null
+                    ? issue.title(t)
+                    : t.isDesktop
+                        ? (t.isZh ? '代理未连接' : 'Proxy offline')
+                        : t.isZh
+                            ? 'VPN 未连接'
+                            : 'VPN disconnected',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineSmall?.copyWith(
                   fontSize: height > 580 ? 26 : 23,
@@ -1019,9 +1058,10 @@ class _OfflineWelcome extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              t.isZh
-                  ? '连接后，打开常用应用即可在这里查看线路。'
-                  : 'Connect and open your usual apps to see their routes here.',
+              issue?.help(t, stacked: width < 620 || largeText) ??
+                  (t.isZh
+                      ? '连接后，打开常用应用即可在这里查看线路。'
+                      : 'Connect and open your usual apps to see their routes here.'),
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -1032,9 +1072,15 @@ class _OfflineWelcome extends StatelessWidget {
             Center(
               widthFactor: 1,
               child: TextButton.icon(
-                onPressed: onImport,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(t.isZh ? '导入其他配置' : 'Import another profile'),
+                onPressed: issue == null ? onImport : onDiagnostics,
+                icon: Icon(
+                    issue == null
+                        ? Icons.add_rounded
+                        : Icons.monitor_heart_outlined,
+                    size: 18),
+                label: Text(issue != null
+                    ? t.diagnostics
+                    : (t.isZh ? '导入其他配置' : 'Import another profile')),
               ),
             ),
           ],
@@ -1403,7 +1449,12 @@ class _RoutingSetupCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
       child: LayoutBuilder(builder: (context, constraints) {
         if (constraints.maxWidth >=
-            (t.isZh ? 610 : 760) * scale.clamp(1, 1.3)) {
+            (t.isZh
+                    ? 610
+                    : t.isDesktop && onAppScope == null
+                        ? 700
+                        : 760) *
+                scale.clamp(1, 1.3)) {
           return Row(children: [
             Expanded(
               child: Column(

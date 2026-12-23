@@ -16,6 +16,7 @@ import '../design/foldable_workspace.dart';
 import '../help/netpilot_help_center.dart';
 import '../widgets/presentation.dart';
 import 'app_settings_sheet.dart';
+import '../platform/desktop/desktop_proxy_tile.dart';
 import '../platform/desktop/desktop_shortcuts.dart';
 
 const homePrimaryHomeSemanticsIdentifier = 'netpilot.nav.home';
@@ -36,6 +37,7 @@ class HomeShell extends StatelessWidget {
     this.stopAwaitingConfirmation = false,
     this.onRetryTunnelAuthority,
     required this.onRouteSelected,
+    this.onOpenSection,
     this.onOpenDiagnostics,
     this.onOpenSettings,
     this.onRefresh,
@@ -48,6 +50,7 @@ class HomeShell extends StatelessWidget {
     this.pendingTargetOperation,
     this.hasProfile = false,
     this.liveAtlas = false,
+    this.initialHomeRead = false,
     this.connectionIdentity,
     this.connectionAction,
     this.onBack,
@@ -60,6 +63,7 @@ class HomeShell extends StatelessWidget {
   final bool stopAwaitingConfirmation;
   final VoidCallback? onRetryTunnelAuthority;
   final ValueChanged<HomeRoute> onRouteSelected;
+  final ValueChanged<HomeRoute>? onOpenSection;
   final VoidCallback? onOpenDiagnostics;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onRefresh;
@@ -73,6 +77,7 @@ class HomeShell extends StatelessWidget {
   final Widget? pendingTargetOperation;
   final bool hasProfile;
   final bool liveAtlas;
+  final bool initialHomeRead;
   final Widget? connectionIdentity;
   final Widget? connectionAction;
   final VoidCallback? onBack;
@@ -174,7 +179,12 @@ class HomeShell extends StatelessWidget {
     final duration = ExperienceMotion.transition(context);
     final hasBack = route.isSecondary && onBack != null;
     final hideNavigation = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final hasNotices = tunnelAuthorityState != TunnelAuthoritySyncState.ready ||
+    final showAuthorityNotice =
+        tunnelAuthorityState != TunnelAuthoritySyncState.ready &&
+            (!initialHomeRead ||
+                tunnelAuthorityState == TunnelAuthoritySyncState.failed ||
+                tunnelAuthorityState == TunnelAuthoritySyncState.retrying);
+    final hasNotices = showAuthorityNotice ||
         operation.error != null ||
         operation.notice != null ||
         tunnelStatusNotice != null;
@@ -279,6 +289,9 @@ class HomeShell extends StatelessWidget {
         ),
       ],
     );
+    // Leave the profile and Disconnect accessible in a narrow desktop window.
+    final proxySpace = width -
+        (t.isZh ? 476 : 520) * media.textScaler.scale(1).clamp(1.0, 1.4);
     final header = identity == null
         ? null
         : Container(
@@ -299,6 +312,14 @@ class HomeShell extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(child: identity),
+                    if (!initialHomeRead &&
+                        t.isDesktop &&
+                        hasProfile &&
+                        proxySpace >= 62)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: proxySpace),
+                        child: const DesktopProxyQuickActions(),
+                      ),
                     if (connectionAction case final action?) ...[
                       const SizedBox(width: 6),
                       action,
@@ -377,7 +398,7 @@ class HomeShell extends StatelessWidget {
         child: Align(
           alignment: Alignment.bottomCenter,
           child: ExperienceProgressSlot(
-            busy: operation.busy,
+            busy: operation.busy && !initialHomeRead,
             label: t.operationInProgress,
           ),
         ),
@@ -457,8 +478,7 @@ class HomeShell extends StatelessWidget {
                                   if (operation.error case final error?)
                                     HomeOperationFeedback(
                                         message: error, isError: true),
-                                  if (tunnelAuthorityState !=
-                                      TunnelAuthoritySyncState.ready)
+                                  if (showAuthorityNotice)
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(
                                           16, 8, 16, 0),
@@ -526,7 +546,16 @@ class HomeShell extends StatelessWidget {
     );
     if (t.isDesktop && onRefresh != null) {
       shell = DesktopShortcuts(
-          onRoute: onRouteSelected,
+          onRoute: (shortcut) {
+            // Secondary shortcuts keep their origin for Back. Selecting a
+            // primary tab instead resets the view to that workspace.
+            if (shortcut.isSecondary) {
+              (onOpenSection ?? onRouteSelected)(shortcut);
+            } else {
+              onRouteSelected(shortcut);
+            }
+          },
+          onBack: hasBack ? onBack : null,
           onSettings: onOpenSettings ?? openSettings,
           onRefresh: onRefresh!,
           onImport: onImport,

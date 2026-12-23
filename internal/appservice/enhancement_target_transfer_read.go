@@ -503,11 +503,16 @@ func scopedAdoptionHistoryUntil(values []RuntimeEnhancementTargetTransferAdoptio
 	return until
 }
 
+func (v RuntimeEnhancementTargetTransferAdoption) retainedAt(now int64) bool {
+	ttl := routing.DefaultTargetEvidenceLimits().TTLMS
+	return v.ObservedAtUnixMS > 0 && v.ObservedAtUnixMS <= now && v.ObservedAtUnixMS <= (1<<63-1)-ttl && v.ObservedAtUnixMS+ttl > now
+}
+
 func scopedAdoptionsAt(values []RuntimeEnhancementTargetTransferAdoption, now int64) []RuntimeEnhancementTargetTransferAdoption {
 	kept := cloneScopedAdoptions(values)
 	result := kept[:0]
 	for _, value := range kept {
-		if value.ObservedAtUnixMS <= now && scopedAdoptionHistoryUntil([]RuntimeEnhancementTargetTransferAdoption{value}) > now {
+		if value.retainedAt(now) {
 			result = append(result, value)
 		}
 	}
@@ -608,7 +613,7 @@ func validScopedSelection(v RuntimeEnhancementTargetSelectionFacts) bool {
 		return false
 	}
 	switch routing.RoutePlanReasonCode(v.RankBasis) {
-	case routing.RoutePlanReasonShortExploration, routing.RoutePlanReasonFixedPath, routing.RoutePlanReasonOnlyEligible, routing.RoutePlanReasonWeightedScore,
+	case routing.RoutePlanReasonShortExploration, routing.RoutePlanReasonPostHelloReply, routing.RoutePlanReasonInteractionHistory, routing.RoutePlanReasonFixedPath, routing.RoutePlanReasonOnlyEligible, routing.RoutePlanReasonWeightedScore,
 		routing.RoutePlanReasonPreferenceTieBreak, routing.RoutePlanReasonPreviousHysteresis, routing.RoutePlanReasonOriginalPreferred,
 		routing.RoutePlanReasonTargetTransfer, routing.RoutePlanReasonTransferConsistency, routing.RoutePlanReasonTransferBaselineRetained, routing.RoutePlanReasonTransferTrial, routing.RoutePlanReasonTransferCollection, routing.RoutePlanReasonTransferTrialEnded:
 	default:
@@ -866,6 +871,7 @@ type RuntimeEnhancementTLSHelloRace struct {
 	PrimaryCandidateIdentity, SecondaryCandidateIdentity, WinnerCandidateIdentity, WinnerAttemptID string
 	ClientHelloToServerHelloUS                                                                     uint64
 	ObservedAtUnixMS                                                                               int64
+	UnansweredLeadMS                                                                               int64 `json:"-"` // In-process lower bound only. Never restored from diagnostics.
 }
 
 func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhancementLearningKey, w RuntimeEnhancementTargetOutcomeWitness, f RuntimeEnhancementTargetOutcome, now int64) runtimeEnhancementTargetLearningEntry {
@@ -876,6 +882,16 @@ func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhanc
 		return e
 	}
 	r, t := source.TargetTLSHelloRace()
+	backup := k.OriginalAdapter == "DIRECT" && len(e.candidates) > 1 && len(e.candidates) <= len(e.tlsComparedAt)
+	retry := false
+	if t == nil && backup {
+		if participant, ok := w.(interface {
+			TargetTLSHelloRetry() (RuntimeEnhancementTLSHelloRace, *RuntimeEnhancementTargetSelectionTicket)
+		}); ok {
+			r, t = participant.TargetTLSHelloRetry()
+			retry = true
+		}
+	}
 	if t == nil || t.private == nil {
 		return e
 	}
@@ -887,15 +903,59 @@ func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhanc
 	if p.lease != w.Lease() || p.key != k || first < 0 || second <= first ||
 		r.WinnerCandidateIdentity != f.CandidateIdentity || r.WinnerCandidateIdentity != ids[first] && r.WinnerCandidateIdentity != ids[second] ||
 		r.WinnerAttemptID != f.AttemptID || r.ObservedAtUnixMS < f.StartedAtUnixMS || r.ObservedAtUnixMS < p.issued || r.ObservedAtUnixMS >= p.until || r.ObservedAtUnixMS > now ||
-		r.ClientHelloToServerHelloUS == 0 || r.ClientHelloToServerHelloUS > 6_000_000 || e.lastTLSHelloRace != nil && r.ObservedAtUnixMS <= e.lastTLSHelloRace.ObservedAtUnixMS {
+		(r.ClientHelloToServerHelloUS == 0) != retry || r.ClientHelloToServerHelloUS > 6_000_000 || e.lastTLSHelloRace != nil && r.ObservedAtUnixMS <= e.lastTLSHelloRace.ObservedAtUnixMS {
+		return e
+	}
+	// Only the two competing sockets count. Participation alone says
+	// nothing about health. A later win clears the losing bit, including
+	// when that winner is needed again after a change in traffic.
+	if len(e.candidates) <= len(e.tlsComparedAt) && r.ObservedAtUnixMS > slices.Max(e.tlsComparedAt[:]) {
+		e.backupSerial = 0
+		for i, c := range e.candidates {
+			if backup && c.Direction == "proxy" && !canRaceBackup(p.captures[c.Identity]) {
+				e.backupSerial |= 1 << uint(i)
+			}
+			if c.Identity != r.PrimaryCandidateIdentity && c.Identity != r.SecondaryCandidateIdentity {
+				continue
+			}
+			bit := uint8(1) << uint(i)
+			if retry || c.Identity == r.WinnerCandidateIdentity {
+				e.tlsLost &^= bit
+				e.tlsRepeatLoss &^= bit
+			} else {
+				if !e.lostCoverageRace(i, 0, r.ObservedAtUnixMS) {
+					e.tlsRepeatLoss &^= bit
+				} else if e.tlsComparedAt[i] < p.issued {
+					e.tlsRepeatLoss |= bit
+				}
+				e.tlsLost |= bit
+			}
+			if r.ObservedAtUnixMS-e.tlsComparedAt[i] >= shortSlowRetryMS {
+				e.backupRounds[i] = 0
+			}
+			if e.backupRounds[i] < shortExplorationSamples {
+				e.backupRounds[i]++
+			}
+			e.tlsComparedAt[i] = r.ObservedAtUnixMS
+		}
+	}
+	// Multiple phases of the same socket may carry the same participation
+	// record. Never turn a retry into a latency sample or a cache winner.
+	if retry {
 		return e
 	}
 	e.lastTLSHelloRace = &r
+	if first == 0 && second == 1 {
+		e.observeSiblingOpening(k, f.Query, p, r, now)
+	}
+	if first == 0 && second == 1 && r.WinnerCandidateIdentity == ids[1] && r.UnansweredLeadMS > 0 {
+		e.observeDelayedWinner(r, p, f.Query.Target.DNSValidUntilUnixMS, now)
+	}
 	// Only the claimed native race can bind a parallel winner to its observed chain.
 	if len(f.AdapterChain) > 0 && (f.Kind == "adapter_return" || f.Kind == "transport_opened") {
 		f.Selection = &RuntimeEnhancementTargetSelectionFacts{RankBasis: string(p.ranked.Plan.ReasonCode),
 			ActualAttemptLane: "tls_hello_race", SelectedCandidateIdentity: r.WinnerCandidateIdentity}
-		e.adoptions = scopedTransferAdoptions(e.adoptions, f)
+		e.adopt(f)
 	}
 	return e
 }

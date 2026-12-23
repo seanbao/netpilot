@@ -375,6 +375,21 @@ void main() {
     expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
   });
 
+  testWidgets('network timeouts show the same cause in status and metrics',
+      (tester) async {
+    final status = networkStartFailureFixture(reason: 'DNS_MISSING');
+    await tester.pumpWidget(_wrap(Column(
+      children: [
+        TunnelStatusPanel(status: status, healthState: 'stopped'),
+        TunnelDiagnosticsMetrics(status: status, hostDiagnostics: null),
+      ],
+    )));
+    expect(find.text('等待网络超时'), findsOneWidget);
+    expect(find.text('当时的网络没有提供可用的 DNS。'), findsNWidgets(2));
+    expect(find.textContaining('运行配置变更已提交'), findsNothing);
+    expect(find.textContaining('private host detail'), findsNothing);
+  });
+
   testWidgets('TunnelStatusPanel renders typed runtime apply failure',
       (tester) async {
     await tester.pumpWidget(

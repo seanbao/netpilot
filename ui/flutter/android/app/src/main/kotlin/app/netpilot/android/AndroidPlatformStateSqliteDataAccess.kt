@@ -440,6 +440,8 @@ internal class AndroidPlatformStateSqliteDataAccess(
     private fun readPreferences(): AndroidPlatformPreferencesRow? {
         val hasQuickSettingsAcknowledgement =
             db.version >= AndroidPlatformStateSqliteSchema.QUICK_SETTINGS_DATABASE_VERSION
+        val hasStartupCheckPreference =
+            db.version >= AndroidPlatformStateSqliteSchema.STARTUP_SELF_TEST_DATABASE_VERSION
         val hasProfileIntroduction =
             db.version >= AndroidPlatformStateSqliteSchema.PROFILE_INTRODUCTION_DATABASE_VERSION
         val columns = mutableListOf(
@@ -450,6 +452,7 @@ internal class AndroidPlatformStateSqliteDataAccess(
             if (hasQuickSettingsAcknowledgement) {
                 add("quick_settings_hint_acknowledged")
             }
+            if (hasStartupCheckPreference) add("startup_self_test_disabled")
             if (hasProfileIntroduction) add("profile_introduction_sha256")
         }.toTypedArray()
         return single(
@@ -465,6 +468,8 @@ internal class AndroidPlatformStateSqliteDataAccess(
                 } else {
                     false
                 },
+                startupSelfTestDisabled = hasStartupCheckPreference &&
+                    cursor.requiredBoolean("startup_self_test_disabled"),
                 profileIntroductionSha256 = if (hasProfileIntroduction) {
                     cursor.requiredString("profile_introduction_sha256")
                 } else {
@@ -866,6 +871,9 @@ internal class AndroidPlatformStateSqliteDataAccess(
                     "quick_settings_hint_acknowledged",
                     quickSettingsHintAcknowledged.sqlite(),
                 )
+            }
+            if (db.version >= AndroidPlatformStateSqliteSchema.STARTUP_SELF_TEST_DATABASE_VERSION) {
+                put("startup_self_test_disabled", startupSelfTestDisabled.sqlite())
             }
             if (db.version >= AndroidPlatformStateSqliteSchema.PROFILE_INTRODUCTION_DATABASE_VERSION) {
                 put("profile_introduction_sha256", profileIntroductionSha256)

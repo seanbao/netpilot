@@ -13,8 +13,8 @@ import (
 // supplies retirement facts. The registry retains one monotonic receipt per
 // cohort across snapshot replacement, so failed Core saves can retry safely.
 func ReadRuntimeTransferPathRetirementsJSON() (string, error) {
-	operations.Lock()
-	defer operations.Unlock()
+	operations.RLock()
+	defer operations.RUnlock()
 	owner := currentRouteAuthorityOwner.Load()
 	if !owner.currentLocked() {
 		return "", errRouteAuthorityReadStale

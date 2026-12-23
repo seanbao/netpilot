@@ -9,6 +9,31 @@ import 'support/tunnel_status_fixtures.dart';
 
 void main() {
   const t = AppStrings(AppLanguage.zh);
+  test('startup timeout explains the last result without overriding authority',
+      () {
+    for (final language in AppLanguage.values) {
+      final strings = AppStrings(language);
+      HomeStatusExplanation explain({bool stale = false, bool busy = false}) =>
+          homeStatusExplanation(
+              t: strings,
+              profile: _profile,
+              profileAuthorityUnavailable: false,
+              runtimeConfig: _runtime,
+              tunnelStatus: networkStartFailureFixture(reason: 'DNS_MISSING'),
+              smartRouting: true,
+              busy: busy,
+              statusReadUnconfirmed: stale);
+      final issue = explain();
+      expect(issue.evidence, contains('DNS'));
+      expect(issue.evidence, isNot(contains('private host detail')));
+      expect(issue.primaryActionLabel, strings.retry);
+      expect(issue.primaryAction, HomeStatusPrimaryAction.startTunnel);
+      expect(explain(busy: true).primaryAction, isNull);
+      expect(explain(stale: true).primaryAction,
+          HomeStatusPrimaryAction.recheckStatus);
+      expect(explain(stale: true).evidence, isNot(contains('DNS')));
+    }
+  });
 
   for (final language in AppLanguage.values) {
     test(

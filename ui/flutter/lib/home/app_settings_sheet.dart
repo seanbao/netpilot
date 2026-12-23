@@ -48,7 +48,7 @@ Future<void> showNetPilotSettingsSheet(
     context,
     barrierLabel: context.t.closeSettings,
     backgroundColor: const Color(0xfff6fbff),
-    constraints: const BoxConstraints(maxWidth: 640),
+    constraints: BoxConstraints(maxWidth: context.t.isDesktop ? 988 : 640),
     builder: (context) {
       if (openQuickSettingsGuide && _isAndroid(context)) {
         return const _QuickSettingsGuide();
@@ -58,6 +58,7 @@ Future<void> showNetPilotSettingsSheet(
             appDiagnostics: diagnostics?.app ?? appDiagnostics,
             batteryOptimization: diagnostics?.android?.batteryOptimization,
             onOpenBatterySettings: controller?.openBatteryOptimizationSettings,
+            onOpenAppSettings: controller?.openAppSettings,
             batterySettingsFeedback: switch (
                 controller?.state.operation.notice) {
               final message?
@@ -65,10 +66,18 @@ Future<void> showNetPilotSettingsSheet(
                     UiMessageKind.batterySettingsOpened,
                     UiMessageKind.appDetailsBatterySettingsOpened,
                     UiMessageKind.systemBatterySettingsOpened,
+                    UiMessageKind.appDetailsSettingsOpened,
+                    UiMessageKind.systemSettingsOpened,
                   }.contains(message.kind) =>
                 message.text(context.t),
               _ => null,
             },
+            startupChecksEnabled: controller?.startupChecksEnabled,
+            savingStartupChecks: controller?.savingStartupChecks ?? false,
+            onChangeStartupChecks:
+                controller != null && controller.supportsPathProbes
+                    ? controller.updateStartupChecks
+                    : null,
             androidInspections: controller?.androidInspections,
             runtimeInspections: controller?.runtimeInspections,
             onOpenDiagnostics: onOpenDiagnostics,
@@ -102,8 +111,12 @@ class AppSettingsSheet extends StatelessWidget {
     this.appDiagnostics,
     this.batteryOptimization,
     this.onOpenBatterySettings,
+    this.onOpenAppSettings,
     this.batterySettingsFeedback,
     this.androidInspections,
+    this.startupChecksEnabled,
+    this.savingStartupChecks = false,
+    this.onChangeStartupChecks,
     this.runtimeInspections,
     this.haptics = const NetPilotHaptics(),
     this.openQuickSettingsGuide = false,
@@ -113,8 +126,12 @@ class AppSettingsSheet extends StatelessWidget {
   final HostApplicationDiagnosticsView? appDiagnostics;
   final AndroidBatteryOptimizationStateView? batteryOptimization;
   final VoidCallback? onOpenBatterySettings;
+  final VoidCallback? onOpenAppSettings;
   final String? batterySettingsFeedback;
   final NetPilotAndroidInspections? androidInspections;
+  final bool? startupChecksEnabled;
+  final bool savingStartupChecks;
+  final Future<void> Function(bool?)? onChangeStartupChecks;
   final NetPilotRuntimeInspections? runtimeInspections;
   final NetPilotHaptics haptics;
   final bool openQuickSettingsGuide;
@@ -124,8 +141,7 @@ class AppSettingsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final openBatterySettings = onOpenBatterySettings;
-    final desktop = t.desktopPlatform == TargetPlatform.linux ||
-        t.desktopPlatform == TargetPlatform.windows;
+    final desktop = t.isDesktop;
     final android = _isAndroid(context);
     final lanInspections =
         runtimeInspections ?? (android ? androidInspections : null);
@@ -158,7 +174,14 @@ class AppSettingsSheet extends StatelessWidget {
         _BatterySettingsTile(
           state: batteryOptimization,
           onOpen: openBatterySettings,
+          onOpenAppSettings: onOpenAppSettings,
           feedback: batterySettingsFeedback,
+        ),
+      if (onChangeStartupChecks != null)
+        _StartupChecksTile(
+          enabled: startupChecksEnabled,
+          saving: savingStartupChecks,
+          onChange: onChangeStartupChecks!,
         ),
       if (android && androidInspections != null) ...[
         _NotificationPreferenceTile(inspections: androidInspections!),
@@ -238,7 +261,7 @@ class AppSettingsSheet extends StatelessWidget {
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: 640,
+              maxWidth: desktop ? 988 : 640,
               maxHeight: MediaQuery.sizeOf(context).height * .92,
             ),
             child: LayoutBuilder(builder: (context, constraints) {
@@ -246,12 +269,14 @@ class AppSettingsSheet extends StatelessWidget {
               final layout = AtlasPageLayout(width);
               final scale = MediaQuery.textScalerOf(context).scale(1);
               final largeText = scale > 1.15;
-              final split = !desktop && width >= 620 && !largeText;
+              final split = width >= (desktop ? 860 : 620) && !largeText;
               // Set the sheet height before laying out the panels. Opening
               // a disclosure or changing languages must not move the header.
               final panelHeight = split || controls.length <= 2 ? 640.0 : 920.0;
               return SizedBox(
-                height: desktop ? null : panelHeight * scale.clamp(1.0, 1.2),
+                height: desktop
+                    ? (split ? 572.0 : 744.0)
+                    : panelHeight * scale.clamp(1.0, 1.2),
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: layout.inset),
                   child: Column(
@@ -275,7 +300,7 @@ class AppSettingsSheet extends StatelessWidget {
                         ]),
                       ),
                       Flexible(
-                        fit: desktop ? FlexFit.loose : FlexFit.tight,
+                        fit: FlexFit.tight,
                         child: ListTileTheme.merge(
                           contentPadding: EdgeInsets.zero,
                           dense: false,
@@ -292,8 +317,13 @@ class AppSettingsSheet extends StatelessWidget {
                             split: split,
                             gap: layout.gap,
                             controls: layout.group(context, controls,
-                                title:
-                                    t.isZh ? '显示与交互' : 'Display and controls'),
+                                title: desktop
+                                    ? (t.isZh
+                                        ? '代理与偏好'
+                                        : 'Proxy and preferences')
+                                    : (t.isZh
+                                        ? '显示与交互'
+                                        : 'Display and controls')),
                             data: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
@@ -510,6 +540,57 @@ class _SettingsIcon extends StatelessWidget {
   }
 }
 
+class _StartupChecksTile extends StatelessWidget {
+  const _StartupChecksTile(
+      {required this.enabled, required this.saving, required this.onChange});
+  final bool? enabled;
+  final bool saving;
+  final Future<void> Function(bool?) onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final value = enabled;
+    final title = Text(zh ? '连接后自动检查网络' : 'Check network on connect');
+    const icon = _SettingsIcon(Icons.network_check_rounded);
+    return Semantics(
+      identifier: 'netpilot.settings.startup_checks',
+      container: true,
+      child: value == null
+          ? ListTile(
+              leading: icon,
+              title: title,
+              subtitle: Text(saving
+                  ? (zh ? '正在确认…' : 'Checking…')
+                  : (zh
+                      ? '状态待确认，已暂停自动检查'
+                      : 'Checks paused until the setting is confirmed')),
+              trailing: TextButton(
+                key: const Key('startup-checks-retry'),
+                onPressed: saving ? null : () => onChange(null),
+                child: Text(zh ? '重试' : 'Retry'),
+              ),
+            )
+          : SwitchListTile(
+              key: const Key('startup-checks'),
+              secondary: icon,
+              title: title,
+              value: value,
+              subtitle: Text(saving
+                  ? (zh ? '正在保存…' : 'Saving…')
+                  : value
+                      ? (zh
+                          ? '每次连接后，最多用 4 条线路访问 cp.cloudflare.com。'
+                          : 'Contact cp.cloudflare.com on up to four paths after connecting.')
+                      : (zh
+                          ? '已关闭。仍可手动测速，智能选路不受影响。'
+                          : 'Off. Manual tests and smart routing still work.')),
+              onChanged: saving ? null : onChange,
+            ),
+    );
+  }
+}
+
 class _NotificationPreferenceTile extends StatefulWidget {
   const _NotificationPreferenceTile(
       {required this.inspections, this.stallHints = false});
@@ -598,13 +679,17 @@ class _NotificationPreferenceTileState
 }
 
 class _BatterySettingsTile extends StatelessWidget {
-  const _BatterySettingsTile(
-      {required this.state, required this.onOpen, this.feedback});
-
-  final String? feedback;
+  const _BatterySettingsTile({
+    required this.state,
+    required this.onOpen,
+    required this.onOpenAppSettings,
+    this.feedback,
+  });
 
   final AndroidBatteryOptimizationStateView? state;
   final VoidCallback onOpen;
+  final VoidCallback? onOpenAppSettings;
+  final String? feedback;
 
   @override
   Widget build(BuildContext context) {
@@ -618,44 +703,43 @@ class _BatterySettingsTile extends StatelessWidget {
       null => t.backgroundBatteryUnavailable,
     };
     final theme = Theme.of(context);
-    return TextButton(
-      onPressed: onOpen,
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        minimumSize: const Size(48, 62),
-        visualDensity: VisualDensity.standard,
-      ),
-      child: Row(children: [
-        const _SettingsIcon(Icons.battery_saver_outlined),
-        const SizedBox(width: 12),
-        Expanded(
-            child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-              Text(t.backgroundReliability,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurface,
-                      fontSize: 15,
-                      height: 1.36)),
-              Text(status,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                      height: 1.45, color: theme.colorScheme.onSurfaceVariant)),
-              if (feedback case final message?)
-                Semantics(
-                    liveRegion: true,
-                    child: Text(message, style: theme.textTheme.bodySmall)),
-              const SizedBox(height: 3),
-              Text(t.openBackgroundBatterySettings,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w600)),
-            ])),
-        const SizedBox(width: 12),
-        Icon(Icons.open_in_new_rounded,
-            size: 18, color: theme.colorScheme.onSurfaceVariant),
-      ]),
+    final hintStyle = theme.textTheme.bodySmall
+        ?.copyWith(height: 1.45, color: theme.colorScheme.onSurfaceVariant);
+    final actionStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size(48, 48),
+      visualDensity: VisualDensity.standard,
+      textStyle: theme.textTheme.labelLarge,
     );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ListTile(
+        leading: const _SettingsIcon(Icons.battery_saver_outlined),
+        title: Text(t.backgroundReliability),
+        subtitle: Text(status),
+      ),
+      if (feedback case final message?)
+        Semantics(liveRegion: true, child: Text(message, style: hintStyle))
+      else if (onOpenAppSettings != null)
+        Text(
+          t.isZh
+              ? '切网后仍离线？在「应用详情」的耗电管理中检查后台运行权限。放宽限制可能增加耗电。'
+              : 'Still offline after a network change? Check background use under App info → Battery. Fewer limits may increase battery use.',
+          style: hintStyle,
+        ),
+      Wrap(spacing: 4, children: [
+        TextButton(
+          onPressed: onOpen,
+          style: actionStyle,
+          child: Text(t.openBackgroundBatterySettings),
+        ),
+        if (onOpenAppSettings case final openAppSettings?)
+          TextButton(
+            onPressed: openAppSettings,
+            style: actionStyle,
+            child: Text(t.isZh ? '应用详情' : 'App info'),
+          ),
+      ]),
+    ]);
   }
 }
 
@@ -757,6 +841,17 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
       return;
     }
     _update(current);
+    if (enabled && current.status?.address != null && context.t.isDesktop) {
+      // Reveal the new endpoint after an explicit toggle. Status polls
+      // and delayed responses from a superseded edit never take focus.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_visible || edit != _edit || _matrix == null) return;
+        unawaited(Scrollable.ensureVisible(context,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd));
+      });
+    }
     if (current.failure != null) unawaited(_read());
     _scheduleRead();
   }

@@ -332,6 +332,27 @@ void main() {
     expect(host.mutationEffects, before + 1);
   });
 
+  test('startup checks are independent of the profile, language and routing',
+      () async {
+    final host = _HostClientFake();
+    final control = HostControlCoordinator(client: host);
+    final off = await control.setStartupSelfTestEnabled(false);
+    expect(off.preferences.startupSelfTestDisabled, isTrue);
+    expect(off.preferences.smartRouting, isTrue);
+    final effects = host.mutationEffects;
+    await control.setStartupSelfTestEnabled(false);
+    expect(host.mutationEffects, effects);
+    await control.setLanguagePreference('en-US');
+    await control.setProfileIntroduction('a' * 64);
+    final reread = await control.acknowledgeQuickSettingsHint();
+    expect(reread.preferences.startupSelfTestDisabled, isTrue);
+    final on = await control.setStartupSelfTestEnabled(true);
+    expect(on.preferences.startupSelfTestDisabled, isFalse);
+    expect(on.preferences.language, 'en-US');
+    expect(on.preferences.profileIntroductionSha256, 'a' * 64);
+    expect(on.preferences.quickSettingsHintAcknowledged, isTrue);
+  });
+
   test('Quick Settings guide acknowledgement is durable and deduplicated',
       () async {
     final host = _HostClientFake();
@@ -1813,6 +1834,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
     required int expectedGeneration,
     required HostStateVersionView expectedHostStateVersion,
     bool? quickSettingsHintAcknowledged,
+    bool? startupSelfTestDisabled,
     String? profileIntroductionSha256,
     NetPilotMutationHandle? resumeHandle,
   }) async {
@@ -1827,6 +1849,8 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
       language: languageTag,
       smartRouting: preferences.smartRouting,
       generation: preferences.generation + 1,
+      startupSelfTestDisabled:
+          startupSelfTestDisabled ?? preferences.startupSelfTestDisabled,
       quickSettingsHintAcknowledged: quickSettingsHintAcknowledged ??
           preferences.quickSettingsHintAcknowledged,
       profileIntroductionSha256:
@@ -1866,6 +1890,7 @@ final class _HostClientFake extends NetPilotControlV1ClientPortStub {
       generation:
           preferences.generation + (invalidApplyPreferencesResponse ? 0 : 1),
       quickSettingsHintAcknowledged: preferences.quickSettingsHintAcknowledged,
+      startupSelfTestDisabled: preferences.startupSelfTestDisabled,
       profileIntroductionSha256: preferences.profileIntroductionSha256,
     );
     if (!invalidApplyPreferencesResponse) {

@@ -58,7 +58,7 @@ func TestScopedCurrentDiagnosticEarlyNegativeModelsDoNotMintAuthority(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			plain := tc.s.Current()
 			reason := ""
-			if tc.s.currentWithReason(nil, &reason) != plain || plain || reason != tc.want {
+			if tc.s.currentWithReason(&reason) != plain || plain || reason != tc.want {
 				t.Fatal("diagnostic changed the original negative Current", plain, reason, tc.want)
 			}
 			assertScopedCurrentDiagnosticDecline(t, tc.s, tc.want)
@@ -69,7 +69,7 @@ func TestScopedCurrentDiagnosticEarlyNegativeModelsDoNotMintAuthority(t *testing
 func TestScopedCurrentDiagnosticOriginalBusyFencesDoNotRetire(t *testing.T) {
 	_, s := scopedCurrentDiagnosticFixture(t)
 	reason := ""
-	if !s.currentWithReason(nil, &reason) || reason != "" || !s.Current() {
+	if !s.currentWithReason(&reason) || reason != "" || !s.Current() {
 		t.Fatal("diagnostic altered the genuine current positive fixture", reason)
 	}
 	for _, tc := range []struct {
@@ -89,7 +89,7 @@ func TestScopedCurrentDiagnosticOriginalBusyFencesDoNotRetire(t *testing.T) {
 			ordinaryStarted := time.Now()
 			plain := s.Current()
 			reason := ""
-			diagnostic := s.currentWithReason(nil, &reason)
+			diagnostic := s.currentWithReason(&reason)
 			ordinaryElapsed := time.Since(ordinaryStarted)
 			ordinaryRetired, ordinaryAfter := s.retired.Load(), s.lastUnixMS.Load()
 			validation, finish := context.WithTimeout(context.Background(), tunnel.MaxRouteScopedValidationDuration)
@@ -163,9 +163,9 @@ func TestScopedCurrentDiagnosticOrderedNegativePredicatesRetireAfterUnlock(t *te
 			return func() { currentRouteNativeInspection = prior }
 		}, "scoped_current_native_missing"},
 		{"native_revoked", func(s *ScopedEnhancementExecution) func() {
-			prior := s.native.revoked
-			s.native.revoked = true
-			return func() { s.native.revoked = prior }
+			prior := s.native.revoked.Load()
+			s.native.revoked.Store(true)
+			return func() { s.native.revoked.Store(prior) }
 		}, "scoped_current_native_revoked"},
 		{"catalog_identity", func(s *ScopedEnhancementExecution) func() {
 			prior := currentRouteAuthorityRead
@@ -241,7 +241,7 @@ func TestScopedCurrentDiagnosticOrderedNegativePredicatesRetireAfterUnlock(t *te
 			operations.Unlock()
 			before := s.lastUnixMS.Load()
 			reason := ""
-			got := s.currentWithReason(nil, &reason)
+			got := s.currentWithReason(&reason)
 			if !operations.TryLock() {
 				t.Fatal("decline retained operations lock")
 			}
@@ -292,7 +292,7 @@ func TestScopedCurrentDiagnosticPublicCollectionRevokeRetainsCohortFence(t *test
 	}
 	s := collection.private.set.sessions[0]
 	reason := ""
-	if !s.currentWithReason(core, &reason) || reason != "" || !s.Current() {
+	if !collection.Current() || !s.currentWithReason(&reason) || reason != "" || !s.Current() {
 		t.Fatal("exact checked cohort altered the genuine current actor", reason)
 	}
 	b := s.lease.Binding()

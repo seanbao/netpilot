@@ -21,6 +21,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+const ingressAddressInUse = windows.WSAEADDRINUSE
+
 func platformDefaultRoutes(links map[int]bool) ([]defaultRoute, error) {
 	var table *windows.MibIpForwardTable2
 	if err := windows.GetIpForwardTable2(windows.AF_UNSPEC, &table); err != nil {
@@ -283,12 +285,16 @@ type nativeProxy struct {
 }
 
 func desktopProxyBackend() (proxyBackend, bool) {
+	backend := nativeProxy{internetSettings, systemWinInet{}}
+	if internetQueryOption.Find() != nil || internetSetOption.Find() != nil {
+		return backend, false
+	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return nativeProxy{internetSettings, systemWinInet{}}, false
+		return backend, false
 	}
 	k.Close()
-	return nativeProxy{internetSettings, systemWinInet{}}, true
+	return backend, true
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{
@@ -406,6 +412,9 @@ var winInetDLL = windows.NewLazySystemDLL("wininet.dll")
 var internetSetOption = winInetDLL.NewProc("InternetSetOptionW")
 
 func (nativeProxy) notify() error {
+	if err := internetSetOption.Find(); err != nil {
+		return err
+	}
 	const internetOptionSettingsChanged = 39
 	const internetOptionRefresh = 37
 	for _, option := range []uintptr{internetOptionSettingsChanged, internetOptionRefresh} {

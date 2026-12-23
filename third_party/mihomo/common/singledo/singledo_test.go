@@ -106,3 +106,19 @@ func TestReset(t *testing.T) {
 
 	assert.Equal(t, 2, foo)
 }
+
+func TestSharedCachedSelectionDoesNotExcludeAnotherReader(t *testing.T) {
+	s := NewSingle[int](time.Minute)
+	s.Do(func() (int, error) { return 42, nil })
+	s.mux.RLock()
+	v, e, shared, known := s.TryDoContext(context.Background(), func() (int, error) { return 7, nil })
+	s.mux.RUnlock()
+	if v != 42 || e != nil || !shared || !known {
+		t.Fatal("warm choice was spuriously unavailable")
+	}
+	s.Reset()
+	v, e, shared, known = s.TryDoContext(context.Background(), func() (int, error) { return 7, nil })
+	if v != 7 || e != nil || shared || !known {
+		t.Fatal("stale value survived reset")
+	}
+}

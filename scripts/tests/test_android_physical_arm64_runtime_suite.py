@@ -791,6 +791,9 @@ class AndroidPhysicalArm64RuntimeSuiteContractTest(unittest.TestCase):
         missing = subprocess.run(
             ["bash", str(SCRIPT), "--allow-app-data-reset"],
             cwd=ROOT,
+            # A developer may have a live, explicitly selected device. This
+            # negative case must never inherit it or the on-device YAML path.
+            env={**os.environ, "ANDROID_SERIAL": "", "ANDROID_PHYSICAL_ARM64_PRIVATE_YAML_DEVICE_PATH": ""},
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

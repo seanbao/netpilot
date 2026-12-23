@@ -230,10 +230,10 @@ func (f enhancementGrantNativeFixture) privateReviewSession(t *testing.T) *route
 	operations.Lock()
 	defer operations.Unlock()
 	private := f.reviewReader.Load()
-	if private == nil || private.session == nil {
+	if private == nil || private.session.Load() == nil {
 		t.Fatal("explicit preview did not obtain an actual private native session")
 	}
-	return private.session
+	return private.session.Load()
 }
 
 func enhancementGrantNativeConfig(t *testing.T, svc *appservice.Service, profileID string) model.RuntimeConfig {

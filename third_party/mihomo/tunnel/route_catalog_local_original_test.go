@@ -13,6 +13,64 @@ import (
 	RC "github.com/metacubex/mihomo/rules/common"
 )
 
+func TestCatalogLocalDestinationUsesAllCurrentAddresses(t *testing.T) {
+	public := netip.MustParseAddr("198.51.100.14")
+	private := netip.MustParseAddr("::ffff:192.168.10.22")
+	for _, tc := range []struct {
+		name, host, original string
+		address              netip.Addr
+		fake, local          bool
+	}{
+		{"empty", "", "", netip.Addr{}, false, false},
+		{"member", "api.example.com", "", public, false, false},
+		{"public literal", "2001:db8::2", "", public, false, false},
+		{"unrelated suffix", "notlocal", "", public, false, false},
+		{"local root", "LoCaL.", "", public, false, true},
+		{"localhost", "A.LocalHost.", "", public, false, true},
+		{"local name", "printer.local.", "", public, false, true},
+		{"absolute loopback", "127.0.0.1.", "", public, false, true},
+		{"IPv6 host", "[::1]", "", public, false, true},
+		{"IPv6 mapped host", "::ffff:192.168.10.22", "", public, false, true},
+		{"IPv6 link", "fe80::1%test", "", public, false, true},
+		{"IPv6 zone dot", "fe80::1%.", "", public, false, true},
+		{"bracketed IPv4", "[127.0.0.1]", "", public, false, true},
+		{"absolute original", "host.example", "10.0.0.3.", public, false, true},
+		{"IPv6 scoped", "host.example", "", netip.MustParseAddr("fe80::1%test"), false, true},
+		{"captured original", "host.example", "10.0.0.3", public, false, true},
+		{"fake original", "host.example", "10.0.0.3", public, true, false},
+		{"mapped destination after resolution", "host.example", "198.18.0.2", private, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &C.Metadata{Host: tc.host, DstIP: tc.address, RouteTargetOriginalIP: tc.original, RouteTargetDestinationIsFakeIP: tc.fake}
+			if got := routeCatalogDialLocalDestination(m); got != tc.local {
+				t.Fatalf("local = %t, want %t", got, tc.local)
+			}
+		})
+	}
+}
+
+func TestCatalogLocalDestinationKeepsDialAndVerifiedSniffDistinct(t *testing.T) {
+	for _, tc := range []struct {
+		dial, sniff string
+		local       bool
+	}{
+		{"router.Local.", "public.example", true},
+		{"public.example", "router.local", true},
+		{"127.0.0.1", "public.example", true},
+		{"public.example", "other.example", false},
+	} {
+		m := &C.Metadata{NetWork: C.TCP, Host: tc.dial, SniffHost: tc.sniff,
+			RouteTargetHostSource: "sniffed", RouteTargetHostConfidence: "observed"}
+		if got := routeCatalogDialLocalDestination(m); got != tc.local {
+			t.Fatalf("dial %q sniff %q local=%v", tc.dial, tc.sniff, got)
+		}
+	}
+	m := &C.Metadata{NetWork: C.TCP, Host: "public.example", SniffHost: "router.local"}
+	if routeCatalogDialLocalDestination(m) {
+		t.Fatal("unverified sniff changed the original classification")
+	}
+}
+
 func TestCatalogLocalOriginalRetainsPublicationDeadlineAndRejectFences(t *testing.T) {
 	for _, change := range []string{"source", "expiry", "original_reject", "candidate_replaced"} {
 		t.Run(change, func(t *testing.T) {

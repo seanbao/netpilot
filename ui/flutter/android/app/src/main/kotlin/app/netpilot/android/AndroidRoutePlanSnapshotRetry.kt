@@ -25,6 +25,11 @@ internal class AndroidRoutePlanSnapshotRetry<S : Any>(
     private var handle: AndroidBoundedDeadlineHandle? = null
     private var closed = false
 
+    /** Only a live timer for this exact source can take responsibility for a newer read. */
+    fun hasPending(source: S): Boolean = synchronized(lock) {
+        !closed && pending != null && burst?.source == source
+    }
+
     fun request(source: S, isCurrent: () -> Boolean = { true }) {
         synchronized(lock) {
             // Validate after obtaining the retry lock, before replacing/cancelling

@@ -128,6 +128,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                 tunOpen = tun.open,
                 networkMonitorRunning = network.running,
                 networkReady = network.readyForTun(tun),
+                networkHandoffPending = network.retainsTunDuringHandoff(tun),
                 selfExcludedFromVpn = tun.selfExcluded,
                 tunGeneration = tun.tunGeneration,
                 pendingTunGeneration = tun.pendingTunGeneration,

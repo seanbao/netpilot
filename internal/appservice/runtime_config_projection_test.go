@@ -445,3 +445,66 @@ func TestRuntimeConfigProjectionReusedAcrossCommittedTelemetryAndSelectorOverrid
 		t.Fatal("configuration commit did not refresh the projection")
 	}
 }
+
+func TestRuntimeBindingProjectionUsesCommittedIdentityAndLivePlanEvidence(t *testing.T) {
+	_, store, profile := runtimeConfigPreviewFixture(t, 6, 24)
+	now := time.Now()
+	seedRuntimeConfigPreviewEvidence(store, profile.ID, now)
+	check := func() (*runtimeCompiledRouting, *model.RuntimeConfig) {
+		t.Helper()
+		full, err := runtimeTargetConfigLocked(store, profile.ID, now.UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		thin, p, err := runtimeBindingInputsLocked(store, profile.ID, now.UnixMilli())
+		if err != nil || thin.ProfileID != full.ProfileID || thin.Profile.ContentSHA256 != full.Profile.ContentSHA256 ||
+			thin.StateVersion != full.StateVersion || thin.ConfigurationRevision != full.ConfigurationRevision || thin.RuntimePolicy.Enabled != full.RuntimePolicy.Enabled {
+			t.Fatal("authority identity differs from committed model", err)
+		}
+		if len(full.Observations) == 0 || len(full.MetricSamples) == 0 || len(thin.Observations)+len(thin.MetricSamples)+len(thin.Profile.Nodes)+len(thin.RuleOverlays)+len(thin.ChangeHistory) != 0 {
+			t.Fatal("authority copied traffic or omitted test data")
+		}
+		compiled, err := p.compiled()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reference, err := compileRuntimeRouting(full.ProfileID, full.Profile, full.RuntimePolicy)
+		if err != nil || !reflect.DeepEqual(compiled, reference) {
+			t.Fatal("canonical graph or effective policy changed", err)
+		}
+		if err := runtimeCatalogPlanEvidenceLocked(store, thin); err != nil || !reflect.DeepEqual(thin.MetricSamples, full.MetricSamples) || !reflect.DeepEqual(thin.RuleOverlays, full.RuleOverlays) {
+			t.Fatal("plan omitted live path samples or overlays", err)
+		}
+		return compiled, thin
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	first, original := check()
+	original.Profile.ContentSHA256 = "detached"
+	original.MetricSamples[0].LatencyMS = 999
+	second, old := check()
+	if first != second || old.Profile.ContentSHA256 != profile.ContentSHA256 || old.MetricSamples[0].LatencyMS != 120 {
+		t.Fatal("alias or repeated graph compilation")
+	}
+	if err := store.mutateAndSaveLocked(func() { store.state.MetricSamples[profile.ID][0].LatencyMS = 42 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtimeCatalogPlanEvidenceLocked(store, old); !errors.Is(err, ErrRuntimeCatalogFence) {
+		t.Fatal("mixed plan generation", err)
+	}
+	third, updated := check()
+	if first != third || updated.MetricSamples[0].LatencyMS != 42 {
+		t.Fatal("telemetry was stale or discarded the immutable compiled policy")
+	}
+	if err := store.mutateAndSaveLocked(func() {
+		policy := store.state.RuntimePolicy[profile.ID]
+		policy.Enabled = !updated.RuntimePolicy.Enabled
+		store.state.RuntimePolicy[profile.ID] = policy
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed, newConfig := check()
+	if changed == first || newConfig.ConfigurationRevision == old.ConfigurationRevision || updated.RuntimePolicy.Enabled == newConfig.RuntimePolicy.Enabled {
+		t.Fatal("configuration change reused an old policy")
+	}
+}

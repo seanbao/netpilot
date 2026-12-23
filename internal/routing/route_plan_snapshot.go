@@ -256,7 +256,9 @@ func ParseCanonicalRoutePlanSnapshot(encoded []byte) (RoutePlanSnapshot, error) 
 	if !bytes.Equal(encoded, canonical) {
 		return RoutePlanSnapshot{}, fmt.Errorf("%w: encoded snapshot is not canonical", ErrInvalidRoutePlanSnapshot)
 	}
-	return cloneRoutePlanSnapshot(snapshot), nil
+	// Decoding constructed a fresh object graph. No caller retains the
+	// input slices or can mutate the result through the original bytes.
+	return snapshot, nil
 }
 
 func requireSnapshotJSONEOF(decoder *json.Decoder) error {
@@ -654,16 +656,24 @@ func routePlanSnapshotEntryKey(entry RoutePlanSnapshotEntry) string {
 		routePlanSnapshotRuleKey(entry)
 }
 
+// ClonePublishedRoutePlanSnapshot copies transport-visible fields only.
+// BuildPolicy is consumed by the builder and is never part of a receipt.
+func ClonePublishedRoutePlanSnapshot(value RoutePlanSnapshot) RoutePlanSnapshot {
+	return cloneRoutePlanSnapshot(value)
+}
+
 func cloneRoutePlanSnapshot(value RoutePlanSnapshot) RoutePlanSnapshot {
 	value.LearningScope = cloneRoutePlanLearningScope(value.LearningScope)
 	value.DefaultEntry = cloneRoutePlanSnapshotEntry(value.DefaultEntry)
-	value.Entries = cloneRoutePlanSnapshotEntries(value.Entries)
-	if value.CatalogExecution != nil {
-		encoded, _ := json.Marshal(value.CatalogExecution)
-		var clone RouteCatalogExecution
-		if err := json.Unmarshal(encoded, &clone); err != nil {
-			panic(err)
+	value.DefaultEntry.BuildPolicy = nil
+	if value.Entries != nil {
+		value.Entries = cloneRoutePlanSnapshotEntries(value.Entries)
+		for i := range value.Entries {
+			value.Entries[i].BuildPolicy = nil
 		}
+	}
+	if value.CatalogExecution != nil {
+		clone := CloneRouteCatalogExecution(*value.CatalogExecution)
 		value.CatalogExecution = &clone
 	}
 	return value

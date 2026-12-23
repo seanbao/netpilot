@@ -6,6 +6,31 @@ import org.junit.Test
 
 class AndroidPathProbeRuntimeAuthorityTest {
     @Test
+    fun handoffDoesNotGrantManualOrStartupProbes() {
+        val (authority, _, resources) = fixture()
+        val offline = resources.copy(networkReady = false, networkHandoffPending = true)
+        for (automatic in listOf(false, true)) {
+            assertEquals(
+                PathProbeRuntimeAccess("stopped", "", 0),
+                durablePathProbeRuntimeAccess(authority, offline, startupCheck = automatic),
+            )
+        }
+    }
+
+    @Test
+    fun `the same owner rejects automatic probes only when startup is disabled or the preference is absent`() {
+        val (authority, _, resources) = fixture()
+        val enabled = requireNotNull(authority.preferences)
+        val disabled = authority.copy(preferences = enabled.copy(startupSelfTestDisabled = true))
+        fun status(value: AndroidPlatformStateAuthority, automatic: Boolean) =
+            durablePathProbeRuntimeAccess(value, resources, startupCheck = automatic).vpnStatus
+        assertEquals("running", status(authority, true))
+        assertEquals("stopped", status(disabled, true))
+        assertEquals("running", status(disabled, false))
+        assertEquals("stopped", status(authority.copy(preferences = null), true))
+    }
+
+    @Test
     fun `exact durable and complete native owner exposes running probe access`() {
         val fixture = fixture()
 

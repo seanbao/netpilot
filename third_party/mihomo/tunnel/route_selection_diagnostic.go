@@ -666,7 +666,7 @@ func routeSelectionDiagnosticCandidateHash(identity string) string {
 func routeSelectionDiagnosticRankBasis(value string) string {
 	switch value {
 	case "", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis",
-		"original_rule_preferred", "short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
+		"original_rule_preferred", "short_connection_exploration", "post_hello_reply_preferred", "interaction_history_preferred", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
 		return value
 	default:
 		return "unspecified"
@@ -790,7 +790,7 @@ func routeSelectionDiagnosticCode(value string) string {
 		"scoped_target_prepare_comparison_fence_missing", "scoped_target_prepare_comparison_write_current", "scoped_target_prepare_comparison_changed",
 		"scoped_target_prepare_store_busy", "scoped_target_prepare_store_prune", "scoped_target_prepare_store_capacity", "scoped_target_prepare_rank",
 		"scoped_target_prepare_post_rank_context_done", "scoped_target_prepare_post_rank_admission_current", "scoped_target_prepare_post_rank_lease_current",
-		"scoped_target_prepare_rank_expired", "scoped_target_prepare_ticket_current", "scoped_target_prepare_publish_store_busy",
+		"scoped_target_prepare_rank_expired", "scoped_target_prepare_setup_window", "scoped_target_prepare_ticket_current", "scoped_target_prepare_publish_store_busy",
 		"scoped_target_prepare_publish_store_prune", "scoped_target_prepare_publish_store_capacity":
 		return value
 	case "scoped_cohort_current_nil", "scoped_cohort_current_retired", "scoped_cohort_current_store_nil", "scoped_cohort_current_clock_nil", "scoped_cohort_current_validator_nil",
@@ -801,7 +801,7 @@ func routeSelectionDiagnosticCode(value string) string {
 		"scoped_cohort_current_catalog_nil", "scoped_cohort_current_publication", "scoped_cohort_current_catalog_capture", "scoped_cohort_current_catalog_identity",
 		"scoped_cohort_current_profile_missing", "scoped_cohort_current_profile_nil", "scoped_cohort_current_profile_hash", "scoped_cohort_current_profile_ref_hash",
 		"scoped_cohort_current_lease_context", "scoped_cohort_current_lease_nil", "scoped_cohort_current_lease_private_nil", "scoped_cohort_current_lease_retired",
-		"scoped_cohort_current_lease_core_current", "scoped_cohort_current_validator_context", "scoped_cohort_current_validator_transient", "scoped_cohort_current_validator_source",
+		"scoped_cohort_current_lease_core_current", "scoped_cohort_current_validator_context", "scoped_cohort_current_validator_busy", "scoped_cohort_current_validator_transient", "scoped_cohort_current_validator_source",
 		"scoped_cohort_current_after_clock_rollback", "scoped_cohort_current_after_runtime_clock_rollback", "scoped_cohort_current_after_deadline",
 		"scoped_cohort_current_after_binding_deadline", "scoped_cohort_current_final_context", "scoped_cohort_current_final_retired", "scoped_cohort_current_current":
 		return value
@@ -876,7 +876,7 @@ func routeSelectionDiagnosticLeaseStage(value string) string {
 	switch value {
 	case "":
 		return ""
-	case "lease_parent_context", "lease_missing", "lease_state_or_facet", "lease_initial_head_unavailable", "lease_initial_runtime_uncertainty", "lease_clock_incarnation", "lease_initial_generation", "lease_initial_clock_floor", "lease_initial_head_current", "lease_before_validator_context", "lease_validator_context_or_cancellation", "lease_validator_source", "lease_after_clock_rollback", "lease_latest_head_unavailable", "lease_latest_runtime_uncertainty", "lease_latest_generation", "lease_latest_head_current", "lease_publish_clock_or_generation", "lease_final_runtime_uncertainty", "lease_final_generation", "lease_final_head_unavailable", "lease_final_head_current", "lease_final_context", "lease_final_retired":
+	case "lease_parent_context", "lease_missing", "lease_state_or_facet", "lease_initial_head_unavailable", "lease_initial_runtime_uncertainty", "lease_clock_incarnation", "lease_initial_generation", "lease_initial_clock_floor", "lease_initial_head_current", "lease_before_validator_context", "lease_validator_busy", "lease_validator_context_or_cancellation", "lease_validator_source", "lease_after_clock_rollback", "lease_latest_head_unavailable", "lease_latest_runtime_uncertainty", "lease_latest_generation", "lease_latest_head_current", "lease_publish_clock_or_generation", "lease_final_runtime_uncertainty", "lease_final_generation", "lease_final_head_unavailable", "lease_final_head_current", "lease_final_context", "lease_final_retired":
 		return value
 	default:
 		return "unspecified"

@@ -36,7 +36,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidUpgradeRetentionInstrumentedTest {
     private companion object {
-        const val EXPECTED_CORE_STORAGE_SCHEMA = 32
+        const val EXPECTED_CORE_STORAGE_SCHEMA = 33
+        const val EXPECTED_PHYSICAL_SCHEMA = 9
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
         const val MAX_HISTORY_BYTES = 32L * 1024 * 1024
@@ -78,14 +79,14 @@ class AndroidUpgradeRetentionInstrumentedTest {
         }
     }
 
-    /** Run "before" on the populated v30 install, then "after" with the same nonce after install -r. */
+    /** Run "before" on a populated v30–33 install, then "after" with the same nonce after install -r. */
     @Test fun populatedSchema30RetainsSelectorsRecoveryGrantsBlobsAndJournal() {
         rejectNoGcReferenceArguments()
         val args = InstrumentationRegistry.getArguments()
         val phase = args.getString("netpilotSpeedPriorUpgradePhase")
-        assumeTrue("paired schema 30 retention journey", phase == "before" || phase == "after")
+        assumeTrue("paired Core retention journey", phase == "before" || phase == "after")
         val sourceSchema = args.getString("netpilotSourceCoreSchema", "30").toInt()
-        check(sourceSchema == 30 || sourceSchema == 31)
+        check(sourceSchema in 30..33)
         val run = args.getString("netpilotSpeedPriorUpgradeRun").orEmpty()
         check(Regex("[0-9a-f]{16}").matches(run))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -94,7 +95,12 @@ class AndroidUpgradeRetentionInstrumentedTest {
         val before = phase == "before"
         if (!before) AndroidNetpilotCoreRuntime.ensureInitialized(context)
         val fingerprint = openRetainedDatabase(File(root, "netpilot-runtime-history.sqlite3")).use { db ->
-            assertEquals(if (before && sourceSchema == 30) 6 else 7, db.version)
+            val predecessor = when (sourceSchema) {
+                30 -> 6
+                33 -> 8
+                else -> 7
+            }
+            assertEquals(if (before) predecessor else EXPECTED_PHYSICAL_SCHEMA, db.version)
             db.rawQuery("SELECT state_schema,storage_schema FROM core_state_meta", null).use { row ->
                 check(row.moveToFirst())
                 assertEquals(if (before) sourceSchema else EXPECTED_CORE_STORAGE_SCHEMA, row.getInt(0))
@@ -103,6 +109,14 @@ class AndroidUpgradeRetentionInstrumentedTest {
             db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_speed_prior'", null).use { row ->
                 check(row.moveToFirst())
                 assertEquals(if (before && sourceSchema == 30) 0 else 1, row.getInt(0))
+            }
+            db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_target_evidence'", null).use { row ->
+                check(row.moveToFirst())
+                assertEquals(if (before && sourceSchema < 33) 0 else 1, row.getInt(0))
+            }
+            db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_interaction_prior'", null).use { row ->
+                check(row.moveToFirst())
+                assertEquals(if (before) 0 else 1, row.getInt(0))
             }
             populatedUpgradeFingerprint(root, db)
         }
@@ -129,21 +143,21 @@ class AndroidUpgradeRetentionInstrumentedTest {
         }
         val descriptors = mutableSetOf<Pair<String, Long>>()
         for ((name, table, column) in listOf(Triple("current", "core_business_state", "payload"), Triple("recovery", "core_state_recovery", "business_payload"))) {
-            db.rawQuery("SELECT $column FROM $table WHERE singleton=1 AND length($column) BETWEEN 1 AND 1048576", null).use { row ->
-                check(row.moveToFirst())
-                val bytes = row.getBlob(0)
-                try {
-                    val state = JSONObject(String(bytes, Charsets.UTF_8))
-                    val profiles = state.getJSONObject("profiles")
-                    check(profiles.keys().asSequence().any {
-                        (profiles.getJSONObject(it).optJSONObject("selector_overrides")?.optJSONObject("selections")?.length() ?: 0) > 0
-                    })
-                    val grants = state.getJSONObject("enhancement_grants").getJSONArray("slots")
-                    check((0 until grants.length()).any { grants.getJSONObject(it).optJSONObject("record") != null })
-                    frame(digest, name, sha256(bytes))
-                    referenceBusinessRoots(bytes, name) {}.values.forEach { descriptors.addAll(it) }
-                } finally { bytes.fill(0) }
-            }
+            val bytes = upgradeBlob(db, column, "$table WHERE singleton=1", null)
+            try {
+                val state = JSONObject(String(bytes, Charsets.UTF_8))
+                val profiles = state.getJSONObject("profiles")
+                check(profiles.keys().asSequence().any {
+                    (profiles.getJSONObject(it).optJSONObject("selector_overrides")?.optJSONObject("selections")?.length() ?: 0) > 0
+                })
+                val grants = state.getJSONObject("enhancement_grants").getJSONArray("slots")
+                check((0 until grants.length()).any { grants.getJSONObject(it).optJSONObject("record") != null })
+                val logical = UpgradeProjectionDigest.sha256(bytes, state) { key ->
+                    upgradeBlob(db, "payload", "core_target_evidence WHERE digest=?", arrayOf(key))
+                }
+                frame(digest, name, logical)
+                referenceBusinessRoots(bytes, name) {}.values.forEach { descriptors.addAll(it) }
+            } finally { bytes.fill(0) }
         }
         check(descriptors.isNotEmpty())
         for ((hash, length) in descriptors.sortedBy { it.first }) {
@@ -162,6 +176,29 @@ class AndroidUpgradeRetentionInstrumentedTest {
             } while (rows.moveToNext())
         }
         return hexDigest(digest)
+    }
+
+    // A populated pre-33 cache can exceed Android's CursorWindow size.
+    private fun upgradeBlob(db: SQLiteDatabase, column: String, source: String, args: Array<String>?): ByteArray {
+        val size = db.rawQuery("SELECT length($column) FROM $source", args).use {
+            check(it.moveToFirst())
+            it.getLong(0).also { n -> check(n in 1L..(64L * 1024 * 1024 + 65536)) }.toInt()
+        }
+        val result = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val length = minOf(CHUNK_BYTES, size - offset)
+            db.rawQuery("SELECT substr($column,${offset + 1},$length) FROM $source", args).use {
+                check(it.moveToFirst())
+                val part = it.getBlob(0)
+                try {
+                    check(part.size == length)
+                    part.copyInto(result, offset)
+                } finally { part.fill(0) }
+            }
+            offset += length
+        }
+        return result
     }
 
     /** Reads retained bodies in the app process; no response protobuf or original identity leaves it. */
@@ -570,7 +607,7 @@ class AndroidUpgradeRetentionInstrumentedTest {
 
     private fun referenceDataVersion(db: SQLiteDatabase): Long {
         db.rawQuery("PRAGMA user_version", null).use { row ->
-            check(row.moveToFirst() && row.getInt(0) == 7 && !row.moveToNext())
+            check(row.moveToFirst() && row.getInt(0) == EXPECTED_PHYSICAL_SCHEMA && !row.moveToNext())
         }
         return db.rawQuery("PRAGMA data_version", null).use { row ->
             check(row.moveToFirst())

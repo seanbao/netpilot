@@ -212,6 +212,49 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 	}
 }
 
+func TestWindowsMissingIntegrationAPIsFailBeforeAnyWrite(t *testing.T) {
+	// Do not touch the machine's actual settings, even on a native desktop.
+	open, query, set := openTransacted, internetQueryOption, internetSetOption
+	t.Cleanup(func() {
+		openTransacted, internetQueryOption, internetSetOption = open, query, set
+	})
+	missing := advapi.NewProc("NetPilotMissingProcedureForTest")
+	openTransacted, internetQueryOption, internetSetOption = missing, missing, missing
+	exe := filepath.Join(t.TempDir(), "NetPilot.exe")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	classes := `Software\NetPilotTest-` + randomHex(10)
+	check := func(enabled *bool) error {
+		_, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, classes+`\Choices`, exe, enabled)
+		return err
+	}
+	if err := check(nil); err != nil {
+		t.Fatal("registration inspection should not require write APIs", err)
+	}
+	for _, enabled := range []bool{true, false} {
+		if check(&enabled) == nil {
+			t.Fatal("registration claimed success without transactional APIs")
+		}
+	}
+	if k, err := registry.OpenKey(registry.CURRENT_USER, classes, registry.READ); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			k.Close()
+		}
+		t.Fatal("registration touched the registry", err)
+	}
+	backend, available := desktopProxyBackend()
+	if available {
+		t.Fatal("system proxy was advertised without WinINet")
+	}
+	if _, err := (systemWinInet{}).flags(); err == nil {
+		t.Fatal("proxy read succeeded without WinINet")
+	}
+	if (systemWinInet{}).set(0, "", "", "") == nil || backend.notify() == nil {
+		t.Fatal("proxy write succeeded without WinINet")
+	}
+}
+
 func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	classes := `Software\NetPilotTest-` + randomHex(10)
 	exe := filepath.Join(t.TempDir(), "NetPilot 应用.exe")

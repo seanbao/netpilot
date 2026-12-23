@@ -7061,7 +7061,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
         ),
         "internal/appservice/state_persistence.go": (
             "if s.coreState != nil {",
-            "return s.writeCoreStateLockedFrom(before)",
+            "return s.writeCoreStateLockedFrom(before, updates)",
             "func (s *stateStore) writeCoreStateLockedFrom(",
             "s.ensureProfileContentBlobsLocked()",
             "s.coreState.Commit(",
@@ -7073,7 +7073,8 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "func (store *sqliteCoreStateStore) LoadRecovery(",
             "func (store *sqliteCoreStateStore) ResetFromRecovery(",
             "captureCoreMutationGCHistory(tx, &gcDeletions)",
-            "replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))",
+            "replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions), expectedPayload)",
+            "syncTargetEvidence(tx, previousRows, nextRows, known, &staged.image.inventory)",
             "preserveCoreMutationForRecovery(",
             "coreMutationJournalEqual(",
             "validateAndNormalizeStoredCoreMutationJournal(&state)",
@@ -7084,7 +7085,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))",
         ),
         "internal/appservice/runtime_history_sqlite.go": (
-            "runtimeHistoryDatabaseSchemaVersion  = 7",
+            "runtimeHistoryDatabaseSchemaVersion  = 9",
             "tx.Exec(coreMutationGCWitnessSchema)",
             "maxCoreStateDatabaseOverheadBytes",
             "2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes +",
@@ -7129,8 +7130,8 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
     core = repository / "internal/appservice/core_state_sqlite.go"
     if core.exists():
         source = core.read_text(encoding="utf-8")
-        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*32\s*$", source):
-            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 32"))
+        if not re.search(r"(?m)^\s*(?:const\s+)?coreStateSQLiteStorageSchema\s*=\s*33\s*$", source):
+            violations.append(Violation(core, "Core state SQLite boundary must retain coreStateSQLiteStorageSchema = 33"))
         retention_test = repository / "ui/flutter/android/app/src/androidTest/kotlin/app/netpilot/android/AndroidUpgradeRetentionInstrumentedTest.kt"
         if retention_test.exists():
             core_schema = re.search(r"coreStateSQLiteStorageSchema\s*=\s*(\d+)\b", source)
@@ -7165,7 +7166,8 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
         ordered = (
             body.find("store.history.beginWrite()"),
             body.find("captureCoreMutationGCHistory(tx, &gcDeletions)"),
-            body.find("replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions))"),
+            body.find("replaceCoreRecoveryCheckpoint(tx, before, expectedVersion, len(gcDeletions), expectedPayload)"),
+            body.find("syncTargetEvidence(tx, previousRows, nextRows, known, &staged.image.inventory)"),
             body.find("UPDATE core_business_state"),
             body.find("syncCoreMutationJournal("),
             body.find("applyRuntimeHistoryDelta(tx, historyDelta)"),
@@ -18352,6 +18354,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
     coordinator = android / "AndroidRuntimeMonitorCoordinator.kt"
     runtime_cache = android / "RuntimeConfigCache.kt"
     event_buffer = android / "RuntimeEventCoalescingBuffer.kt"
+    planning_port = android / "AndroidHostInternalRuntimeCore.kt"
     probe_gate = android / "RuntimeProbeGate.kt"
     metric_consequences = android / "AndroidPathProbePorts.kt"
     service = android / "NetpilotVpnService.kt"
@@ -18362,6 +18365,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
         coordinator,
         runtime_cache,
         event_buffer,
+        planning_port,
         probe_gate,
         metric_consequences,
         service,
@@ -18580,12 +18584,12 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
         violations.append(
             Violation(monitor, "event and probe work must both enter the telemetry owner")
         )
-    if not all(
-        marker in monitor_source
-        for marker in (
-            "maxDrainItems = MAX_EVENT_DRAIN_ITEMS",
-            "const val MAX_EVENT_DRAIN_ITEMS = 16",
-        )
+    planning_code = _mask_kotlin_non_code(planning_port.read_text(encoding="utf-8"))
+    if (
+        "maxDrainItems = MAX_EVENT_DRAIN_ITEMS" not in monitor_code
+        or "const val MAX_EVENT_DRAIN_ITEMS = AndroidRuntimePathPlanningPort.MAX_ADDITIONAL_HOSTS"
+        not in monitor_code
+        or not re.search(r"(?m)^\s*const val MAX_ADDITIONAL_HOSTS = 16\s*$", planning_code)
     ):
         violations.append(
             Violation(
@@ -18654,10 +18658,30 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
                 "runtime observations must be fenced by the exact telemetry claim",
             )
         )
+    # OP118 has its own receipt. Later OP123 planning cannot acknowledge a
+    # different version or replay a successfully delivered observation.
+    processing = _mask_kotlin_non_code(processing_body or "")
+    if (processing.count("acknowledge()") != 1 or not re.search(
+        r"reportRuntimeObservations\(observations, claim\)\s*\?: return\s+"
+        r"acknowledge\(\)\s+settleReportedConnectionSnapshots\(snapshots\)",
+        processing,
+    )):
+        violations.append(Violation(monitor, "observation receipt must precede follow-up work"))
+    if not all(marker in planning_code for marker in (
+        "require(additional.size <= AndroidRuntimePathPlanningPort.MAX_ADDITIONAL_HOSTS)",
+        "root.additionalPlansCount == request.additionalHostsCount",
+        "val expected = request.getAdditionalHosts(index)",
+        "item.host == expected && item.hasPlan() && item.plan.additionalPlansCount == 0",
+    )):
+        violations.append(Violation(planning_port, "runtime batch must validate all ordered leaf plans"))
+    if (processing.count("planRuntimePathRefreshing(") != 1 or
+            "planRuntimePathRefreshing(" in loop_code):
+        violations.append(Violation(monitor, "one plan batch must cover every host in a drain"))
     for marker in (
         "val reportedCoreStateVersion = reportRuntimeObservations(observations, claim)",
-        "val initialRuntimeData = runtimeConfigDataCovering(reportedCoreStateVersion)",
-        "val defaultPlan = planRuntimePathRefreshing(",
+        "val initial = runtimeConfigDataCovering(reportedCoreStateVersion)",
+        "val plans = planRuntimePathRefreshing(initial, hosts, reportedCoreStateVersion, claim) ?: return",
+        "val runtimeData = plans.snapshot",
         "retryPendingConnectionEvents()",
         "flushUnsettledConnectionsOnShutdown()",
     ):
@@ -18771,7 +18795,9 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
         "linkedMapOf<K, PendingRuntimeEvent<T>>()",
         "RuntimeEventBufferOffer.Coalesced",
         "pending.size >= maxPendingItems",
-        "if (!accepted)",
+        "if (!acknowledged || !completed || pending.isEmpty())",
+        "if (consume(items)) acknowledge()",
+        "consume(attempted.map { it.second.value }) { acknowledged = true }",
         "pending[key]?.version == delivered.version",
         "capacityVictimLocked(incoming: T)",
         "fun stop()",
@@ -18799,6 +18825,10 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
             event_buffer_code,
         ),
         re.search(
+            r"\bfun\s+drainWithReceipt\s*\(\s*claim\s*:\s*RuntimeEventDrainClaim\s*,",
+            event_buffer_code,
+        ),
+        re.search(
             r"\bfun\s+releaseDrain\s*\(\s*claim\s*:\s*RuntimeEventDrainClaim\s*\)",
             event_buffer_code,
         ),
@@ -18811,7 +18841,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
             )
         )
     for tokenless_api in (
-        r"\bfun\s+drain\s*\(\s*consume\s*:",
+        r"\bfun\s+drain(?:WithReceipt)?\s*\(\s*consume\s*:",
         r"\bfun\s+releaseDrain\s*\(\s*\)",
     ):
         if re.search(tokenless_api, event_buffer_code) is not None:
@@ -18821,7 +18851,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
                     "runtime event buffer must not expose tokenless drain or release",
                 )
             )
-    drain_body = _kotlin_named_function_body(event_buffer_source, "drain")
+    drain_body = _kotlin_named_function_body(event_buffer_source, "drainWithReceipt")
     drain_code = _mask_kotlin_non_code(drain_body) if drain_body is not None else ""
     if (
         drain_body is None
@@ -18842,8 +18872,15 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
         )
     if (
         drain_body is None
-        or drain_code.count("ownedDrainGeneration != claim.generation") < 2
-        or drain_code.count("releaseDrain(claim)") < 2
+        or not re.search(
+            r"ownedDrainGeneration != claim\.generation\s*\)\s*\{\s*return\s*\}"
+            r".*?consume\(.*?finally\s*\{\s*synchronized\(lock\)\s*\{\s*"
+            r"if \(!stopped && drainOwned && ownedDrainGeneration == claim\.generation\)\s*\{\s*"
+            r"if \(acknowledged\)\s*\{.*?pending\[key\]\?\.version == delivered\.version",
+            drain_code,
+            re.DOTALL,
+        )
+        or drain_code.count("releaseDrainLocked(claim.generation)") < 2
     ):
         violations.append(
             Violation(
@@ -18884,7 +18921,8 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
         schedule_event_drain is None
         or "val drainClaim = eventBuffer.currentDrainClaim() ?: return"
         not in schedule_event_drain
-        or "eventBuffer.drain(drainClaim) { batch ->" not in schedule_event_drain
+        or "eventBuffer.drainWithReceipt(drainClaim) { batch, acknowledge ->" not in schedule_event_drain
+        or "processConnectionSnapshots(batch, claim, acknowledge)" not in schedule_event_drain
         or "handleTelemetryTerminal(terminal, drainClaim)" not in schedule_event_drain
         or schedule_event_drain.count("eventBuffer.releaseDrain(drainClaim)") < 2
     ):
@@ -18896,7 +18934,7 @@ def check_android_runtime_monitor_connection_owner(repository: Path) -> list[Vio
             )
         )
     for tokenless_call in (
-        r"\beventBuffer\s*\.\s*drain\s*(?:\(\s*\)|\{)",
+        r"\beventBuffer\s*\.\s*drain(?:WithReceipt)?\s*(?:\(\s*\)|\{)",
         r"\beventBuffer\s*\.\s*releaseDrain\s*\(\s*\)",
     ):
         if re.search(tokenless_call, monitor_code) is not None:

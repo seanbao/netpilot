@@ -88,7 +88,7 @@ func readEnhancementTargetChoicesLocked(ctx context.Context, store *stateStore, 
 		return zero, ErrRuntimeCatalogFence
 	}
 	now := clock()
-	config, err := runtimeTargetConfigLocked(store, req.ProfileID, now.UnixMilli())
+	config, err := runtimeBindingConfigLocked(store, req.ProfileID, now.UnixMilli())
 	if err != nil || config.ConfigurationRevision != req.ExpectedConfigurationRevision {
 		return zero, ErrRuntimeCatalogFence
 	}

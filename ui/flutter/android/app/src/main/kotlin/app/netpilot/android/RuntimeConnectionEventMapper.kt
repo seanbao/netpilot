@@ -4,6 +4,9 @@ import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeRouteChangeReason
 import app.netpilot.contract.v1.RuntimeRouteDecision
+import app.netpilot.contract.v1.RuntimeRouteSelectionBasis
+import app.netpilot.contract.v1.RuntimeSelectionDetail
+import app.netpilot.contract.v1.RuntimeTLSRaceSkip
 import app.netpilot.contract.v1.RuntimeRouteSource
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -50,12 +53,24 @@ internal data class RuntimeConnectionSnapshot(
     val routeOriginalLeaf: String = "",
     val routeChangeReason: String = "",
     val routeGrantSHA256: String = "",
+    val routeSelectionBasis: String = "",
+    val routeCandidateCount: Int = 0,
+    val routeDirectCandidate: Boolean = false,
+    val routeDirectRaced: Boolean = false,
+    val routeServerHelloUs: Long = 0,
+    val routeDirectMissingIpVersion: Int = 0,
+    val routeTLSRaceSkip: String = "",
+    val routeSelectionDetail: String = "",
+    val routePriorDeliveryGapMs: Int = 0,
     val stallFallbackRecorded: Boolean = false,
     // Only for suppressing stale Android hints. Never sent to Core or used for learning.
     val stallPresentation: RuntimeRoutePresentation? = null,
     val appOwner: AndroidLiveConnectionOwner? = null,
     // Android inspection only. Never included in Core observation payloads.
     val ownerQuery: AndroidConnectionOwnerQuery? = null,
+    // Lower bound from the monitor, carried unmodified through queue retries.
+    // Never use it to produce a timing sample or extend a route lease.
+    val sampledAt: Long = 0L,
 )
 
 internal data class RuntimeMetricSampleMapping(
@@ -70,8 +85,19 @@ internal object RuntimeConnectionEventMapper {
     fun observationID(profileID: String, snapshot: RuntimeConnectionSnapshot): String =
         stableEvidenceID("connection", profileID, snapshot.id, snapshot.createdAt.toString())
 
+    // A snapshot taken just before a fast close can reach Core afterwards.
+    // Timestamping it on dequeue would make the real terminal look stale.
+    // A flow opened during the scan and its last completed window provide
+    // tighter bounds. None of these timestamps may be in the future.
+    private fun RuntimeConnectionSnapshot.activeSampleTime(nowMs: Long): Long {
+        val start = sampledAt.takeIf { it in 1..nowMs } ?: return nowMs
+        val created = createdAt.takeIf { it in start..nowMs } ?: start
+        val last = transferWindows.lastOrNull()?.observedUnixNS?.div(1_000_000L)
+        return last?.takeIf { it in created..nowMs } ?: created
+    }
+
     fun isSuspect(snapshot: RuntimeConnectionSnapshot, nowMs: Long = snapshot.closedAt): Boolean {
-        val end = if (snapshot.closed) snapshot.closedAt else nowMs
+        val end = if (snapshot.closed) snapshot.closedAt else snapshot.activeSampleTime(nowMs)
         if (snapshot.createdAt <= 0 || end < snapshot.createdAt || end > nowMs ||
             snapshot.host.isBlank() || !snapshot.network.equals("tcp", ignoreCase = true) ||
             snapshot.upload <= 0 || snapshot.download != 0L ||
@@ -130,7 +156,11 @@ internal object RuntimeConnectionEventMapper {
         suspect: Boolean,
         nowMs: Long,
     ): RuntimeObservation {
-        val eventTime = if (snapshot.closed && snapshot.closedAt in 1..nowMs) snapshot.closedAt else nowMs
+        val eventTime = if (snapshot.closed) {
+            snapshot.closedAt.takeIf { it in 1..nowMs } ?: nowMs
+        } else {
+            snapshot.activeSampleTime(nowMs)
+        }
         val observedAt = eventTime.coerceAtLeast(1L) / 1_000L
         val routeSource = when (snapshot.routeSource) {
             "yaml" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
@@ -164,6 +194,41 @@ internal object RuntimeConnectionEventMapper {
                     val routing = RuntimeRouteDecision.newBuilder()
                         .setOriginalAdapter(snapshot.routeOriginalAdapter)
                         .setOriginalLeaf(snapshot.routeOriginalLeaf)
+                    val basis = routeBasisByName[snapshot.routeSelectionBasis]
+                    if (basis != null && snapshot.routeCandidateCount in 1..8) {
+                        routing.setSelectionBasis(basis)
+                            .setCandidateCount(snapshot.routeCandidateCount)
+                            .setDirectCandidate(snapshot.routeDirectCandidate)
+                            .setDirectRaced(snapshot.routeDirectRaced)
+                            .setServerHelloUs(snapshot.routeServerHelloUs)
+                            .setDirectMissingIpVersion(snapshot.routeDirectMissingIpVersion)
+                        // The core validates the full reason/transport matrix.
+                        // Do not carry a primary's prediction across a real
+                        // fallback or racing handshake even on this first hop.
+                        if (snapshot.routeCandidateCount > 1 &&
+                            basis != RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE &&
+                            basis != RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK
+                        ) {
+                            routeDetailByName[snapshot.routeSelectionDetail]?.let { detail ->
+                                val historical = when (snapshot.routeSelectionDetail) {
+                                    "recent", "history", "short_pair" -> true
+                                    else -> false
+                                }
+                                if (!historical || (snapshot.network.equals("tcp", ignoreCase = true) &&
+                                        basis == RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_RANKED)) {
+                                    routing.setSelectionDetail(detail)
+                                    if (historical && snapshot.routePriorDeliveryGapMs in 1..30_000) {
+                                        routing.setPriorDeliveryGapMs(snapshot.routePriorDeliveryGapMs)
+                                    }
+                                }
+                            }
+                        }
+                        if (snapshot.network.equals("tcp", ignoreCase = true) &&
+                            basis != RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE
+                        ) {
+                            tlsRaceSkipByName[snapshot.routeTLSRaceSkip]?.let { routing.setTlsRaceSkip(it) }
+                        }
+                    }
                     if (routeSource == RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT) {
                         routing.setGrantSha256(snapshot.routeGrantSHA256).setReason(when (snapshot.routeChangeReason) {
                             "fallback" -> RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_FALLBACK
@@ -176,7 +241,7 @@ internal object RuntimeConnectionEventMapper {
                 }
                 snapshot.runtimeTransferObservation()?.let(::setTransfer)
                 if (snapshot.closed) {
-                    setClosedUnixSeconds(max(snapshot.closedAt, nowMs).coerceAtLeast(0L) / 1_000L)
+                    setClosedUnixSeconds(observedAt.coerceAtLeast(1L))
                 }
                 // A native clock anomaly or incomplete optional capture must
                 // not prevent ordinary connection lifecycle reporting.
@@ -302,3 +367,27 @@ internal const val SUSTAINED_WITHOUT_DOWNSTREAM_TRAFFIC = "sustained_without_dow
 internal const val PRECONNECT_CANDIDATE_FAILED = "pre-connect candidate failed before winner"
 
 internal const val STALL_FALLBACK_RECORDED = "zero_download_stall_fallback_recorded"
+
+private val routeDetailByName = RuntimeSelectionDetail.values()
+    .filter { it != RuntimeSelectionDetail.UNRECOGNIZED && it != RuntimeSelectionDetail.RUNTIME_SELECTION_DETAIL_UNSPECIFIED }
+    .associateBy { it.name.removePrefix("RUNTIME_SELECTION_DETAIL_").lowercase() }
+
+private val tlsRaceSkipByName = RuntimeTLSRaceSkip.values()
+    .filter { it != RuntimeTLSRaceSkip.UNRECOGNIZED }
+    .associateBy { it.name.removePrefix("RUNTIME_TLS_RACE_SKIP_").lowercase() }
+
+private val routeBasisByName = mapOf(
+    "scoped" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_SCOPED,
+    "original" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_ORIGINAL,
+    "only_eligible" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_ONLY_ELIGIBLE,
+    "ranked" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_RANKED,
+    "stable" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_STABLE,
+    "collecting" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_COLLECTING,
+    "trial_ended" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TRIAL_ENDED,
+    "transfer_retained" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER_RETAINED,
+    "tls_race" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TLS_RACE,
+    "fallback" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_FALLBACK,
+    "exploration" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_EXPLORATION,
+    "transfer" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_TRANSFER,
+    "fixed" to RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_FIXED,
+)

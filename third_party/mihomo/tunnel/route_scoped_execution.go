@@ -64,6 +64,12 @@ type RouteScopedCandidateRootPermit interface {
 	AllowsRouteScopedCandidateRoot(RouteScopedNativeRootIdentity) bool
 }
 
+// Only a separately verified MATCH,DIRECT backup may choose a first edge
+// on an additional root. Root-only permits retain the live group choice.
+type routeScopedBackupMemberPermit interface {
+	AllowsRouteScopedBackupMembers(RouteScopedNativeRootIdentity) bool
+}
+
 type RouteScopedTargetPermit interface{ MatchesRouteScopedTarget(RouteResolution) bool }
 
 type RouteScopedNativeRootIdentity struct {
@@ -114,10 +120,25 @@ func scopedBoundedSourceCheck(ctx context.Context) bool {
 // One original guard owns this budget. Nested permit/ticket/source checks
 // borrow its remainder; it is never attached to a dial or retained on an actor.
 func scopedSourceCheckContext(parent context.Context) (context.Context, context.CancelFunc) {
-	if scopedBoundedSourceCheck(parent) {
-		return context.WithTimeout(parent, MaxRouteScopedValidationDuration)
+	if !scopedBoundedSourceCheck(parent) {
+		return parent, func() {}
 	}
-	return parent, func() {}
+	return scopedValidationContext(parent)
+}
+
+// Validation is synchronous. The owner of the earlier deadline already
+// cancels it. Do not allocate and register another child for each adapter
+// along this path. No returned context escapes into the transport.
+func scopedValidationContext(parent context.Context) (context.Context, context.CancelFunc) {
+	// A TCP adapter check is downstream of the completed selection. It
+	// already owns a finite, earlier-of-attempt-and-transport deadline.
+	if _, assigned := parent.(routeScopedTCPGuard); assigned {
+		return parent, func() {}
+	}
+	if until, bounded := parent.Deadline(); bounded && time.Until(until) <= MaxRouteScopedValidationDuration {
+		return parent, func() {}
+	}
+	return context.WithTimeout(parent, MaxRouteScopedValidationDuration)
 }
 
 type RouteScopedExecution struct {
@@ -297,7 +318,11 @@ func scopedPermitCurrentWithContext(ctx context.Context, p RouteScopedExecutionP
 		}
 		return false
 	}
-	return current()
+	// These exact implementations only copy the immutable facts field.
+	// Their Current separately checks the live lease, holder and source.
+	// Keep bracketing foreign or promoted getters, which can run callbacks.
+	return routeNativeConcrete(p, "github.com/seanbao/netpilot/mobile/mihomo",
+		"ScopedEnhancementExecution", "nativeTemporaryScopedPermit", "nativePersistentScopedPermit") || current()
 }
 
 func scopedFactsValid(f RouteScopedPermitFacts) bool {
@@ -322,9 +347,10 @@ func scopedFactsValid(f RouteScopedPermitFacts) bool {
 
 // Actual original Selector, URLTest, Fallback or leaf roots remain the baseline.
 // A different candidate root additionally needs the same opaque permit's
-// retained-root facet. Only the original group's explicitly permitted first
-// edge may be overridden; other and nested groups keep their original native
-// choice. Automatic manual pins, LoadBalance and named dialers remain unsupported.
+// retained-root facet. Overriding a first edge requires permission for the
+// original group or a separately authorized MATCH,DIRECT backup. Nested
+// groups retain their native choices. Automatic manual pins, LoadBalance and
+// named dialers remain unsupported.
 func PrepareRouteScopedExecution(ctx context.Context, permit RouteScopedExecutionPermit, capture *RouteNativeInspection, request RouteScopedExecutionRequest) (execution *RouteScopedExecution, err error) {
 	return prepareRouteScopedExecution(ctx, permit, capture, request, nil)
 }
@@ -406,36 +432,41 @@ func prepareRouteScopedExecution(ctx context.Context, permit RouteScopedExecutio
 	if candidateRootID == request.RootObjectID && len(basePath) != 0 && member != "" && member != basePath[0] && !facts.WithinOriginalGroup {
 		return nil, C.ErrScopedExecutionRevoked
 	}
-	// Additional roots retain their actual original choice; only the explicitly
-	// allowed first edge of the matched original root may be overridden.
-	if candidateRootID != request.RootObjectID {
-		member = ""
+	backupOverride := candidateRootID != request.RootObjectID && member != ""
+	if backupOverride && !scopedBackupMembersAllowed(permit, facts, candidateRootFacts) {
+		return nil, C.ErrScopedExecutionRevoked
 	}
 	mark("prepare_candidate_chain")
-	candidatePath, chain, err := scopedNativeChainPath(ctx, capture, candidateRootID, member)
-	if err != nil {
-		return nil, err
-	}
+	// A request for the actual default has one binding, even for a nested
+	// automatic group. Reading the same choice twice could mix generations
+	// inside a single decision. Automatic groups still prepare anew for each
+	// occurrence and recheck their live child and generation at every fence.
 	baseRequest := RouteNativeBranchRequest{RootObjectID: request.RootObjectID, MemberPath: basePath, Network: request.Network, AddressFamily: request.AddressFamily}
 	baseline := &RouteNativeExecutionBinding{capture: capture, request: baseRequest, retired: &atomic.Bool{}, scopedChain: baselineChain}
-	candidateRequest := baseRequest
-	candidateRequest.RootObjectID = candidateRootID
-	candidateRequest.MemberPath = candidatePath
-	// Only an explicitly permitted original group's first edge may be
-	// overridden. A different root keeps its captured manual selection intact.
-	override := ""
-	if candidateRootID == request.RootObjectID {
-		override = member
+	baselineChain.binding = baseline
+	candidatePath, chain, candidate := basePath, baselineChain, baseline
+	if candidateRootID != request.RootObjectID || member != "" && (len(basePath) == 0 || member != basePath[0]) {
+		candidatePath, chain, err = scopedNativeChainPath(ctx, capture, candidateRootID, member)
+		if err != nil {
+			return nil, err
+		}
+		candidateRequest := baseRequest
+		candidateRequest.RootObjectID = candidateRootID
+		candidateRequest.MemberPath = candidatePath
+		candidate = &RouteNativeExecutionBinding{capture: capture, request: candidateRequest, retired: &atomic.Bool{}, scopedChain: chain}
+		chain.binding = candidate
 	}
-	candidate := &RouteNativeExecutionBinding{capture: capture, request: candidateRequest, retired: &atomic.Bool{}, rootOverrideMember: override, scopedChain: chain}
-	baselineChain.binding, chain.binding = baseline, candidate
+	candidate.rootOverrideMember = member
 	mark("prepare_baseline_resolve")
 	b, err := baseline.Resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
 	mark("prepare_candidate_resolve")
-	c, err := candidate.Resolve(ctx)
+	c := b
+	if candidate != baseline {
+		c, err = candidate.Resolve(ctx)
+	}
 	if err != nil || len(c.dependencies) != 0 || len(b.dependencies) != 0 {
 		return nil, ErrRouteNativeBranchUnsupported
 	}
@@ -447,6 +478,9 @@ func prepareRouteScopedExecution(ctx context.Context, permit RouteScopedExecutio
 		return nil, ErrRouteNativeBranchUnsupported
 	}
 	mark("prepare_direction")
+	if backupOverride && (b.facts.Direction != "direct" || c.facts.Direction != "proxy") {
+		return nil, C.ErrScopedExecutionRevoked
+	}
 	if b.facts.Direction == "direct" && c.facts.Direction == "proxy" && !facts.DirectToProxy || b.facts.Direction == "proxy" && c.facts.Direction == "direct" && !facts.ProxyToDirect {
 		return nil, C.ErrScopedExecutionRevoked
 	}
@@ -546,6 +580,12 @@ func scopedCandidateRootAllowed(permit RouteScopedExecutionPermit, root RouteSco
 	return ok && p.AllowsRouteScopedCandidateRoot(root)
 }
 
+func scopedBackupMembersAllowed(permit RouteScopedExecutionPermit, facts RouteScopedPermitFacts, root RouteScopedNativeRootIdentity) bool {
+	p, ok := permit.(routeScopedBackupMemberPermit)
+	return ok && facts.ScopeKind == "rule" && facts.OriginalRootName == "DIRECT" && facts.DirectToProxy &&
+		!facts.WithinOriginalGroup && root.MemberSetSHA256 != "" && p.AllowsRouteScopedBackupMembers(root)
+}
+
 func scopedNativePath(c *RouteNativeInspection, root, first string) ([]string, error) {
 	v := routeNativeBranchValidator{capture: c}
 	path := []string{}
@@ -557,7 +597,7 @@ func scopedNativePath(c *RouteNativeInspection, root, first string) ([]string, e
 			return nil, ErrRouteNativeBranchUnsupported
 		}
 		seen[id] = true
-		row := c.objects[i]
+		row := &c.objects[i]
 		if !row.Complete || row.DialerObjectID != "" || row.DialerProxy != "" {
 			return nil, ErrRouteNativeBranchUnsupported
 		}
@@ -610,7 +650,7 @@ func (e *RouteScopedExecution) currentWithSourceBudget(ctx context.Context, diag
 	if e == nil || e.retired.Load() || ctx == nil || ctx.Err() != nil {
 		return declined("execution_input")
 	}
-	ctx, cancel := context.WithTimeout(ctx, MaxRouteScopedValidationDuration)
+	ctx, cancel := scopedValidationContext(ctx)
 	defer cancel()
 	permitCurrent := func() bool {
 		if waitSource {
@@ -625,10 +665,13 @@ func (e *RouteScopedExecution) currentWithSourceBudget(ctx context.Context, diag
 	if !permitCurrent() {
 		return declined("execution_permit_initial")
 	}
-	if e.candidateRoot != e.root && !scopedCandidateRootAllowed(e.permit, e.candidateRootFacts) {
-		return declined("execution_root")
+	if e.candidateRoot != e.root {
+		if !scopedCandidateRootAllowed(e.permit, e.candidateRootFacts) ||
+			e.candidate.rootOverrideMember != "" && !scopedBackupMembersAllowed(e.permit, e.facts, e.candidateRootFacts) {
+			return declined("execution_root")
+		}
 	}
-	if !scopedSmallBinding(e.baseline) || !scopedSmallBinding(e.candidate) {
+	if !scopedSmallBinding(e.baseline) || e.candidate != e.baseline && !scopedSmallBinding(e.candidate) {
 		// This preflight reads actual bounded structure, not lease contention or
 		// a caller deadline. A previously accepted branch becoming uninspectable
 		// is a structural failure and cannot revive after restoring old fields.
@@ -638,7 +681,10 @@ func (e *RouteScopedExecution) currentWithSourceBudget(ctx context.Context, diag
 		return declined("execution_small_binding")
 	}
 	for index, chain := range []*RouteScopedNativeChainCustody{e.baselineChain, e.chain} {
-		if current, changed := chain.check(ctx, true); !current {
+		if index == 1 && e.chain == e.baselineChain {
+			break
+		}
+		if current, changed := chain.checkAutomaticChoices(ctx, true); !current {
 			if changed {
 				chain.retired.Store(true)
 				e.retired.Store(true)
@@ -649,24 +695,26 @@ func (e *RouteScopedExecution) currentWithSourceBudget(ctx context.Context, diag
 			return declined("execution_candidate_chain")
 		}
 	}
-	if _, err := e.baseline.resolve(ctx, false); err != nil {
+	if err := e.baseline.validateBranch(ctx, validateAdmission, nil, e.baselineChain); err != nil {
 		if errors.Is(err, ErrRouteAuthorityChanged) {
 			e.retired.Store(true)
 			e.baselineChain.retired.Store(true)
 		}
 		return declined("execution_baseline_resolve")
 	}
-	if _, err := e.candidate.resolve(ctx, false); err != nil {
-		if errors.Is(err, ErrRouteAuthorityChanged) {
-			e.retired.Store(true)
-			e.chain.retired.Store(true)
+	if e.candidate != e.baseline || e.chain != e.baselineChain {
+		if err := e.candidate.validateBranch(ctx, validateAdmission, nil, e.chain); err != nil {
+			if errors.Is(err, ErrRouteAuthorityChanged) {
+				e.retired.Store(true)
+				e.chain.retired.Store(true)
+			}
+			return declined("execution_candidate_resolve")
 		}
-		return declined("execution_candidate_resolve")
 	}
 	if !permitCurrent() {
 		return declined("execution_permit_final")
 	}
-	if !ruleauthority.IsCurrent(e.facts.Source) {
+	if e.retired.Load() || e.baselineChain.retired.Load() || e.chain.retired.Load() || time.Now().UnixMilli() >= e.facts.ValidUntilUnixMS || !ruleauthority.IsCurrent(e.facts.Source) {
 		return declined("execution_final_source")
 	}
 	if ctx.Err() != nil {
@@ -679,13 +727,48 @@ func (e *RouteScopedExecution) currentWithSourceBudget(ctx context.Context, diag
 // invoking Current()/read-token clocks/retirement. It is a bounded source-only
 // status facet, not a dial permit or a substitute for the allocation guards.
 func (e *RouteScopedExecution) ReadObservationSource(ctx context.Context) error {
-	if e == nil || ctx == nil || ctx.Err() != nil || !scopedSmallBinding(e.baseline) || !scopedSmallBinding(e.candidate) {
+	if e == nil || ctx == nil || ctx.Err() != nil || !scopedSmallBinding(e.baseline) || e.candidate != e.baseline && !scopedSmallBinding(e.candidate) {
 		return ErrRouteAuthorityUnknown
 	}
-	for _, binding := range []*RouteNativeExecutionBinding{e.baseline, e.candidate} {
-		if _, err := binding.resolveEstablished(ctx); err != nil {
+	if err := e.baseline.validate(ctx, validateObservation, nil); err != nil {
+		return err
+	}
+	if e.candidate != e.baseline {
+		if err := e.candidate.validate(ctx, validateObservation, nil); err != nil {
 			return err
 		}
+	}
+	return ctx.Err()
+}
+
+func (e *RouteScopedExecution) observationChainsCurrent(ctx context.Context) bool {
+	return e.validateObservationChains(ctx) == nil
+}
+
+// Each retained chain validates its own live binding and the exact child
+// generations. TCP, UDP and ticket observations join the same pair once per
+// check, without caching a result or invoking allocation/refresh callbacks.
+func (e *RouteScopedExecution) validateObservationChains(ctx context.Context) error {
+	if e == nil || e.capture == nil || ctx == nil || ctx.Err() != nil {
+		return ErrRouteAuthorityUnknown
+	}
+	check := func(chain *RouteScopedNativeChainCustody, binding *RouteNativeExecutionBinding) error {
+		if chain == nil || binding == nil || chain.binding != binding || binding.scopedChain != chain ||
+			chain.capture != e.capture || binding.capture != e.capture {
+			return ErrRouteAuthorityChanged
+		}
+		return chain.validateNativeCurrent(ctx)
+	}
+	if err := check(e.chain, e.candidate); err != nil {
+		return err
+	}
+	if e.baseline != e.candidate || e.baselineChain != e.chain {
+		if err := check(e.baselineChain, e.baseline); err != nil {
+			return err
+		}
+	}
+	if e.chain.retired.Load() || e.baselineChain.retired.Load() || !ruleauthority.IsCurrent(e.capture.source) {
+		return ErrRouteAuthorityChanged
 	}
 	return ctx.Err()
 }
@@ -707,7 +790,11 @@ func scopedSmallBinding(b *RouteNativeExecutionBinding) bool {
 		return false
 	}
 	v := routeNativeBranchValidator{capture: b.capture}
-	for _, id := range append([]string{b.request.RootObjectID}, b.request.MemberPath...) {
+	for node := 0; node <= len(b.request.MemberPath); node++ {
+		id := b.request.RootObjectID
+		if node != 0 {
+			id = b.request.MemberPath[node-1]
+		}
 		i, err := v.index(id)
 		if err != nil || b.capture.objects[i].IsGroup && !scopedSmallGroup(b.capture.retained[i]) {
 			return false
@@ -777,16 +864,36 @@ func (e *RouteScopedExecution) SelectContext(ctx context.Context, r RouteResolut
 	if r.AuthoritySource != e.facts.Source {
 		return nil
 	}
-	// The installed execution is an authenticated template. Resolve its real
-	// baseline and nested choices for this synchronous occurrence; a capture's
-	// first member is never treated as an automatic group's current choice.
+	// Only automatic groups can choose another branch within this
+	// publication. A selector has a sealed ordered default and generation.
+	// Its template is immutable apart from monotonic retirement. Each
+	// occurrence gets a new actor, ticket and consumption state, and must
+	// rejoin the real branches and permit before leaving this method.
 	stage = diagnosticScopedSelectPrepare
-	occurrence, err := prepareRouteScopedExecution(ctx, e.permit, e.capture, e.request, diagnostic)
-	if err != nil {
-		selectErr = err
-		return nil
+	if e.chain == nil || e.baselineChain == nil || !e.chain.fixedChoices || !e.baselineChain.fixedChoices {
+		occurrence, err := prepareRouteScopedExecution(ctx, e.permit, e.capture, e.request, diagnostic)
+		if err != nil || occurrence == nil || occurrence.facts != e.facts {
+			selectErr = err
+			return nil
+		}
+		e = occurrence
+	} else {
+		if e.retired.Load() || !e.capture.Current() || e.permit.Facts() != e.facts {
+			return nil
+		}
+		now := time.Now()
+		if now.UnixMilli() >= e.facts.ValidUntilUnixMS || now.Add(30*time.Second).UnixMilli() < e.facts.ValidUntilUnixMS {
+			return nil
+		}
+		// A fixed group/rule on the exact mobile owner only reads the
+		// immutable rule index and builds a local actor below. Its allocation
+		// guard checks the permit both before and after live branch inspection.
+		// Target matching, wrappers and other owners may invoke callbacks.
+		if (e.facts.ScopeKind == "target" || !routeNativeConcrete(e.permit, "github.com/seanbao/netpilot/mobile/mihomo", "ScopedEnhancementExecution")) &&
+			!scopedPermitCurrentWithContextForCheck(ctx, e.permit, e.facts, diagnostic) {
+			return nil
+		}
 	}
-	e = occurrence
 	stage = diagnosticScopedSelectRule
 	if e.facts.ScopeKind != "group" {
 		binding, ok := LookupRouteAuthorityBinding(r)
@@ -806,24 +913,27 @@ func (e *RouteScopedExecution) SelectContext(ctx context.Context, r RouteResolut
 	if n.network != e.candidate.request.Network {
 		return nil
 	}
-	validationCtx, cancel := context.WithTimeout(ctx, MaxRouteScopedValidationDuration)
-	defer cancel()
 	stage = diagnosticScopedSelectResolve
-	branch, err := e.candidate.resolve(validationCtx, false)
-	if err != nil || branch.root != e.candidateRoot {
-		selectErr = err
+	// Branch identity, member order, provider publication, address family
+	// and protocol are checked by the actor's allocation guard below. Its
+	// traversal joins every element of this exact retained branch.
+	branch := e.chain.branch
+	if len(branch) == 0 || branch[0] != e.candidateRoot || len(branch) > MaxRouteScopedBranchNodes {
 		return nil
 	}
-	dialBranch := branch.branch
-	entry := branch.root
-	// Selector roots have no failure/handshake callback framework. Preserve
-	// the existing first-edge lane there; automatic roots enter their actual
-	// DialContext so callbacks, provider Touch and chain append remain native.
-	if len(branch.branch) > 1 && branch.root.Type() == C.Selector {
-		dialBranch = branch.branch[1:]
-		entry = branch.entry
+	dialBranch, entry, transport := branch, branch[0], branch[0]
+	if len(branch) > 1 {
+		transport = branch[1]
+		// Never dispatch a method on a retained child before the guard
+		// has checked its live wrapper against the sealed adapter.
+		if len(e.chain.edges) != len(branch)-1 || e.chain.edges[0].group != branch[0] {
+			return nil
+		}
+		if !e.chain.edges[0].automatic {
+			dialBranch, entry = branch[1:], transport
+		}
 	}
-	actor := &routeScopedProxy{Proxy: e.root, execution: e, entry: entry, transport: branch.entry, branch: append([]C.Proxy{}, dialBranch...),
+	actor := &routeScopedProxy{Proxy: e.root, execution: e, entry: entry, transport: transport, branch: append([]C.Proxy{}, dialBranch...),
 		target: n.target, port: n.port, network: n.network, resolution: plain}
 	stage = diagnosticScopedSelectActor
 	if !n.active.Load() || !n.matchesMetadata() || !actor.allocationCurrentWithDiagnostic(ctx, n.metadata, nil, diagnostic) {
@@ -868,33 +978,36 @@ func (s *RouteScopedSelection) applyWithTiming(m *C.Metadata, original C.Proxy, 
 	var diagnostic *routeScopedCurrentDiagnostic
 	if timing != nil {
 		timing.guardKnown = true
-		timing.guard = routeScopedCurrentDiagnostic{preserveImmediatePermitCurrent: true}
 		diagnostic = &timing.guard
 	}
-	if reason == nil {
-		if !s.actor.currentWithSourceBudget(applyCtx, m, nil, diagnostic, true) {
-			return nil
+	// A real Core ticket covers the complete candidate set. After checking
+	// each actor, rejoin that exact ticket once, immediately before consume.
+	// No result survives this occurrence or applies to socket allocation.
+	var shared RouteScopedTCPSelectionTicket
+	if (len(s.sequence) != 0 || s.trial != nil) && scopedBoundedSourceCheck(applyCtx) && isRouteScopedCoreTicket(s.actor.selectionTicket) {
+		shared = s.actor.selectionTicket
+	}
+	guardActor := func(p *routeScopedProxy, lane string) bool {
+		if diagnostic != nil {
+			*diagnostic = routeScopedCurrentDiagnostic{preserveImmediatePermitCurrent: true}
 		}
-	} else {
-		if !s.actor.currentWithSourceBudget(applyCtx, m, reason, diagnostic, true) {
-			*reason = routeScopedApplyActorStage("primary", *reason)
-			return nil
+		if p.checkCurrent(applyCtx, m, reason, diagnostic, true, shared) {
+			return true
 		}
+		if reason != nil {
+			*reason = routeScopedApplyActorStage(lane, *reason)
+		}
+		return false
+	}
+	if !guardActor(s.actor, "primary") {
+		return nil
 	}
 	for _, next := range s.sequence {
 		if next == nil || next.actor == nil || next.occurrence != s.occurrence || next.actor.Proxy != original ||
 			next.actor.resolution != s.actor.resolution || next.consumed.Load() {
 			return declined("scoped_apply_sequence_identity")
 		}
-		if diagnostic != nil {
-			*diagnostic = routeScopedCurrentDiagnostic{preserveImmediatePermitCurrent: true}
-		}
-		if reason == nil {
-			if !next.actor.currentWithSourceBudget(applyCtx, m, nil, diagnostic, true) {
-				return nil
-			}
-		} else if !next.actor.currentWithSourceBudget(applyCtx, m, reason, diagnostic, true) {
-			*reason = routeScopedApplyActorStage("sequence", *reason)
+		if !guardActor(next.actor, "sequence") {
 			return nil
 		}
 	}
@@ -902,20 +1015,18 @@ func (s *RouteScopedSelection) applyWithTiming(m *C.Metadata, original C.Proxy, 
 		if s.trial.actor == nil || s.trial.occurrence != s.occurrence || s.trial.consumed.Load() {
 			return declined("scoped_apply_trial_identity")
 		}
-		if diagnostic != nil {
-			*diagnostic = routeScopedCurrentDiagnostic{preserveImmediatePermitCurrent: true}
-		}
-		if reason == nil {
-			if !s.trial.actor.currentWithSourceBudget(applyCtx, m, nil, diagnostic, true) {
-				return nil
-			}
-		} else if !s.trial.actor.currentWithSourceBudget(applyCtx, m, reason, diagnostic, true) {
-			*reason = routeScopedApplyActorStage("trial", *reason)
+		if !guardActor(s.trial.actor, "trial") {
 			return nil
 		}
 		if s.trial.actor.trial == nil || !routeScopedTrialCurrent(applyCtx, s.trial.actor.trial) {
 			return declined("scoped_apply_trial_permit")
 		}
+	}
+	if shared != nil && !routeScopedSelectionTicketCurrentWithContextDiagnostic(applyCtx, shared, diagnostic) {
+		if diagnostic != nil {
+			diagnostic.stage = "proxy_ticket"
+		}
+		return declined("scoped_apply_primary_ticket")
 	}
 	if observedRouteScopedContextErr(applyCtx, "before_consume", refusal) != nil {
 		return declined("context")
@@ -979,6 +1090,7 @@ type routeScopedProxy struct {
 	helloReceipt           *RouteScopedTLSHelloReceipt
 	directConnect          atomic.Pointer[dialer.TCPConnectReceipt]
 	proxySetup             atomic.Pointer[routeScopedProxySetupReceipt]
+	background             *backgroundTLSGuard // Only on a synthetic, one-use actor.
 }
 
 type routeScopedProxySetupReceipt struct{ receipt C.ScopedProxySetupReceipt }
@@ -1039,11 +1151,45 @@ func (p *routeScopedProxy) allocationCurrent(ctx context.Context, m *C.Metadata)
 	return p.allocationCurrentWithDiagnostic(ctx, m, nil, nil)
 }
 
+// Only an already assigned TCP actor can share this guard across the
+// synchronous execution and ticket reads. It cannot mint or renew a permit.
+// Never attach the guard to the adapter context, the ticket or a live flow.
+type routeScopedTCPGuard struct {
+	context.Context
+	started time.Time
+}
+
+func (g routeScopedTCPGuard) RouteScopedTCPGuardStart() time.Time { return g.started }
+
 func (p *routeScopedProxy) allocationCurrentWithDiagnostic(ctx context.Context, m *C.Metadata, reason *string, diagnostic *routeScopedCurrentDiagnostic) bool {
+	if p != nil && p.network == C.TCP && m != nil && m.RouteScopedExecution == p && ctx != nil {
+		if until, bounded := ctx.Deadline(); bounded {
+			started := time.Now()
+			if !started.Before(until) {
+				return false
+			}
+			if until.Sub(started) <= C.DefaultTCPTimeout {
+				// Re-read the exact live actor under the original transport
+				// deadline. A stalled process cannot extend this deadline or
+				// turn the authority from a previous read into a permit.
+				guard := routeScopedTCPGuard{Context: ctx, started: started}
+				if !p.currentWithSourceBudget(guard, m, reason, diagnostic, true) {
+					return false
+				}
+				now := time.Now()
+				return now.Before(until) && now.UnixMilli() < p.execution.facts.ValidUntilUnixMS &&
+					!p.execution.retired.Load() && ruleauthority.IsCurrent(p.execution.facts.Source) && ctx.Err() == nil
+			}
+		}
+	}
 	return p.currentWithSourceBudget(ctx, m, reason, diagnostic, true)
 }
 
 func (p *routeScopedProxy) currentWithSourceBudget(ctx context.Context, m *C.Metadata, reason *string, diagnostic *routeScopedCurrentDiagnostic, waitSource bool) bool {
+	return p.checkCurrent(ctx, m, reason, diagnostic, waitSource, nil)
+}
+
+func (p *routeScopedProxy) checkCurrent(ctx context.Context, m *C.Metadata, reason *string, diagnostic *routeScopedCurrentDiagnostic, waitSource bool, shared RouteScopedTCPSelectionTicket) bool {
 	waitSource = waitSource && scopedBoundedSourceCheck(ctx)
 	if waitSource {
 		var cancel context.CancelFunc
@@ -1062,6 +1208,9 @@ func (p *routeScopedProxy) currentWithSourceBudget(ctx context.Context, m *C.Met
 	if ctx == nil || ctx.Err() != nil || !p.matchesMetadata(m) {
 		return declined("context_metadata")
 	}
+	if g := p.background; g != nil && (m.DstIP != g.ip || m.Host != "" || !g.job.BackgroundCurrent(ctx)) {
+		return declined("context_metadata")
+	}
 	// Ordinary Current, telemetry and terminal paths retain their immediate
 	// ticket-first checks. Explicitly bounded allocation guards share one context
 	// through execution and ticket checks; telemetry has no wait intent.
@@ -1071,7 +1220,11 @@ func (p *routeScopedProxy) currentWithSourceBudget(ctx context.Context, m *C.Met
 	if !p.execution.currentWithSourceBudget(ctx, diagnostic, waitSource) {
 		return declined("execution")
 	}
-	if waitSource && !p.leafInvoked.Load() && !routeScopedSelectionTicketCurrentWithContextDiagnostic(ctx, p.selectionTicket, diagnostic) {
+	if shared != nil {
+		if !waitSource || p.leafInvoked.Load() || p.selectionTicket != shared {
+			return declined("ticket")
+		}
+	} else if waitSource && !p.leafInvoked.Load() && !routeScopedSelectionTicketCurrentWithContextDiagnostic(ctx, p.selectionTicket, diagnostic) {
 		return declined("ticket")
 	}
 	if p.execution.facts.ScopeKind == "target" {
@@ -1105,18 +1258,15 @@ func (p *routeScopedProxy) matchesMetadata(m *C.Metadata) bool {
 // Preserve the actual selected candidate root's provider Touch once per
 // attempt. Leaf roots have none. This is ordinary native lazy-health behavior,
 // not an enhancement active probe or a new provider expansion.
-func (p *routeScopedProxy) touchRoot(ctx context.Context, m *C.Metadata) bool {
+// The caller just completed its allocation guard. Recheck after any
+// external Touch. A leaf has nothing to touch, and an automatic group
+// performs Touch itself inside its own guarded DialContext.
+func (p *routeScopedProxy) touchRootAfterAdmission(ctx context.Context, m *C.Metadata) bool {
+	if !p.execution.candidateRootIsGroup || p.entry == p.execution.candidateRoot {
+		return ctx.Err() == nil
+	}
 	ctx, cancel := scopedSourceCheckContext(ctx)
 	defer cancel()
-	if !p.allocationCurrent(ctx, m) {
-		return false
-	}
-	if !p.execution.candidateRootIsGroup {
-		return p.allocationCurrent(ctx, m)
-	}
-	if p.entry == p.execution.candidateRoot {
-		return true // Actual automatic group's DialContext performs its Touch.
-	}
 	touch, ok := p.execution.candidateRoot.Adapter().(interface{ Touch() })
 	if !ok {
 		return false
@@ -1178,18 +1328,39 @@ func (p *routeScopedProxy) CheckDirectDestination(ctx context.Context, m *C.Meta
 		return C.ErrScopedExecutionRevoked
 	}
 	if !destination.IsValid() || !destination.IsGlobalUnicast() || destination.IsPrivate() || destination.IsLoopback() || destination.IsLinkLocalUnicast() {
+		// Count only the actual address guard, after the live permit,
+		// chain and fixed-destination checks. One dial may check several
+		// addresses. Never turn a local DNS answer into a node failure.
+		if network == C.TCP {
+			if destination.IsLoopback() {
+				reviews.tcpDirectLoopbackBlocked.Add(1)
+			} else {
+				reviews.tcpDirectOtherAddressBlocked.Add(1)
+			}
+		}
 		return C.ErrScopedExecutionRevoked
 	}
 	return nil
 }
 
 func (p *routeScopedProxy) DialContext(ctx context.Context, m *C.Metadata) (C.Conn, error) {
-	return p.openTCPLeaf(ctx, m, nil)
+	var attempt scopedTCPLeafAttempt
+	return attempt.dial(ctx, p, m, nil)
+}
+
+// The sequence and the actor used to validate the same cloned metadata,
+// permit and ticket back-to-back. A single check at the actual actor entry
+// also covers the finite attempt deadline. Its result is only for deciding
+// how to finish this call; it never authorizes a later operation.
+type scopedTCPLeafAttempt struct {
+	parent             context.Context // Whole transaction, set only for an internally timed stage.
+	admitted           bool
+	failedBeforeReturn bool
 }
 
 // A speculative adapter return remains in the attempt's exclusive custody.
 // Only the race coordinator may promote it after joining the other worker.
-func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race *scopedTLSAttempt) (result C.Conn, resultErr error) {
+func (attempt *scopedTCPLeafAttempt) dial(ctx context.Context, p *routeScopedProxy, m *C.Metadata, race *scopedTLSAttempt) (result C.Conn, resultErr error) {
 	observer := installedSelectionDiagnosticObserver.Load()
 	diagnosticStage := diagnosticActorInitialGuard
 	adapterInvoked, adapterReturned, currentKnown, currentAfterAdapter := false, false, false, false
@@ -1200,14 +1371,18 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 	if diagnosticEnabled {
 		diagnosticStarted := time.Now()
 		defer func() {
+			if attempt.parent != nil && race == nil && !attempt.admitted {
+				return // the whole sequence reports this admission refusal
+			}
 			observer.publishScopedDialWithGuard("scoped_attempt_return", m, p, diagnosticStarted, diagnosticStage, 1, adapterInvoked, true, adapterReturned, currentKnown, currentAfterAdapter, resultErr, diagnosticAdapterErr, adapterErrorKnown, postAdapterGuard)
 		}()
 	}
-	if p.network != C.TCP || !p.allocationCurrent(ctx, m) || m.RouteScopedExecution != p {
+	if p == nil || p.network != C.TCP || admitRouteScopedDial(ctx, m, p) != nil {
 		return nil, C.ErrScopedExecutionRevoked
 	}
+	attempt.admitted = true
 	ctx = C.WithScopedExecutionGuard(ctx, p)
-	if race == nil && !p.touchRoot(ctx, m) {
+	if race == nil && !p.touchRootAfterAdmission(ctx, m) {
 		diagnosticStage = diagnosticActorTouchGuard
 		return nil, C.ErrScopedExecutionRevoked
 	}
@@ -1251,7 +1426,10 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 	currentAfterAdapter = p.allocationCurrentWithDiagnostic(ctx, m, nil, postAdapterGuard)
 	currentKnown = true
 	if race != nil {
-		if !errors.Is(err, C.ErrTransferPathChanged) && context.Cause(ctx) == errRouteScopedTCPAttemptBudget {
+		if (!currentAfterAdapter || err != nil || ctx.Err() != nil) && attempt.budgetExpired(ctx, err) {
+			if preDialFailure(err) {
+				return nil, err
+			}
 			return nil, errRouteScopedTCPAttemptBudget
 		}
 		if !currentAfterAdapter || !race.authorized(ctx) {
@@ -1269,8 +1447,12 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 		// This deadline belongs to the finite pre-business attempt, not the
 		// application/whole caller. No returned (including late) connection may
 		// be retried. Verify live authority independently before proceeding.
-		if !returned && p.leafInvoked.Load() && !errors.Is(err, C.ErrTransferPathChanged) && scopedInternalAttemptBudget(ctx) && p.current(context.Background(), m) {
+		if !returned && p.leafInvoked.Load() && attempt.budgetExpired(ctx, err) && p.allocationCurrent(attempt.parent, m) {
 			diagnosticStage = diagnosticActorInternalBudget
+			if preDialFailure(err) {
+				// Continue to an eligible fallback without scoring a node timeout.
+				return nil, errors.Join(errRouteScopedTCPAttemptBudget, err)
+			}
 			p.observeTCPOutcome(m, started, "adapter_error", errRouteScopedTCPAttemptBudget, 0, 0, false)
 			return nil, errRouteScopedTCPAttemptBudget
 		}
@@ -1285,7 +1467,8 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 			p.observeTCPOutcome(m, started, "adapter_return_error", err, 0, 0, closeErr != nil)
 			return nil, errors.Join(errRouteScopedTCPReturnedConnection, err, closeErr)
 		}
-		if p.leafInvoked.Load() && ctx.Err() == nil && !errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, context.Canceled) {
+		attempt.failedBeforeReturn = p.leafInvoked.Load() && !errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, C.ErrScopedExecutionRevoked) && !errors.Is(err, context.Canceled)
+		if attempt.failedBeforeReturn && ctx.Err() == nil {
 			p.observeTCPOutcome(m, started, "adapter_error", err, 0, 0, false)
 		}
 		return nil, err
@@ -1313,6 +1496,9 @@ func (p *routeScopedProxy) promoteTCPLeaf(m *C.Metadata, conn C.Conn, started ti
 	wrapped := &routeScopedTCPConn{Conn: conn, actor: p, metadata: m.Clone(), started: started, flow: flow}
 	if flow != nil {
 		flow.responseConn.CompareAndSwap(nil, wrapped)
+	} else {
+		// This socket is already committed and has no observer to retry.
+		p.completeSelection()
 	}
 	return wrapped
 }
@@ -1359,7 +1545,7 @@ func admitRouteScopedPreRelay(ctx context.Context, m *C.Metadata, candidate C.Pr
 	var err error
 	if !ok || m == nil || m.RouteScopedExecution != p {
 		diagnostic.stage, err = "actor_identity", C.ErrScopedExecutionRevoked
-	} else if !p.currentWithSourceBudget(ctx, m, nil, observed, true) {
+	} else if !p.allocationCurrentWithDiagnostic(ctx, m, nil, observed) {
 		err = C.ErrScopedExecutionRevoked
 	}
 	if observed != nil {
@@ -1448,11 +1634,6 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata, startAt i
 			return nil, m, actor, fixedErr
 		}
 		attempt.RouteScopedExecution = actor
-		if err := admitRouteScopedDial(whole, attempt, actor); err != nil {
-			diagnosticStage = diagnosticWholeAttemptAdmission
-			return nil, m, p, err
-		}
-		attemptParent := context.WithValue(whole, routeScopedTCPAttemptParentKey{}, whole)
 		budget := RouteScopedTCPAttemptBudget
 		isTrial := trialRelease != nil && actor == primary.trialCandidate
 		actor.attemptLane = "ordered_prebusiness_fallback"
@@ -1467,10 +1648,21 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata, startAt i
 		if isTrial {
 			budget = time.Duration(actor.trial.DialTimeoutMS()) * time.Millisecond
 		}
-		attemptCtx, stop := context.WithTimeoutCause(attemptParent, budget, errRouteScopedTCPAttemptBudget)
+		attemptCtx, stop := context.WithTimeoutCause(whole, budget, errRouteScopedTCPAttemptBudget)
+		leaf := scopedTCPLeafAttempt{parent: whole}
+		conn, err := leaf.dial(attemptCtx, actor, attempt, nil)
+		if !leaf.admitted {
+			stop()
+			diagnosticStage = diagnosticWholeAttemptAdmission
+			return nil, m, p, err
+		}
 		diagnosticAttempts++
-		conn, err := actor.DialContext(attemptCtx, attempt)
-		if errors.Is(err, errRouteScopedTCPAttemptBudget) && conn == nil && whole.Err() == nil && ctx.Err() == nil && actor.allocationCurrent(whole, attempt) {
+		// The stage timer can also fire after the actor has validated an
+		// ordinary adapter error. Observe one result at this boundary and
+		// never reinterpret a returned socket or an admission refusal.
+		attemptErr := attemptCtx.Err()
+		expired := errors.Is(err, errRouteScopedTCPAttemptBudget) || (attemptErr != nil && leaf.failedBeforeReturn && leaf.budgetExpired(attemptCtx, err))
+		if expired && conn == nil && whole.Err() == nil && ctx.Err() == nil && actor.allocationCurrent(whole, attempt) {
 			stop()
 			if isTrial {
 				trialFailed = true
@@ -1481,12 +1673,14 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata, startAt i
 			failures = append(failures, err)
 			continue
 		}
-		if attemptCtx.Err() != nil || whole.Err() != nil || ctx.Err() != nil || errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, errRouteScopedTCPReturnedConnection) {
+		if expired || attemptErr != nil || whole.Err() != nil || ctx.Err() != nil || errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, errRouteScopedTCPReturnedConnection) {
 			diagnosticStage = diagnosticWholeAttemptTerminal
 			stop()
 			if conn != nil {
 				_ = conn.Close()
 			}
+			// Preserve the caller-visible error chain, including cancellation
+			// from stop(). The earlier snapshot only decides whether to retry.
 			return nil, attempt, actor, errors.Join(err, attemptCtx.Err(), whole.Err(), ctx.Err())
 		}
 		if err == nil && conn != nil {

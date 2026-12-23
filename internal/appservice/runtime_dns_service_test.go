@@ -179,7 +179,7 @@ func TestRuntimeDNSSchema16PersistsExactFactsAndMigrates15WithoutRewritingPayloa
 	if err := db.QueryRow("SELECT payload FROM core_business_state WHERE singleton=1").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(before, preEnhancementMigrationProjection(t, after)) || loaded.version != store.versionLocked() || !reflect.DeepEqual(loaded.state.RuntimeTargetLearning, store.state.RuntimeTargetLearning) || loaded.state.RuntimeDNSEvidence != nil {
+	if !bytes.Equal(before, preEnhancementMigrationProjection(t, db, after)) || loaded.version != store.versionLocked() || !reflect.DeepEqual(loaded.state.RuntimeTargetLearning, store.state.RuntimeTargetLearning) || loaded.state.RuntimeDNSEvidence != nil {
 		t.Fatal("schema15 migration changed prior data")
 	}
 	// Subsequent reports use the actually migrated, hydrated transaction
@@ -209,12 +209,23 @@ func TestRuntimeDNSSchema16PersistsExactFactsAndMigrates15WithoutRewritingPayloa
 }
 
 func TestRuntimeDNSPersistenceFailureHasNoReceiptAndRetryCommitsOnce(t *testing.T) {
+	for _, n := range []int{1, MaxRuntimeDNSEntries} {
+		t.Run(fmt.Sprintf("size=%d", n), func(t *testing.T) { testRuntimeDNSCommitRetry(t, n) })
+	}
+}
+
+func testRuntimeDNSCommitRetry(t *testing.T, n int) {
 	store, err := newFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc, plan := runtimeTargetTestService(t, store)
-	req := runtimeDNSTestRequest(t, svc, plan.ProfileID, 1)
+	req := runtimeDNSTestRequest(t, svc, plan.ProfileID, n)
+	if n > 1 {
+		// Force a full DNS envelope to share a durable boundary with a
+		// pending, independently admitted connection observation.
+		pendingCombinationObservation(t, svc, plan.ProfileID, "pending-on-dns", 91)
+	}
 	before := stateSnapshotForTest(store)
 	db := store.coreState.history.db
 	if _, err := db.Exec("CREATE TRIGGER reject_dns_commit BEFORE UPDATE ON core_business_state BEGIN SELECT RAISE(ABORT, 'DNS injected commit failure'); END"); err != nil {
@@ -225,13 +236,23 @@ func TestRuntimeDNSPersistenceFailureHasNoReceiptAndRetryCommitsOnce(t *testing.
 		t.Fatalf("uncertain receipt could be acknowledged: %#v %v", got, err)
 	}
 	assertStoreStateForTest(t, store, before)
+	if n > 1 {
+		assertRuntimeBatchPendingForTest(t, store)
+	}
 	if _, err := db.Exec("DROP TRIGGER reject_dns_commit"); err != nil {
 		t.Fatal(err)
 	}
 	committed := runtimeDNSTestReport(t, svc, req)
 	replayed := runtimeDNSTestReport(t, svc, req)
-	if committed.AcceptedCount != 1 || replayed.DuplicateCount != 1 || committed.SourceStateVersion != replayed.SourceStateVersion {
+	if int(committed.AcceptedCount) != n || int(replayed.DuplicateCount) != n || committed.SourceStateVersion != replayed.SourceStateVersion {
 		t.Fatal("retry did not preserve exact durable receipt")
+	}
+	if n > 1 {
+		after := stateSnapshotForTest(store)
+		if after.stateVersion.Generation != before.stateVersion.Generation+1 || !reflect.DeepEqual(after.state.Observations, before.state.Observations) {
+			t.Fatal("DNS retry did not absorb the pending connection exactly once")
+		}
+		assertPendingCombinationSQL(t, store, runtimeHistoryFromState(after.state), after.stateVersion)
 	}
 }
 
@@ -305,5 +326,71 @@ func TestRuntimeDNSPaginationBoundedRowsAndIndependentBufferTruncation(t *testin
 	state.RuntimeDNSEvidence.Sources[0].BatchToken = "wrong"
 	if validateRuntimeDNSEvidenceState(&state) == nil {
 		t.Fatal("persisted source with unmatched batch token accepted")
+	}
+}
+
+func TestRuntimeDNSFullTurnCommitsOnceWithoutReclassifyingTheSource(t *testing.T) {
+	store, err := newFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, plan := runtimeTargetTestService(t, store)
+	req := runtimeDNSTestRequest(t, svc, plan.ProfileID, 32)
+	req.Entries[10].Event.Capture = dnsevidence.Capture{}
+	req.Entries[11].Event = req.Entries[0].Event
+	before := store.versionLocked()
+	bad := req
+	bad.Entries = append([]RuntimeDNSBufferedEvent(nil), req.Entries...)
+	bad.Entries[31].Sequence--
+	if got, err := svc.ReportRuntimeDNSEvidence(t.Context(), bad); err == nil || len(got.Receipts) > 0 || store.versionLocked() != before {
+		t.Fatal("part of a malformed batch became visible", got, err)
+	}
+	larger := runtimeDNSTestRequest(t, svc, plan.ProfileID, 33)
+	if got, err := svc.ReportRuntimeDNSEvidence(t.Context(), larger); !errors.Is(err, ErrRuntimeDNSRequest) || len(got.Receipts) > 0 || store.versionLocked() != before {
+		t.Fatal("report count bound not enforced", got, err)
+	}
+	first := runtimeDNSTestReport(t, svc, req)
+	if first.SourceStateVersion.Generation != before.Generation+1 || first.AcceptedCount != 30 || first.RejectedCount != 1 || first.DuplicateCount != 1 || len(first.Receipts) != 32 {
+		t.Fatal("expected one transaction with mixed receipts", first)
+	}
+	for i, r := range first.Receipts {
+		if r.Sequence != uint64(i+1) || r.OperationID != req.Entries[i].Event.OperationID {
+			t.Fatal("lost or reordered diagnostics", i)
+		}
+	}
+	saved := cloneRuntimeDNSEvidence(store.state.RuntimeDNSEvidence)
+	again := runtimeDNSTestReport(t, svc, req)
+	if again.DuplicateCount != 31 || again.RejectedCount != 1 || again.SourceStateVersion != first.SourceStateVersion {
+		t.Fatal("replay did not preserve the exact durable version", again)
+	}
+	page := runtimeDNSTestPage(t, svc, RuntimeDNSPageRequest{First: &RuntimeDNSPageFirst{ProfileID: plan.ProfileID}}, req.NowUnixMS)
+	if len(page.Records) != 8 || page.TotalRetainedRecords != 30 || page.Complete {
+		t.Fatal("a larger write changed the public page bound")
+	}
+	req.Entries[0].Event.Host = "changed.example"
+	loaded, err := store.coreState.Load()
+	if err != nil || !reflect.DeepEqual(saved, loaded.state.RuntimeDNSEvidence) || !reflect.DeepEqual(saved, store.state.RuntimeDNSEvidence) {
+		t.Fatal("published DNS facts do not match SQLite or borrowed input memory", err)
+	}
+}
+
+func TestRuntimeDNSCancelledWriterDoesNotWaitForAnotherTransaction(t *testing.T) {
+	svc, plan := runtimeTargetTestService(t, nil)
+	req := runtimeDNSTestRequest(t, svc, plan.ProfileID, 1)
+	store := svc.stateStore()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	before := store.versionLocked()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := svc.ReportRuntimeDNSEvidence(ctx, req); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) || store.versionLocked() != before || store.state.RuntimeDNSEvidence != nil {
+			t.Fatal("cancelled acquisition changed state", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled DNS producer still waiting")
 	}
 }

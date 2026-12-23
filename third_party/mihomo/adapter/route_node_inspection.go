@@ -181,14 +181,14 @@ func routeNativeLeafValidator(proxy C.ProxyAdapter) func() bool {
 		return nil
 	}
 	baseGetter := proxy.(interface {
+		MatchesRouteNativeBase(*outbound.BaseOption, [16]byte) bool
 		RouteNativeBaseIdentity() [16]byte
 		RouteNativeBaseInspection() (outbound.BaseOption, bool)
 	})
 	base, _ := baseGetter.RouteNativeBaseInspection()
 	identity := baseGetter.RouteNativeBaseIdentity()
 	return func() bool {
-		current, valid := baseGetter.RouteNativeBaseInspection()
-		return valid && current == base && baseGetter.RouteNativeBaseIdentity() == identity
+		return baseGetter.MatchesRouteNativeBase(&base, identity)
 	}
 }
 

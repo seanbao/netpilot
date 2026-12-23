@@ -148,6 +148,8 @@ func TestScopedSelectionTypedAdmissionPreservesExactCustody(t *testing.T) {
 	base := RuntimeEnhancementTargetSelectionAdmissionFacts{Query: selectionEqualTestQuery(),
 		CandidateChains: []RuntimeEnhancementTargetSelectionCandidate{{CandidateIdentity: "native-a", NativeChain: one}, {CandidateIdentity: "native-b", NativeChain: one}}}
 	mutations := map[string]func(*RuntimeEnhancementTargetSelectionAdmissionFacts){
+		"initial":         func(f *RuntimeEnhancementTargetSelectionAdmissionFacts) { f.QUICInitial = "quic_v2_initial" },
+		"peer":            func(f *RuntimeEnhancementTargetSelectionAdmissionFacts) { f.QUICAddress = "8.8.4.4" },
 		"custody-pointer": func(f *RuntimeEnhancementTargetSelectionAdmissionFacts) { f.CandidateChains[0].NativeChain = other },
 		"custody-nil":     func(f *RuntimeEnhancementTargetSelectionAdmissionFacts) { f.CandidateChains[0].NativeChain = nil },
 		"custody-typed-nil": func(f *RuntimeEnhancementTargetSelectionAdmissionFacts) {
@@ -257,6 +259,8 @@ func TestScopedSelectionTypedEqualitySchemaShape(t *testing.T) {
 			Generation                    uint64
 		}{}},
 		{RuntimeEnhancementTargetSelectionAdmissionFacts{}, struct {
+			QUICInitial     string `json:"-"`
+			QUICAddress     string `json:"-"`
 			Query           RuntimeEnhancementTargetQuery
 			CandidateChains []RuntimeEnhancementTargetSelectionCandidate
 		}{}},
@@ -276,5 +280,74 @@ func TestScopedSelectionTypedEqualitySchemaShape(t *testing.T) {
 				t.Fatalf("%s field %d schema changed: %s/%s, expected %s/%s", actual, i, a.Name, a.Type, b.Name, b.Type)
 			}
 		}
+	}
+}
+
+func TestSealedAdoptionMatchesAllOriginalFields(t *testing.T) {
+	original := RuntimeEnhancementTargetTransferAdoption{
+		AttemptID: "attempt", Stage: "transport_closed", CandidateIdentity: "path-A",
+		ObservedAtUnixMS: 1234, UploadBytes: 23, DownloadBytes: 120, AdapterChain: []string{"egress", "review"},
+		Selection: RuntimeEnhancementTargetSelectionFacts{RankBasis: "fallback", ActualAttemptLane: "rank_selected", SelectedCandidateIdentity: "path-A"},
+	}
+	for _, chain := range [][]string{nil, {}, original.AdapterChain} {
+		original.AdapterChain = chain
+		h := &runtimeCompletedPassiveHealth{adoptions: []RuntimeEnhancementTargetTransferAdoption{original}}
+		other := original
+		other.AdapterChain = slices.Clone(chain)
+		if !h.retainedAdoption(&other) {
+			t.Fatal("exact detached record was rejected")
+		}
+		fields := reflect.ValueOf(&other).Elem()
+		for i := 0; i < fields.NumField(); i++ {
+			other = original
+			field := fields.Field(i)
+			switch field.Kind() {
+			case reflect.String:
+				field.SetString(field.String() + "-other")
+			case reflect.Uint64:
+				field.SetUint(field.Uint() + 1)
+			case reflect.Int64:
+				field.SetInt(field.Int() + 1)
+			case reflect.Struct:
+				other.Selection.ComparisonIdentitySHA256 = "changed"
+			case reflect.Slice:
+				if chain == nil {
+					other.AdapterChain = []string{}
+				} else if len(chain) == 0 {
+					other.AdapterChain = nil
+				} else {
+					other.AdapterChain = []string{"review", "egress"}
+				}
+			default:
+				t.Fatalf("field %s needs an equality case", fields.Type().Field(i).Name)
+			}
+			if reflect.DeepEqual(original, other) || h.retainedAdoption(&other) {
+				t.Fatalf("accepted changed field %s", fields.Type().Field(i).Name)
+			}
+		}
+	}
+}
+
+func TestPassiveCheckpointKeepsOnlyExactRetainedEvents(t *testing.T) {
+	key := routing.TargetEvidenceKey{Level: routing.TargetEvidenceDial}
+	base := routing.TargetObservation{Key: key, AttemptID: "old", RequestID: "old", Outcome: routing.TargetEvidenceFailure, ValidUntilUnixMS: 1100}
+	changed := base
+	changed.ValidUntilUnixMS++
+	extra := base
+	extra.AttemptID, extra.RequestID = "new", "new"
+	unconfirmed := extra
+	unconfirmed.Outcome = routing.TargetEvidenceUnknown
+	snap := func(events ...routing.TargetObservation) routing.TargetEvidenceSnapshot {
+		return routing.TargetEvidenceSnapshot{Records: []routing.TargetEvidenceRecord{{Key: key, Events: events}}}
+	}
+	entry := runtimeEnhancementTargetLearningEntry{snapshot: snap(changed, base, extra, unconfirmed),
+		completedPassive: &runtimeCompletedPassiveHealth{snapshot: snap(base)}}
+	sealed := sealCompletedPassiveHealth(entry, "new", nil, 1000)
+	if len(sealed.snapshot.Records) != 1 || !slices.Equal(sealed.snapshot.Records[0].Events, []routing.TargetObservation{base, extra}) {
+		t.Fatal("retained a changed or unauthorized event")
+	}
+	sealed.snapshot.Records[0].Events[0].RequestID = "edited"
+	if entry.snapshot.Records[0].Events[1] != base || entry.completedPassive.snapshot.Records[0].Events[0] != base {
+		t.Fatal("a checkpoint aliases the source ledger")
 	}
 }

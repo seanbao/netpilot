@@ -94,8 +94,22 @@ func TestScopedExecutionDirectLateDNSDeclinesBeforePrivateSocketAndOrdinaryPrese
 	SetRouteResolutionSelector(func(r RouteResolution) RouteResolutionSelection {
 		return RouteResolutionSelection{ScopedExecution: e.Select(r)}
 	})
-	for _, parallel := range []bool{false, true} {
-		D.SetTcpConcurrent(parallel)
+	denials := func() [2]int64 {
+		counts := map[string]int64{}
+		AppendSelectionReviewCounts(counts)
+		return [2]int64{counts["tcpDirectLoopbackBlocked"], counts["tcpDirectOtherAddressBlocked"]}
+	}
+	for _, check := range []struct {
+		ip       string
+		parallel bool
+		blocked  int
+	}{
+		{"127.0.0.1", false, 0}, {"127.0.0.1", true, 0},
+		{"0.0.0.0", false, 1}, {"0.0.0.0", true, 1},
+	} {
+		late.address = netip.MustParseAddr(check.ip)
+		D.SetTcpConcurrent(check.parallel)
+		before := denials()
 		m := scopedTestMetadata(C.TCP)
 		m.DstPort = uint16(ln.Addr().(*net.TCPAddr).Port)
 		selected, err := ScopedExecutionTestResolve(m)
@@ -108,7 +122,12 @@ func TestScopedExecutionDirectLateDNSDeclinesBeforePrivateSocketAndOrdinaryPrese
 		if conn != nil || !errors.Is(err, C.ErrScopedExecutionRevoked) || hits.Load() != 0 || m.DstIP != netip.MustParseAddr("192.0.2.90") {
 			t.Fatal("late private DNS bypassed actualIP guard", err, hits.Load(), m.DstIP)
 		}
+		after := denials()
+		if after[check.blocked] <= before[check.blocked] || after[1-check.blocked] != before[1-check.blocked] {
+			t.Fatal("direct DNS guard category", check, before, after)
+		}
 	}
+	counts := denials()
 	if late.calls.Load() == 0 {
 		t.Fatal("fixture never performed actual Direct DNS")
 	}
@@ -140,6 +159,9 @@ func TestScopedExecutionDirectLateDNSDeclinesBeforePrivateSocketAndOrdinaryPrese
 	}
 	if hits.Load() != 1 {
 		t.Fatal("scoped rejection reached local listener", hits.Load())
+	}
+	if denials() != counts {
+		t.Fatal("authority retirement or ordinary direct was counted as an address rejection")
 	}
 }
 
@@ -876,6 +898,41 @@ func TestScopedExecutionActualSubRuleOutputOrdinalNotRuleIndex(t *testing.T) {
 	}
 }
 
+func TestScopedLiveAutomaticDefaultSharesOneGenerationOnlyWithinTheOccurrence(t *testing.T) {
+	scopedTestConfig(t)
+	direct := adapter.NewProxy(outbound.NewDirect())
+	first, other := nativeInspectionLeaf(t, "first", ""), nativeInspectionLeaf(t, "other", "")
+	auto, _ := nativeBindingGroup(t, G.GroupCommonOption{Name: "auto"}, direct, []C.Proxy{first, other}, true)
+	group := auto.Adapter().(*G.URLTest)
+	choice := group.Now() // warm the real group cache
+	UpdateProxies(map[string]C.Proxy{"auto": auto, "DIRECT": direct}, nil)
+	UpdateRules([]C.Rule{RC.NewMatch("auto")}, nil, nil)
+	c, rows := nativeBindingCapture(t)
+	root := nativeInspectionNamed(t, rows, "auto")
+	implicit, _ := scopedTestPrepare(t, c, root, "", C.TCP)
+	explicit, _ := scopedTestPrepare(t, c, root, nativeInspectionNamed(t, rows, choice).ObjectID, C.TCP)
+	for _, execution := range []*RouteScopedExecution{implicit, explicit} {
+		if !ScopedExecutionTestSharedDefault(execution) || !execution.NativeCurrent() {
+			t.Fatal("actual automatic child was not bound exactly once")
+		}
+	}
+	otherName := "other"
+	if choice == otherName {
+		otherName = "first"
+	}
+	alternate, _ := scopedTestPrepare(t, c, root, nativeInspectionNamed(t, rows, otherName).ObjectID, C.TCP)
+	if ScopedExecutionTestSharedDefault(alternate) || !alternate.NativeCurrent() {
+		t.Fatal("an authorized sibling must retain its own binding")
+	}
+	group.ForceSet(otherName)
+	group.ForceSet("")
+	for _, execution := range []*RouteScopedExecution{implicit, explicit, alternate} {
+		if execution.NativeCurrent() || ScopedExecutionTestCurrent(execution, context.Background()) {
+			t.Fatal("manual choice ABA revived a retired automatic decision")
+		}
+	}
+}
+
 func TestScopedExecutionAutoDialerAndOversizedPublishedInputsDecline(t *testing.T) {
 	scopedTestConfig(t)
 	direct := adapter.NewProxy(outbound.NewDirect())
@@ -956,6 +1013,76 @@ func TestScopedExecutionSmallBranchDepthBoundKeepsNativeBaseline(t *testing.T) {
 				}
 				if original, err := ScopedExecutionTestResolve(scopedTestMetadata(C.TCP)); err != nil || original != current {
 					t.Fatal("declined branch damaged native baseline", err)
+				}
+			}
+		})
+	}
+}
+
+type scopedPacketBindPermit struct{ *scopedTestPermit }
+
+func (*scopedPacketBindPermit) AdmitRouteScopedUDPAssociation(*RouteScopedUDPAssociation) bool {
+	return false
+}
+func (*scopedPacketBindPermit) ObserveRouteScopedUDPOutcome(*RouteScopedUDPOutcome) {}
+
+type scopedBindRevocation struct {
+	calls    int
+	revokeAt int
+}
+
+func (t *scopedBindRevocation) Current() bool {
+	t.calls++
+	return t.calls != t.revokeAt
+}
+
+func TestScopedTicketBindingChecksEveryOccurrenceAndProtocol(t *testing.T) {
+	for _, network := range []C.NetWork{C.TCP, C.UDP} {
+		t.Run(network.String(), func(t *testing.T) {
+			scopedTestConfig(t)
+			direct := adapter.NewProxy(outbound.NewDirect())
+			_, rootProxy := nativeInspectionSelector(t, "root", "DIRECT", direct, []C.Proxy{direct})
+			UpdateProxies(map[string]C.Proxy{"root": rootProxy, "DIRECT": direct}, nil)
+			UpdateRules([]C.Rule{RC.NewMatch("root")}, nil, nil)
+			c, rows := nativeBindingCapture(t)
+			root := nativeInspectionNamed(t, rows, "root")
+			p := &scopedPacketBindPermit{&scopedTestPermit{facts: scopedTestFacts(c, root)}}
+			p.live.Store(true)
+			e, err := PrepareRouteScopedExecution(context.Background(), p, c, RouteScopedExecutionRequest{RootObjectID: root.ObjectID, Network: network, AddressFamily: "any"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bind, wrong := BindRouteScopedTCPSelectionTicket, BindRouteScopedUDPSelectionTicket
+			if network == C.UDP {
+				bind, wrong = wrong, bind
+			}
+			var previous *RouteScopedSelection
+			SetRouteResolutionSelector(func(r RouteResolution) RouteResolutionSelection {
+				ctx := r.ScopedValidationContext()
+				s := e.SelectContext(ctx, r)
+				if s == nil || s == previous || previous != nil && previous.NativeAdmissionCurrent() {
+					t.Fatal("occurrence custody lost")
+				}
+				previous = s
+				if wrong(ctx, s, &scopedBindRevocation{}) {
+					t.Error("ticket crossed transport")
+					return RouteResolutionSelection{}
+				}
+				if bind(ctx, s, &scopedBindRevocation{revokeAt: 2}) {
+					t.Error("revoked during binding")
+					return RouteResolutionSelection{}
+				}
+				if !bind(ctx, s, &scopedBindRevocation{}) || bind(ctx, s, &scopedBindRevocation{}) {
+					t.Fatal("failed bind consumed occurrence, or successful bind allowed replacement")
+				}
+				return RouteResolutionSelection{ScopedExecution: s}
+			})
+			for i := 0; i < 2; i++ {
+				m := scopedTestMetadata(network)
+				m.DstPort += uint16(i)
+				proxy, err := ScopedExecutionTestResolve(m)
+				if err != nil || proxy == rootProxy || m.RouteScopedExecution == nil {
+					t.Fatalf("application %d rejected: %v", i, err)
 				}
 			}
 		})

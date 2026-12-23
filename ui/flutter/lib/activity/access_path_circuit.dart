@@ -757,8 +757,16 @@ class _CircuitOrigin extends StatelessWidget {
         border: horizontal ? Border.all(color: Colors.white, width: 2) : null,
         boxShadow: horizontal ? _mapShadow : null,
       ),
-      child: Icon(Icons.phone_android_rounded,
-          size: horizontal ? 17 : 14, color: Colors.white),
+      child: Icon(
+          context
+                      .dependOnInheritedWidgetOfExactType<AppStringsScope>()
+                      ?.strings
+                      .isDesktop ==
+                  true
+              ? Icons.computer_rounded
+              : Icons.phone_android_rounded,
+          size: horizontal ? 17 : 14,
+          color: Colors.white),
     );
     final name = Text(label,
         maxLines: 1,

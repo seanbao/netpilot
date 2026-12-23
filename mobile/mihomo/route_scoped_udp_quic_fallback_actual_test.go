@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -93,7 +94,8 @@ func TestScopedUDPActualQUICInitialBlackholeRescue(t *testing.T) {
 			found := false
 			for _, tracker := range active {
 				if tracker.Metadata.NetWork.String() == "udp" && tracker.Metadata.DstIP == destination && tracker.Metadata.DstPort == 443 {
-					if tracker.Chain.Last() != "healthy-alt" || tracker.Metadata.RouteChangeReason != "fallback" {
+					if tracker.Chain.Last() != "healthy-alt" || tracker.Metadata.RouteChangeReason != "fallback" ||
+						tracker.Metadata.RouteSelectionBasis != "fallback" || tracker.Metadata.RouteDirectRaced || tracker.Metadata.RouteServerHelloUS != 0 {
 						t.Fatalf("active tracker still attributes the retired socket: %+v", tracker.Chain)
 					}
 					found = true
@@ -221,6 +223,19 @@ func TestScopedUDPActualQUICInitialEstablishedSocketSurvivesLoss(t *testing.T) {
 	if !ok || reply.QUICInitialFallbackUsed || reply.QUICInitialAttemptCount != 1 || reply.FirstReplyElapsedMS == 0 {
 		t.Fatal("first path did not win the original connection", reply)
 	}
+	found := false
+	for _, tracker := range statistic.DefaultManager.Snapshot().Connections {
+		m := tracker.Metadata
+		if m.NetWork.String() == "udp" && m.DstIP == destination && m.DstPort == 443 {
+			found = true
+			if m.RouteSelectionBasis != "original" || m.RouteCandidateCount < 2 || m.RouteDirectRaced || m.RouteServerHelloUS != 0 || m.RouteChangeReason != "" {
+				t.Fatalf("first UDP path lost the original decision: basis=%q count=%d race=%t change=%q", m.RouteSelectionBasis, m.RouteCandidateCount, m.RouteDirectRaced, m.RouteChangeReason)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing original QUIC tracker")
+	}
 
 	primary.discard.Store(true)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*scopedQUICFallbackWait)
@@ -248,6 +263,14 @@ func scopedQUICFallbackOrigin(t *testing.T, version quic.Version, early bool) (n
 
 func scopedQUICFallbackOriginAt(t *testing.T, version quic.Version, early bool, address string) (net.PacketConn, *tls.Config) {
 	t.Helper()
+	pc, err := net.ListenPacket("udp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pc, serveScopedQUICOrigin(t, version, early, pc)
+}
+func serveScopedQUICOrigin(t *testing.T, version quic.Version, early bool, sockets ...net.PacketConn) *tls.Config {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -265,10 +288,6 @@ func scopedQUICFallbackOriginAt(t *testing.T, version quic.Version, early bool, 
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	pc, err := net.ListenPacket("udp4", address)
-	if err != nil {
-		t.Fatal(err)
-	}
 	server := &http3.Server{
 		TLSConfig:  &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
 		QUICConfig: &quic.Config{Versions: []quic.Version{version}, Allow0RTT: early},
@@ -279,13 +298,15 @@ func scopedQUICFallbackOriginAt(t *testing.T, version quic.Version, early bool, 
 			_, _ = io.WriteString(w, scopedQUICFallbackBody)
 		}),
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = server.Serve(pc)
-	}()
-	t.Cleanup(func() { _ = server.Close(); _ = pc.Close(); <-done })
-	return pc, &tls.Config{RootCAs: roots, CurvePreferences: []tls.CurveID{tls.X25519}}
+	for _, pc := range sockets {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = server.Serve(pc)
+		}()
+		t.Cleanup(func() { _ = server.Close(); _ = pc.Close(); <-done })
+	}
+	return &tls.Config{RootCAs: roots, CurvePreferences: []tls.CurveID{tls.X25519}}
 }
 
 func scopedQUICFallbackAllow(relay *scopedUDPRelayFixture, peer netip.AddrPort, origin net.PacketConn) {
@@ -306,16 +327,23 @@ func scopedQUICFallbackClient(t *testing.T, address net.Addr, config *tls.Config
 
 func scopedQUICFallbackGet(t *testing.T, client *http.Client) {
 	t.Helper()
+	if err := readVerifiedQUICFallback(client); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readVerifiedQUICFallback(client *http.Client) error {
 	response, err := client.Get("https://scope.example/actual")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil || response.ProtoMajor != 3 || response.StatusCode != http.StatusOK ||
 		response.TLS == nil || len(response.TLS.VerifiedChains) == 0 || string(body) != scopedQUICFallbackBody {
-		t.Fatal("HTTP/3 response or server identity did not survive", err, string(body))
+		return fmt.Errorf("HTTP/3 response or server identity did not survive: %v body=%q", err, body)
 	}
+	return nil
 }
 
 func scopedQUICFallbackTake[T any](t *testing.T, ch <-chan T) T {

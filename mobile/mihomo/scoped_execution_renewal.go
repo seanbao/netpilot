@@ -59,10 +59,10 @@ func (c *PersistentRepairScopedExecutionCollection) ReadContextForRenewal(ctx co
 // inspection. Missing old slots are never relabelled as natural expiry here.
 func scopedCollectionReadContext(ctx context.Context, owner *routeAuthorityOwner, original *routeNativeInspectionSession, publication appservice.RuntimeCatalogPublication, deadline int64) (ScopedExecutionRenewalReference, error) {
 	var zero ScopedExecutionRenewalReference
-	if ctx == nil || ctx.Err() != nil || owner == nil || original == nil || !operations.TryLock() {
+	if ctx == nil || ctx.Err() != nil || owner == nil || original == nil || !operations.TryRLock() {
 		return zero, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
-	defer operations.Unlock()
+	defer operations.RUnlock()
 	if currentRouteAuthorityOwner.Load() != owner || !owner.currentLocked() || original.owner != owner || original.catalog != currentRouteAuthorityRead ||
 		original.header.OwnerEpoch != publication.OwnerEpoch || original.header.LoadedArtifactSHA256 != publication.ArtifactSHA256 ||
 		time.Now().UnixMilli() >= deadline || !original.catalog.currentLocked() {
@@ -83,7 +83,7 @@ func installedScopedInspectionForSourceLocked(ref appservice.RuntimeEnhancementE
 	instant := time.Now()
 	now := instant.UnixMilli()
 	match := func(s *routeNativeInspectionSession) bool {
-		return s != nil && !s.revoked && s.header.CaptureID == ref.CaptureID && s.header.CatalogCaptureID == ref.CatalogCaptureID &&
+		return s != nil && !s.revoked.Load() && s.header.CaptureID == ref.CaptureID && s.header.CatalogCaptureID == ref.CatalogCaptureID &&
 			s.header.IssuedAtUnixMS == ref.IssuedAtUnixMS && s.header.ValidUntilUnixMS == ref.ValidUntilUnixMS &&
 			now >= s.header.IssuedAtUnixMS && now < s.header.ValidUntilUnixMS
 	}
@@ -97,7 +97,7 @@ func installedScopedInspectionForSourceLocked(ref appservice.RuntimeEnhancementE
 	if h := installedTemporaryScopedHolder.Load(); h != nil && h.installed.Load() && !h.retired.Load() && h.binding.Publication == ref.Publication &&
 		now < h.binding.ValidUntilUnixMS && len(h.prepared) <= 16 {
 		for i, p := range h.prepared {
-			if p != nil && p.permit != nil && i < len(h.leases) && h.leases[i] != nil && p.permit.execution.Load() == h.leases[i] && match(p.native) {
+			if p != nil && p.permit != nil && i < len(h.leases) && h.leases[i] != nil && p.permit.executionLease() == h.leases[i] && match(p.native) {
 				return p.native
 			}
 		}

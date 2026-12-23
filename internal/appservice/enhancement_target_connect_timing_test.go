@@ -93,3 +93,62 @@ func TestScopedConnectTimingForeignAttemptCannotBorrowReceipt(t *testing.T) {
 		t.Fatal("foreign native receipt was joined by similar target/name", result, err)
 	}
 }
+
+// The target socket can open quickly but yield no downstream bytes. A
+// verified connect and an answered exchange are different observations.
+func TestScopedUnansweredChallengerCannotBeatWorkingOriginalOnDialAlone(t *testing.T) {
+	for _, direction := range []string{"direct", "proxy"} {
+		t.Run(direction, func(t *testing.T) {
+			_, l, lease, q, _, clock := enhancementLearningFixture(t)
+			q.Candidates[1].Direction = direction
+			a, b := q.Candidates[0].Identity, q.Candidates[1].Identity
+			q.OriginalCandidateIdentity = a
+			enhancementLearningIngest(t, l, lease, q, clock, "answered", a, "two_way", "")
+			ingest := func(w RuntimeEnhancementTargetOutcomeWitness) {
+				t.Helper()
+				if r, err := l.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w}); err != nil || r.Accepted != 1 {
+					t.Fatal("observation", r, err)
+				}
+			}
+			start := clock.Load()
+			connect := &enhancementLearningTestWitness{lease: lease, current: true, facts: RuntimeEnhancementTargetOutcome{
+				Query: q, AttemptID: "trial-socket", CandidateIdentity: b, Kind: "target_tcp_connected",
+				StartedAtUnixMS: start, ObservedAtUnixMS: clock.Add(17), ElapsedMS: 17,
+			}}
+			ingest(&connectTimingTestWitness{enhancementLearningTestWitness: connect, valid: true, elapsed: 17 * time.Millisecond})
+			if h, ok := l.Read(lease, q, clock.Load()); !ok || len(h.Health) != 1 || h.Health[0].Identity != a {
+				t.Fatal("in-flight comparison prematurely displaced the responding original", h.Health)
+			}
+			terminal := connect.facts
+			terminal.Kind, terminal.UploadBytes, terminal.ElapsedMS, terminal.ObservedAtUnixMS = "transport_closed", 2308, 700, clock.Add(683)
+			ingest(&enhancementLearningTestWitness{lease: lease, current: true, facts: terminal})
+			h, ok := l.Read(lease, q, clock.Load())
+			if !ok {
+				t.Fatal("working original evidence lost")
+			}
+			ranker, err := routing.PrepareScopedNativeRank(l.private.profile, l.private.generation, l.private.collection.Planning().Behavior, q.Candidates)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := routing.ScopedNativeRankInput{NowUnixMS: clock.Load(), ValidUntilUnixMS: lease.Binding().ValidUntilUnixMS, Network: l.private.network,
+				MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, Health: h.Health, HealthObservedAtUnixMS: h.ObservedAtUnixMS, HealthValidUntilUnixMS: h.ValidUntilUnixMS}
+			r, err := ranker.Rank(input)
+			if err != nil || len(r.OrderedCandidateIdentities) != 2 || r.OrderedCandidateIdentities[0] != a {
+				t.Fatalf("dial without a reply displaced working path: order=%v err=%v", r.OrderedCandidateIdentities, err)
+			}
+			if len(h.Health) != 1 || h.Health[0].Identity != a {
+				t.Fatal("dial-only evidence still gave a ranking bonus or penalty", h.Health)
+			}
+			enhancementLearningIngest(t, l, lease, q, clock, "later-reply", b, "two_way", "")
+			h, ok = l.Read(lease, q, clock.Load())
+			if !ok || len(h.Health) != 2 {
+				t.Fatal("a later reply did not restore the candidate", h.Health)
+			}
+			for _, row := range h.Health {
+				if row.Identity == b && (row.Health.ConnectLatencyP50MS != 17 || row.Health.State != routing.PathHealthHealthy || row.Health.ConsecutiveFailures != 0) {
+					t.Fatal("timing lost or silence treated as a failure", row.Health)
+				}
+			}
+		})
+	}
+}

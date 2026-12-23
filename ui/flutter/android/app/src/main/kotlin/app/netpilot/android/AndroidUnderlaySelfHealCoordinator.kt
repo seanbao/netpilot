@@ -12,6 +12,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private val isSessionLive: () -> Boolean,
     private val recordEvent: (String) -> Unit,
     val powerWake: AndroidPowerWakeSelfHealCoordinator? = null,
+    private val pauseNewStarts: () -> ((Boolean) -> Unit)? = { null },
 ) {
     private data class Underlay(
         val handle: Long,
@@ -43,6 +44,24 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private var scheduled: Ticket? = null
     private var inFlight = false
     private var lastStartedMs: Long? = null
+    private var waitingStarts: ((Boolean) -> Unit)? = null
+
+    // Called by the serialized binding transaction, never by a raw
+    // onAvailable callback. A rollback can also restore a committed route.
+    fun onBindingChanged(ready: Boolean) = synchronized(lock) {
+        if (retired || established == null) return@synchronized
+        if (ready) {
+            finishWaitingStarts(true)
+        } else if (waitingStarts == null && isSessionLive()) {
+            waitingStarts = runCatching(pauseNewStarts).getOrNull()
+        }
+    }
+
+    private fun finishWaitingStarts(ready: Boolean) {
+        val finish = waitingStarts ?: return
+        waitingStarts = null
+        runCatching { finish(ready) }
+    }
 
     fun onRouteInvalidated(networkHandle: Long, reason: AndroidPhysicalNetworkInvalidationReason): Unit = synchronized(lock) {
         // A candidate can disappear before any socket ever used it.
@@ -109,6 +128,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     fun retire() = synchronized(lock) {
         powerWake?.retire()
         retired = true
+        finishWaitingStarts(false)
         pending = null
         cancelScheduledLocked()
     }

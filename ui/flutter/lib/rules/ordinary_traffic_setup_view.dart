@@ -163,7 +163,7 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
   }
 
   List<String> get _ordinaryGroupNames =>
-      _groups?.groups.where(_eligibleProxyBackup).map((g) => g.name).toList() ??
+      _groups?.groups.where(_eligibleMatchBackup).map((g) => g.name).toList() ??
       const [];
 
   bool _usesDailyRuleSelection(_DailyRuleCatalog catalog,
@@ -194,6 +194,7 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
       return;
     }
     _changePermission(() {
+      if (_otherGroups.singleOrNull != name) _hedge = false;
       _otherGroups
         ..clear()
         ..add(name);
@@ -263,8 +264,9 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
         _choices != null &&
         !_snapshotStale &&
         catalog != null &&
-        _usesDailyRuleSelection(catalog,
-            hasDefaultPermissions: slots.isNotEmpty)) {
+        (_usesDailyRuleSelection(catalog,
+                hasDefaultPermissions: slots.isNotEmpty) ||
+            managed && editableDirectRace(slot, names))) {
       return _DailyRuleSelection(
           key: ValueKey((_readEpoch, _sourceAuthority, rule.ruleFingerprint)),
           owner: this,
@@ -322,8 +324,12 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                         Text(s('点“$readLabel”核对这条授权现在允许使用的线路。',
                             'Choose “$readLabel” to check the paths this permission covers.')),
                       _SelectionNotice(
-                        s('关闭只撤销其余流量的授权，其他规则不受影响。',
-                            'Turning this off revokes only the permission for remaining traffic. Other rules stay unchanged.'),
+                        rulesWithSavedGroup(desired, _nowMs)
+                                .contains(slot.record.recordId)
+                            ? _groupAfterRevoke(
+                                slot.record.scope.rule.originalAdapter)
+                            : s('只撤销「其余流量」的规则授权，其他授权不变。',
+                                'Only the Remaining traffic rule permission will be revoked.'),
                         icon: Icons.info_outline_rounded,
                       ),
                     ] else if (slots.isNotEmpty)
@@ -361,16 +367,32 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                                         : null)
                                 : Text(s('没有可用的备用代理组。',
                                     'No eligible backup group is available.'))),
+                        if (_directToProxy && _otherGroups.length == 1)
+                          _DirectRaceSwitch(
+                            value: _hedge,
+                            onChanged: !_busy &&
+                                    _mayReview &&
+                                    !_snapshotStale &&
+                                    !_ordinaryPaused
+                                ? (v) {
+                                    _changePermission(() => _hedge = v);
+                                    _preview();
+                                  }
+                                : null,
+                          ),
                       ],
                       _SelectionNotice(
-                        s('根据同一目标在当前网络的表现选线。已有连接保持原路。',
-                            'Paths are compared for this destination on this network. Existing connections keep their path.'),
+                        direct && names.isNotEmpty
+                            ? s('按目标逐步比较直连和组内所有可用节点。组内默认选择不变。',
+                                'Compare direct access with all eligible group nodes over time for each destination. The group default stays unchanged.')
+                            : s('根据同一目标在当前网络的表现选线。已有连接保持原路。',
+                                'Paths are compared for this destination on this network. Existing connections keep their path.'),
                         icon: Icons.insights_rounded,
                       ),
                       if (!direct || names.isNotEmpty)
                         _SelectionNotice(direct
-                            ? s('直连表现不佳时可用备用组，代理可见连接目标。',
-                                'If direct access performs poorly, the backup proxy can be used and can see the destination.')
+                            ? s('代理在握手时即可看到连接目标。',
+                                'The proxy can see the destination during the handshake.')
                             : s('直连时网站可能看到你的公网 IP。',
                                 'Direct access may expose your public IP to the site.')),
                       if (_ordinaryPaused)
@@ -403,7 +425,7 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                           ? () => _revokeSavedSlot(slot)
                           : null,
                       child: Text(
-                          s('关闭其余流量自动选路', 'Turn off for remaining traffic')),
+                          s('撤销其余流量授权', 'Revoke Remaining traffic permission')),
                     ),
                   if (!managed &&
                       slots.isEmpty &&

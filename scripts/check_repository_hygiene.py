@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import sys
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 
@@ -16,6 +18,7 @@ EXPECTED_DOCS = frozenset(
         "README.md",
         "architecture.md",
         "product-capabilities.md",
+        "smart-routing.md",
     }
 )
 
@@ -82,6 +85,52 @@ class Violation:
 
 def _read(repository: Path, relative: str) -> str:
     return (repository / relative).read_text(encoding="utf-8")
+
+
+def contains_local_home_path(text: str) -> bool:
+    # A checkout-relative component such as lib/home/ is a real source path.
+    return re.search(r"(?<![A-Za-z0-9_.-])/home/", text) is not None
+
+
+def check_document_links(repository: Path, documents: list[Path]) -> list[Violation]:
+    """Check repo-relative Markdown links and embedded illustrations offline."""
+    violations: list[Violation] = []
+    root = repository.resolve()
+    anchors: dict[Path, set[str]] = {}
+    # The maintained docs use ATX headings, inline links, and HTML for
+    # image layout. Ignore examples in fenced code blocks.
+    fences = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$", re.M | re.S)
+    links = re.compile(
+        r"""\]\(\s*<?([^\s)>]+)|<(?:img|a)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']""",
+        re.I,
+    )
+    for document in documents:
+        if not document.is_file():
+            continue  # The document inventory reports missing pages.
+        relative = document.relative_to(repository).as_posix()
+        body = fences.sub("", document.read_text(encoding="utf-8"))
+        for markdown, html in links.findall(body):
+            href = markdown or html
+            if re.match(r"^(?:[a-zA-Z][\w+.-]*:|//)", href):
+                continue
+            path, _, fragment = href.partition("#")
+            path = unquote(path.partition("?")[0])
+            target = (document.parent / path if path else document).resolve()
+            if not target.is_relative_to(root) or not target.exists():
+                violations.append(Violation(relative, f"invalid local link: {href}"))
+                continue
+            if not fragment or target.suffix.lower() != ".md" or not target.is_file():
+                continue
+            if target not in anchors:
+                page = fences.sub("", target.read_text(encoding="utf-8"))
+                headings = re.findall(r"^#{1,6}\s+(.+)$", page, re.M)
+                anchors[target] = {
+                    re.sub(r"[^\w -]", "", heading.strip().lower()).replace(" ", "-")
+                    for heading in headings
+                }
+            if unquote(fragment) not in anchors[target]:
+                violations.append(Violation(relative, f"unknown section: {href}"))
+    return violations
 
 
 def check_android_navigation_theme(repository: Path) -> list[Violation]:
@@ -278,6 +327,10 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
         repository / "ui/flutter/README.md",
     ]
     current_markdown.extend((repository / "docs" / relative) for relative in EXPECTED_DOCS)
+    violations.extend(check_document_links(repository, [
+        *(p for p in current_markdown if p.name != "THIRD_PARTY_NOTICES.md"),
+        repository / "contracts/netpilot/v1/README.md",
+    ]))
     for path in current_markdown:
         relative = path.relative_to(repository).as_posix()
         if not path.is_file():
@@ -288,7 +341,7 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
         text = path.read_text(encoding="utf-8")
         if "Preview" not in text:
             violations.append(Violation(relative, "Preview release status is not explicit"))
-        if "/home/" in text:
+        if contains_local_home_path(text):
             violations.append(Violation(relative, "contains a machine-specific absolute path"))
         for token in FORBIDDEN_DOCUMENT_REFERENCES:
             if token in text:
@@ -342,39 +395,24 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     if 'assets.srcDir("../../../../.base")' in gradle:
         violations.append(Violation("ui/flutter/android/app/build.gradle.kts", "legacy private source directory is packaged"))
 
-    readme = _read(repository, "README.md")
-    for required in (
-        "[English](README_EN.md)",
-        "## 为什么做 NetPilot？",
-        "## 核心优势与技术亮点",
-        "## 快速上手",
-        "## 功能一览",
-        "## 支持平台",
-        "## 系统架构",
-        "## 从源码构建",
-        "## 文档与开源许可",
-        "[GPL-3.0-only](LICENSE)",
-        "[隐私说明](PRIVACY.md)",
+    # Keep both editions useful without prescribing marketing headings.
+    for name, language_link, locale in (
+        ("README.md", "[English](README_EN.md)", "zh"),
+        ("README_EN.md", "[中文](README.md)", "en"),
     ):
-        if required not in readme:
-            violations.append(Violation("README.md", f"missing product/Preview truth: {required}"))
-
-    readme_en = _read(repository, "README_EN.md")
-    for required in (
-        "[中文](README.md)",
-        "## Why NetPilot?",
-        "## Key Highlights",
-        "## Quick Start",
-        "## Feature Overview",
-        "## Supported Platforms",
-        "## Architecture",
-        "## Building from Source",
-        "## Documentation & License",
-        "[GPL-3.0-only](LICENSE)",
-        "[PRIVACY.md](PRIVACY.md)",
-    ):
-        if required not in readme_en:
-            violations.append(Violation("README_EN.md", f"missing product/Preview truth: {required}"))
+        readme = _read(repository, name)
+        for required in (
+            language_link,
+            "https://github.com/seanbao/netpilot/releases/latest",
+            "Android", "ARM64", "Ubuntu", "Windows",
+            "MATCH,", "make apk", "Debug",
+            f"docs/assets/hero-{locale}.webp",
+            "docs/smart-routing.md", "docs/product-capabilities.md",
+            "docs/architecture.md", "SOURCE.md", "PRIVACY.md",
+            "[GPL-3.0-only](LICENSE)", "THIRD_PARTY_NOTICES.md",
+        ):
+            if required not in readme:
+                violations.append(Violation(name, f"missing product/Preview reference: {required}"))
 
     strings = _read(repository, "ui/flutter/lib/app_strings.dart")
     shell = _read(repository, "ui/flutter/lib/home/home_shell.dart")

@@ -134,12 +134,7 @@ func continueRuntimeTransferReview(item runtimeTransferDecision, sample runtimeT
 	if pi >= 0 {
 		r = c.Pending[pi]
 	}
-	r.LastAdmittedUnixNS, r.LastStreamSHA256 = admitted, sample.StreamSHA256
-	if comparison == nil || transferReviewAdverse(comparison, sample) {
-		r.Samples = append(slices.Clone(r.Samples), runtimeTransferReviewSample{AdmissionUnixNS: admitted, Sample: sample})
-	} else {
-		r.Samples = nil
-	}
+	r.observe(comparison, sample, admitted, false)
 	if pi < 0 {
 		c.Pending = append(c.Pending, r)
 	} else {

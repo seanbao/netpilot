@@ -65,8 +65,15 @@ func (l *RuntimePersistentRepairScopedExecutionLease) Publication() RuntimeCatal
 	}
 	return l.private.publication
 }
+func persistentScopedLeaseSourceCurrentLocked(p *runtimePersistentRepairScopedExecutionLease, now time.Time) bool {
+	if p == nil || p.store == nil || p.stored.Scoped == nil || p.retired.Load() || p.store.lifecycle != stateLifecycleOpen || p.store.durabilityUncertain || p.store.version.Lineage != p.lineage || now.Before(p.issued) || now.UnixMilli() >= p.validUntil || now.UnixMilli() < p.store.runtimePersistentRepairClockUnixMS.Load() || p.store.runtimeCatalogAccepted != p.catalog || p.catalog == nil || p.catalog.Publication != p.publication {
+		return false
+	}
+	return true
+}
+
 func persistentScopedLeaseCoreCurrentLocked(p *runtimePersistentRepairScopedExecutionLease, now time.Time) bool {
-	if p == nil || p.store == nil || p.stored.Scoped == nil || p.retired.Load() || p.store.lifecycle != stateLifecycleOpen || p.store.durabilityUncertain || p.store.version.Lineage != p.lineage || now.Before(p.issued) || now.UnixMilli() >= p.validUntil || now.UnixMilli() < p.store.runtimePersistentRepairClockUnixMS || p.store.runtimeCatalogAccepted != p.catalog || p.catalog == nil || p.catalog.Publication != p.publication {
+	if !persistentScopedLeaseSourceCurrentLocked(p, now) {
 		return false
 	}
 	configuration, err := profileConfigurationRevision(p.store.state, p.stored.ProfileID(), p.lineage)
@@ -216,26 +223,50 @@ func persistentScopedCollectionCoreCurrentLocked(p *runtimePersistentRepairScope
 	if p == nil || p.store == nil || p.retired.Load() || p.store.lifecycle != stateLifecycleOpen || p.store.durabilityUncertain || p.store.version.Lineage != p.lineage || p.store.runtimeCatalogAccepted != p.catalog || p.catalog == nil || p.catalog.Publication != p.binding.Publication || now.Before(p.issued) || now.UnixMilli() >= p.binding.ValidUntilUnixMS || p.binding.CollectionRevision != runtimePersistentRepairRevision(p.store.state.RuntimePersistentRepairs, p.lineage) {
 		return false
 	}
-	index := map[string]*RuntimePersistentRepairScopedExecutionLease{}
+	// All installed records belong to the same profile. Hash its policy once
+	// and join the two sets in linear time instead of rescanning and hashing
+	// the full configuration for each candidate on every adapter boundary.
+	configuration, err := profileConfigurationRevision(p.store.state, p.binding.ProfileID, p.lineage)
+	if err != nil || configuration != p.binding.ConfigurationRevision {
+		return false
+	}
+	index := make(map[string]*runtimePersistentRepairScopedExecutionLease, len(p.leases))
 	for _, l := range p.leases {
-		if l == nil || l.private == nil || l.private.store != p.store || index[l.private.stored.RecordID()] != nil || !persistentScopedLeaseCoreCurrentLocked(l.private, now) || !persistentScopedNativeCurrent(l.private.binding) {
+		if l == nil || l.private == nil || l.private.store != p.store ||
+			!persistentScopedLeaseSourceCurrentLocked(l.private, now) ||
+			l.private.stored.ProfileID() != p.binding.ProfileID || l.private.stored.ConfigurationRevision() != configuration {
 			return false
 		}
-		index[l.private.stored.RecordID()] = l
+		id := l.private.stored.RecordID()
+		if index[id] != nil {
+			return false
+		}
+		index[id] = l.private
 	}
-	count := 0
 	if v := p.store.state.RuntimePersistentRepairs; v != nil {
 		for _, r := range v.Records {
-			if r.Scoped != nil && r.ProfileID() == p.binding.ProfileID && r.State == RuntimePersistentRepairEnabled {
-				count++
-				if index[r.RecordID()] == nil {
-					return false
-				}
+			if r.Scoped == nil || r.ProfileID() != p.binding.ProfileID || r.State != RuntimePersistentRepairEnabled {
+				continue
 			}
+			id := r.RecordID()
+			lease := index[id]
+			if lease == nil || r.Revision != lease.stored.Revision || r.RecordSHA256() != lease.stored.RecordSHA256() {
+				return false
+			}
+			delete(index, id)
 		}
 	}
-	return count == len(p.leases)
+	if len(index) != 0 {
+		return false
+	}
+	for _, l := range p.leases {
+		if !persistentScopedNativeCurrent(l.private.binding) {
+			return false
+		}
+	}
+	return true
 }
+
 func (c *RuntimePersistentRepairScopedExecutionCollection) Current() bool {
 	return c.CurrentReadStatus() == RuntimeScopedCurrentReady
 }

@@ -109,6 +109,7 @@ internal class AndroidRepositoryControlV1HostSnapshotProvider(
                     .setLanguageTag(preferences.languageTag)
                     .setSmartRouting(preferences.smartRouting)
                     .setGeneration(preferences.generation)
+                    .setStartupSelfTestDisabled(preferences.startupSelfTestDisabled)
                     .setQuickSettingsHintAcknowledged(
                         preferences.quickSettingsHintAcknowledged,
                     )

@@ -14,7 +14,15 @@ PRE_ADDRESS = "5adc43c712acef43c49f40aafd9265576b6b3fb1da39098a4113f4b8b1fb20fa"
 PRE_INTRODUCTION = "66d60a49380790429f1a97773bb7b7f11b46b404e1d09081153b5ece70b0b6e8"
 PRE_SUBSCRIPTION_CHECK = "ed03751571368d80505cc4d7de042a679408515cb9d14691b6b6307849c50504"
 PRE_TRUSTED_LAN = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de07b"
-CURRENT = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
+PRE_STARTUP_CHECK = "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7"
+PRE_CONTEXT = "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45"
+PRE_PACING = "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7"
+CURRENT = "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
+PRE_HANDSHAKE = "f83f5627be16af3370ce0ed2bf334be48f34e94f88efd889c9ced521aabc8cb2"
+PRE_RACE_SKIP = "f9c3949d336be8deb2d21ef15a0b98f35e6e92fa81a30dd97945e05151646afe"
+PRE_DIRECT_FAMILY = "c9388e9c5f3ed71c148764d26f72e803ad0288cee05f65ed82f8b5c0f0c41041"
+PRE_SELECTION_DETAIL = "d71f24c9fb46b8aa54fad9b00cc222afb00bdaf2477d4373f652e78156def6bf"
+PRE_MONITOR_BATCH = "367742cc6640028633a7d85a35ac7dd7fb30e9a1f92b6e2748980a626fe2bc08"
 PRE_TLS_RACE = "a7decc40f0ccd27d018af4b837034524b61397c15d62a09b79333808bff90951"
 PRE_LIVE_SELECTORS = "25f703ec7d12009bf28b946a23c35bce56748ea50e344eb0f38652e79ad898aa"
 PRE_SELECTOR_OVERRIDES = "fa1717cbcc90764e303c58f01b7c88b5fe30f42d2621880c4f7fcfe07773edee"
@@ -43,6 +51,14 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
     def setUpClass(cls):
         cls.current_bytes = (ROOT / "contracts/netpilot/v1/schema.pb").read_bytes()
         snapshots = ROOT / "scripts/targetlab/descriptor_snapshots"
+        cls.pre_pacing_bytes = (snapshots / "pre-trial-pacing-5d3f.schema.pb").read_bytes()
+        cls.pre_context_bytes = (snapshots / "pre-selection-context-0f26.schema.pb").read_bytes()
+        cls.pre_startup_bytes = (snapshots / "pre-startup-check-08f7.schema.pb").read_bytes()
+        cls.pre_handshake_bytes = (snapshots / "pre-background-handshake-f83f.schema.pb").read_bytes()
+        cls.pre_skip_bytes = (snapshots / "pre-race-skip-f9c3.schema.pb").read_bytes()
+        cls.pre_family_bytes = (snapshots / "pre-direct-family-c938.schema.pb").read_bytes()
+        cls.pre_selection_bytes = (snapshots / "pre-selection-detail-d71f.schema.pb").read_bytes()
+        cls.pre_batch_bytes = (snapshots / "pre-monitor-batch-3677.schema.pb").read_bytes()
         cls.pre_race_bytes = (snapshots / "pre-tls-race-a7de.schema.pb").read_bytes()
         cls.pre_live_bytes = (snapshots / "pre-live-selectors-25f7.schema.pb").read_bytes()
         cls.pre_selector_bytes = (snapshots / "pre-selector-overrides-fa17.schema.pb").read_bytes()
@@ -79,6 +95,14 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         self.assertEqual(self.old.fingerprint, "sha256:" + OLD)
         versions = [
             (V.Protocol, self.current_bytes),
+            (V.HistoricalPrePacingProtocol, self.pre_pacing_bytes),
+            (V.HistoricalPreContextProtocol, self.pre_context_bytes),
+            (V.HistoricalPreStartupCheckProtocol, self.pre_startup_bytes),
+            (V.HistoricalPreHandshakeProtocol, self.pre_handshake_bytes),
+            (V.HistoricalPreRaceSkipProtocol, self.pre_skip_bytes),
+            (V.HistoricalPreDirectFamilyProtocol, self.pre_family_bytes),
+            (V.HistoricalPreSelectionDetailProtocol, self.pre_selection_bytes),
+            (V.HistoricalPreMonitorBatchProtocol, self.pre_batch_bytes),
             (V.HistoricalPreTLSRaceProtocol, self.pre_race_bytes),
             (V.HistoricalPreLiveSelectorsProtocol, self.pre_live_bytes),
             (V.HistoricalPreSelectorOverridesProtocol, self.pre_selector_bytes),
@@ -94,6 +118,251 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 if own != other:
                     with self.assertRaises(V.Rejected): reader(other)
             with self.assertRaises(V.Rejected): reader(own + b"\x00")
+
+    def test_pacing_extends_only_the_selection_detail_enum(self):
+        added = []
+
+        def strip_file(body):
+            out = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeSelectionDetail":
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[2][0] >= 21:
+                            item = V.numbered(data)
+                            added.append((item[2][0], V.descriptor_text(item, 1)))
+                            continue
+                        kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                out.extend(field(n, k, value))
+            return bytes(out)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        names = ["BATCH_WAIT", "COST_GUARD", "SHORT_PAIR", "INTERACTIVE", "SEGMENTS",
+                 "HISTORY_PAUSED", "HISTORY_EXPIRED", "HISTORY_CONTEXT"]
+        self.assertEqual(added, [(i, "RUNTIME_SELECTION_DETAIL_" + s) for i, s in enumerate(names, 21)])
+        self.assertEqual(V.sha(stripped), PRE_PACING)
+        self.assertEqual(stripped, self.pre_pacing_bytes)
+
+    def test_selection_context_extends_only_the_observed_decision(self):
+        removed = []
+        def strip_file(body):
+            out = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeSelectionDetail":
+                    removed.append("enum")
+                    continue
+                if n == 4 and V.descriptor_text(V.numbered(value), 1) == "RuntimeRouteDecision":
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[3][0] in (12, 13):
+                            item = V.numbered(data)
+                            name, kind = {12: ("selection_detail", 14), 13: ("prior_delivery_gap_ms", 13)}[item[3][0]]
+                            self.assertEqual((V.descriptor_text(item, 1), item[5][0]), (name, kind))
+                            removed.append(name)
+                            continue
+                        kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                out.extend(field(n, k, value))
+            return bytes(out)
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_pacing_bytes))
+        self.assertCountEqual(removed, ["enum", "selection_detail", "prior_delivery_gap_ms"])
+        self.assertEqual(V.sha(stripped), PRE_CONTEXT)
+        self.assertEqual(stripped, self.pre_context_bytes)
+
+    def test_startup_check_is_a_presence_aware_preference_only(self):
+        messages = {"UiPreferences", "UpdateUiPreferencesRequest"}
+        removed = []
+
+        def strip_file(body):
+            output = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 4 and (name := V.descriptor_text(V.numbered(value), 1)) in messages:
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[3][0] == 7:
+                            item = V.numbered(data)
+                            self.assertEqual((V.descriptor_text(item, 1), item[5][0], item[17][0]),
+                                             ("startup_self_test_disabled", 8, 1))
+                            removed.append((name, tag))
+                        elif tag == 8 and V.descriptor_text(V.numbered(data), 1) == "_startup_self_test_disabled":
+                            removed.append((name, tag))
+                        else:
+                            kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                output.extend(field(n, k, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_context_bytes))
+        self.assertCountEqual(removed, [(name, tag) for name in messages for tag in (2, 8)])
+        self.assertEqual(V.sha(stripped), PRE_STARTUP_CHECK)
+        self.assertEqual(stripped, self.pre_startup_bytes)
+
+    def test_only_background_handshake_permission_added(self):
+        removed = []
+        messages = {"EnhancementGrantPermissionIntent", "EnhancementGrantPermissions"}
+
+        def strip_file(body):
+            output = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 4 and (name := V.descriptor_text(V.numbered(value), 1)) in messages:
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[3][0] == 7:
+                            item = V.numbered(data)
+                            self.assertEqual((V.descriptor_text(item, 1), item[5][0]), ("background_handshake", 8))
+                            removed.append(name)
+                        else:
+                            kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                output.extend(field(n, k, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_startup_bytes))
+        self.assertCountEqual(removed, messages)
+        self.assertEqual(V.sha(stripped), PRE_HANDSHAKE)
+        self.assertEqual(stripped, self.pre_handshake_bytes)
+
+    def test_only_tls_race_skip_added(self):
+        removed = []
+
+        def strip_file(body):
+            output = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeTLSRaceSkip":
+                    names = ["UNSPECIFIED", "DISABLED", "NO_STANDBY", "SERIAL_PLAN", "TRANSFER_ACTIVE",
+                             "MEASURED_LEAD", "UNSUPPORTED_PATH", "NON_TLS", "INCOMPLETE",
+                             "UNSUPPORTED_HELLO", "TRAILING_DATA", "PRIMARY_READY"]
+                    enum = [V.numbered(v) for t, _, v in V.wire(value) if t == 2]
+                    self.assertEqual([(V.descriptor_text(v, 1), v[2][0]) for v in enum],
+                                     [("RUNTIME_TLS_RACE_SKIP_" + name, i) for i, name in enumerate(names)])
+                    removed.append("enum")
+                    continue
+                if n == 4 and V.descriptor_text(V.numbered(value), 1) == "RuntimeRouteDecision":
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[3][0] == 11:
+                            item = V.numbered(data)
+                            removed.append((V.descriptor_text(item, 1), item[5][0], V.descriptor_text(item, 6)))
+                        else:
+                            kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                output.extend(field(n, k, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_handshake_bytes))
+        self.assertEqual(removed, [("tls_race_skip", 14, ".netpilot.v1.RuntimeTLSRaceSkip"), "enum"])
+        self.assertEqual(V.sha(stripped), PRE_RACE_SKIP)
+        self.assertEqual(stripped, self.pre_skip_bytes)
+
+    def test_only_direct_missing_ip_version_added(self):
+        removed = []
+
+        def strip_file(body):
+            output = bytearray()
+            for number, kind, value in V.wire(body):
+                if number == 4 and V.descriptor_text(V.numbered(value), 1) == "RuntimeRouteDecision":
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[3][0] == 10:
+                            item = V.numbered(data)
+                            removed.append((V.descriptor_text(item, 1), item[5][0]))
+                        else:
+                            kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                output.extend(field(number, kind, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_skip_bytes))
+        self.assertEqual(removed, [("direct_missing_ip_version", 13)])  # TYPE_UINT32
+        self.assertEqual(V.sha(stripped), PRE_DIRECT_FAMILY)
+        self.assertEqual(stripped, self.pre_family_bytes)
+
+    def test_only_three_selection_reasons_added(self):
+        removed = []
+        def strip_file(body):
+            output = bytearray()
+            for number, kind, value in V.wire(body):
+                if number == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeRouteSelectionBasis":
+                    kept = bytearray()
+                    for tag, wire, data in V.wire(value):
+                        if tag == 2 and V.numbered(data)[2][0] > 10:
+                            item = V.numbered(data)
+                            removed.append((V.descriptor_text(item, 1), item[2][0]))
+                        else:
+                            kept.extend(field(tag, wire, data))
+                    value = bytes(kept)
+                output.extend(field(number, kind, value))
+            return bytes(output)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_family_bytes))
+        self.assertEqual(removed, [("RUNTIME_ROUTE_SELECTION_BASIS_" + name, index) for index, name in
+                                   enumerate(("COLLECTING", "TRIAL_ENDED", "TRANSFER_RETAINED"), start=11)])
+        self.assertEqual(V.sha(stripped), PRE_SELECTION_DETAIL)
+        self.assertEqual(stripped, self.pre_selection_bytes)
+
+    def test_remove_only_monitor_batch_and_display_evidence_to_recover_predecessor(self):
+        seen = []
+        def strip_file(body):
+            result = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeRouteSelectionBasis":
+                    names = ["UNSPECIFIED", "SCOPED", "ORIGINAL", "ONLY_ELIGIBLE", "RANKED", "STABLE",
+                             "TLS_RACE", "FALLBACK", "EXPLORATION", "TRANSFER", "FIXED"]
+                    enum = [V.numbered(v) for t, _, v in V.wire(value) if t == 2]
+                    self.assertEqual([(V.descriptor_text(v, 1), v[2][0]) for v in enum],
+                                     [("RUNTIME_ROUTE_SELECTION_BASIS_" + name, i) for i, name in enumerate(names)])
+                    seen.append("basis_enum")
+                    continue
+                if n == 4:
+                    name = V.descriptor_text(V.numbered(value), 1)
+                    if name == "RuntimeHostPlan":
+                        fs = [V.numbered(v) for t, _, v in V.wire(value) if t == 2]
+                        self.assertEqual([(V.descriptor_text(f, 1), f[3][0], f[4][0], f[5][0]) for f in fs],
+                                         [("host", 1, 1, 9), ("plan", 2, 1, 11)])
+                        self.assertEqual(V.descriptor_text(fs[1], 6), ".netpilot.v1.PlanRuntimePathsResponse")
+                        seen.append(name)
+                        continue
+                    if name == "RuntimeRouteDecision":
+                        fields = {5: ("selection_basis", 14), 6: ("candidate_count", 13),
+                                  7: ("direct_candidate", 8), 8: ("direct_raced", 8), 9: ("server_hello_us", 4)}
+                        saved = bytearray()
+                        for tag, kind, v in V.wire(value):
+                            if tag == 2 and V.numbered(v)[3][0] in fields:
+                                f = V.numbered(v)
+                                label, wire = fields.pop(f[3][0])
+                                self.assertEqual((V.descriptor_text(f, 1), f[4][0], f[5][0]), (label, 1, wire))
+                                if wire == 14:
+                                    self.assertEqual(V.descriptor_text(f, 6), ".netpilot.v1.RuntimeRouteSelectionBasis")
+                            else:
+                                saved.extend(field(tag, kind, v))
+                        self.assertFalse(fields)
+                        seen.append("decision")
+                        value = bytes(saved)
+                    expected = {
+                        "PlanRuntimePathsRequest": (4, "additional_hosts", 9),
+                        "PlanRuntimePathsResponse": (19, "additional_plans", 11),
+                    }.get(name)
+                    if expected is not None:
+                        saved = bytearray()
+                        for t, kind, v in V.wire(value):
+                            if t == 2 and V.numbered(v)[3] == [expected[0]]:
+                                f = V.numbered(v)
+                                self.assertEqual((V.descriptor_text(f, 1), f[4][0], f[5][0]),
+                                                 (expected[1], 3, expected[2]))
+                                if expected[2] == 11:
+                                    self.assertEqual(V.descriptor_text(f, 6), ".netpilot.v1.RuntimeHostPlan")
+                                seen.append(expected[1])
+                            else:
+                                saved.extend(field(t, kind, v))
+                        value = bytes(saved)
+                result.extend(field(n, k, value))
+            return bytes(result)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_selection_bytes))
+        self.assertCountEqual(seen, ["additional_hosts", "additional_plans", "RuntimeHostPlan", "basis_enum", "decision"])
+        self.assertEqual(V.sha(stripped), PRE_MONITOR_BATCH)
+        self.assertEqual(stripped, self.pre_batch_bytes)
 
     def test_wave3_scoped_tls_race_is_the_only_descriptor_change(self):
         additions = []
@@ -124,7 +393,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                         value = bytes(saved)
                 result.extend(field(n, k, value))
             return bytes(result)
-        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.pre_batch_bytes))
         self.assertCountEqual(additions, ["RuntimeEnhancementTLSHelloRace", "last_tls_hello_race"])
         self.assertEqual(V.sha(stripped), PRE_TLS_RACE)
         self.assertEqual(stripped, self.pre_race_bytes)

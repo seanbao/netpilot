@@ -208,10 +208,26 @@ func (e *Executor) executePlanRuntimePaths(
 	now time.Time,
 ) (*contractv1.ExecuteResponse, error) {
 	host := request.GetHost()
-	// An empty host is an intentional policy-only plan used by the runtime
-	// monitor to obtain log/probe settings before it has a connection target.
-	if strings.TrimSpace(host) != host || len(host) > 2048 || strings.ContainsAny(host, "\x00\r\n\t") {
+	// An empty host is a policy-only plan. Companion hosts are restricted to
+	// that form and one bounded event drain with an exact version.
+	validHost := func(value string) bool {
+		return strings.TrimSpace(value) == value && len(value) <= 2048 && !strings.ContainsAny(value, "\x00\r\n\t")
+	}
+	if !validHost(host) {
 		return nil, invalidRuntimeHostArgument("runtime path host is invalid", "plan_runtime_paths.host")
+	}
+	extra := request.GetAdditionalHosts()
+	if len(extra) > 0 {
+		if len(extra) > appservice.MaxRuntimePlanAdditionalHosts || host != "" || request.GetContext() == nil {
+			return nil, invalidRuntimeHostArgument("runtime planning batch requires one bounded policy read", "plan_runtime_paths.additional_hosts")
+		}
+		seen := make(map[string]bool, len(extra))
+		for _, name := range extra {
+			if name == "" || !validHost(name) || seen[name] {
+				return nil, invalidRuntimeHostArgument("invalid or repeated runtime path host", "plan_runtime_paths.additional_hosts")
+			}
+			seen[name] = true
+		}
 	}
 	if request.GetSnapshot() != nil {
 		return nil, invalidRuntimeHostArgument(
@@ -235,10 +251,31 @@ func (e *Executor) executePlanRuntimePaths(
 		Host:           host,
 		NetworkContext: networkContext,
 		NowUnixMS:      now.UnixMilli(),
-	})
+	}, extra...)
 	if err != nil {
 		return nil, err
 	}
+	response, err := runtimePlanResponse(config, plan)
+	if err != nil {
+		return nil, err
+	}
+	if len(plan.Additional) != len(extra) {
+		return nil, fmt.Errorf("runtime plan batch is incomplete")
+	}
+	for i, item := range plan.Additional {
+		mapped, err := runtimePlanResponse(config, item)
+		if err != nil {
+			return nil, err
+		}
+		response.AdditionalPlans = append(response.AdditionalPlans, &contractv1.RuntimeHostPlan{Host: extra[i], Plan: mapped})
+	}
+	return &contractv1.ExecuteResponse{
+		Result: &contractv1.ExecuteResponse_PlanRuntimePaths{PlanRuntimePaths: response},
+	}, nil
+}
+
+func runtimePlanResponse(config *model.RuntimeConfig, plan appservice.RuntimePathPlanResult) (*contractv1.PlanRuntimePathsResponse, error) {
+	var err error
 	if config != nil && (plan.RoutePlan == nil || len(plan.RoutePlan.OrderedCandidates) == 0) {
 		return nil, fmt.Errorf("Core runtime planner returned no RoutePlan candidates")
 	}
@@ -273,9 +310,7 @@ func (e *Executor) executePlanRuntimePaths(
 		return nil, fmt.Errorf("map runtime plan probe policy: %w", err)
 	}
 	if plan.RoutePlan == nil {
-		return &contractv1.ExecuteResponse{
-			Result: &contractv1.ExecuteResponse_PlanRuntimePaths{PlanRuntimePaths: response},
-		}, nil
+		return response, nil
 	}
 	routePlan := plan.RoutePlan
 	response.HedgeDelayMs = routePlan.HedgeDelayMS
@@ -312,9 +347,7 @@ func (e *Executor) executePlanRuntimePaths(
 			return nil, fmt.Errorf("map RoutePlan secondary: %w", err)
 		}
 	}
-	return &contractv1.ExecuteResponse{
-		Result: &contractv1.ExecuteResponse_PlanRuntimePaths{PlanRuntimePaths: response},
-	}, nil
+	return response, nil
 }
 
 func (e *Executor) executeBuildRoutePlanSnapshot(
@@ -412,7 +445,7 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 			CatalogIdentitySHA256:         snapshot.CatalogExecution.CatalogIdentitySHA256,
 			NetworkContext:                &observation,
 		}
-		if err := e.RefreshScopedEnhancements(ctx, e.Service, collectionRequest, result); err != nil {
+		if err := e.RefreshScopedEnhancements(appservice.RuntimeEnhancementSnapshotHookContext(ctx), e.Service, collectionRequest, result); err != nil {
 			if errors.Is(err, appservice.ErrRuntimeEnhancementCollectionStateAdvanced) {
 				// Replaying the identical request cannot satisfy this CAS.
 				return nil, executionError{
@@ -652,6 +685,14 @@ func modelRuntimeObservation(observation *contractv1.RuntimeObservation) model.R
 		routeSource = model.RuntimeRouteSourceNetPilot
 	}
 	decision := observation.GetRouteDecision()
+	var basis string
+	if value := decision.GetSelectionBasis(); value != 0 {
+		basis = strings.ToLower(strings.TrimPrefix(contractv1.RuntimeRouteSelectionBasis_name[int32(value)], "RUNTIME_ROUTE_SELECTION_BASIS_"))
+	}
+	var skip string
+	if value := decision.GetTlsRaceSkip(); value != 0 {
+		skip = strings.ToLower(strings.TrimPrefix(contractv1.RuntimeTLSRaceSkip_name[int32(value)], "RUNTIME_TLS_RACE_SKIP_"))
+	}
 	var routeReason model.RuntimeRouteChangeReason
 	switch decision.GetReason() {
 	case contractv1.RuntimeRouteChangeReason_RUNTIME_ROUTE_CHANGE_REASON_FALLBACK:
@@ -662,29 +703,38 @@ func modelRuntimeObservation(observation *contractv1.RuntimeObservation) model.R
 		routeReason = model.RuntimeRouteTrial
 	}
 	return model.RuntimeObservation{
-		ID:                   id,
-		ProfileID:            observation.GetProfileId(),
-		State:                observation.GetState(),
-		Network:              observation.GetNetwork(),
-		Host:                 observation.GetHost(),
-		Destination:          observation.GetDestination(),
-		Rule:                 observation.GetRule(),
-		Outbound:             observation.GetOutbound(),
-		OutboundType:         observation.GetOutboundType(),
-		Chain:                append([]string(nil), observation.GetChain()...),
-		UploadBytes:          observation.GetUploadBytes(),
-		DownloadBytes:        observation.GetDownloadBytes(),
-		CreatedAt:            observation.GetCreatedUnixSeconds(),
-		ObservedAt:           observation.GetObservedUnixSeconds(),
-		ClosedAt:             observation.GetClosedUnixSeconds(),
-		Suspect:              observation.GetSuspect(),
-		Reason:               observation.GetReason(),
-		Transfer:             modelRuntimeTransfer(observation.GetTransfer()),
-		RouteSource:          routeSource,
-		RouteOriginalAdapter: decision.GetOriginalAdapter(),
-		RouteOriginalLeaf:    decision.GetOriginalLeaf(),
-		RouteChangeReason:    routeReason,
-		RouteGrantSHA256:     decision.GetGrantSha256(),
+		ID:                          id,
+		ProfileID:                   observation.GetProfileId(),
+		State:                       observation.GetState(),
+		Network:                     observation.GetNetwork(),
+		Host:                        observation.GetHost(),
+		Destination:                 observation.GetDestination(),
+		Rule:                        observation.GetRule(),
+		Outbound:                    observation.GetOutbound(),
+		OutboundType:                observation.GetOutboundType(),
+		Chain:                       append([]string(nil), observation.GetChain()...),
+		UploadBytes:                 observation.GetUploadBytes(),
+		DownloadBytes:               observation.GetDownloadBytes(),
+		CreatedAt:                   observation.GetCreatedUnixSeconds(),
+		ObservedAt:                  observation.GetObservedUnixSeconds(),
+		ClosedAt:                    observation.GetClosedUnixSeconds(),
+		Suspect:                     observation.GetSuspect(),
+		Reason:                      observation.GetReason(),
+		Transfer:                    modelRuntimeTransfer(observation.GetTransfer()),
+		RouteSource:                 routeSource,
+		RouteOriginalAdapter:        decision.GetOriginalAdapter(),
+		RouteOriginalLeaf:           decision.GetOriginalLeaf(),
+		RouteChangeReason:           routeReason,
+		RouteGrantSHA256:            decision.GetGrantSha256(),
+		RouteSelectionBasis:         basis,
+		RouteCandidateCount:         decision.GetCandidateCount(),
+		RouteDirectCandidate:        decision.GetDirectCandidate(),
+		RouteDirectRaced:            decision.GetDirectRaced(),
+		RouteServerHelloUS:          decision.GetServerHelloUs(),
+		RouteDirectMissingIPVersion: decision.GetDirectMissingIpVersion(),
+		RouteTLSRaceSkip:            skip,
+		RouteSelectionDetail:        strings.ToLower(strings.TrimPrefix(contractv1.RuntimeSelectionDetail_name[int32(decision.GetSelectionDetail())], "RUNTIME_SELECTION_DETAIL_")),
+		RoutePriorDeliveryGapMS:     decision.GetPriorDeliveryGapMs(),
 	}
 }
 
@@ -707,7 +757,8 @@ func modelRuntimeEvidenceProvenance(
 	}
 	artifact := provenance.GetTunnelArtifact()
 	if artifact == nil || artifact.SmartRouting == nil ||
-		!runtimeEvidenceSHA256Pattern.MatchString(artifact.GetConfigSha256()) {
+		!runtimeEvidenceSHA256Pattern.MatchString(artifact.GetConfigSha256()) ||
+		!validEvidencePolicy(artifact.GetRoutingPolicySha256()) {
 		return nil, invalidRuntimeHostArgument("runtime evidence tunnel artifact is invalid", field+".tunnel_artifact")
 	}
 	sourceStateVersion, err := modelStateVersion(artifact.GetSourceStateVersion())
@@ -742,9 +793,10 @@ func modelRuntimeEvidenceProvenance(
 			UpdatedUnixMS: session.GetUpdatedUnixMs(),
 		},
 		TunnelArtifact: model.RuntimeEvidenceTunnelArtifact{
-			ConfigSHA256:       artifact.GetConfigSha256(),
-			SourceStateVersion: sourceStateVersion,
-			SmartRouting:       artifact.GetSmartRouting(),
+			ConfigSHA256:        artifact.GetConfigSha256(),
+			SourceStateVersion:  sourceStateVersion,
+			SmartRouting:        artifact.GetSmartRouting(),
+			RoutingPolicySHA256: artifact.GetRoutingPolicySha256(),
 		},
 		Producer: model.RuntimeEvidenceProducerRef{
 			OpaqueID:   producer.GetOpaqueId(),

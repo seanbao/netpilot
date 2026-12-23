@@ -6,11 +6,66 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
 )
+
+func TestEvidencePolicyIsolationAndLegacySQLiteKeys(t *testing.T) {
+	dir := t.TempDir()
+	svc, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
+	upsertRuntimePolicyForTest(t, svc, profile.ID, model.RuntimePolicy{Enabled: true, LogLevel: "info"})
+	req := withRuntimeObservationReportProvenanceForTest(svc, model.ReportRuntimeObservationRequest{
+		ProfileID: profile.ID, ReceiptOnly: true,
+		Observations: []model.RuntimeObservation{{ID: "same-id", State: "closed", Host: "fixture.example", Network: "tcp", CreatedAt: 100, ObservedAt: 101, ClosedAt: 101}},
+	})
+	for _, bad := range []string{"unknown", strings.Repeat("a", 64), "sha256:" + strings.Repeat("A", 64)} {
+		req.Provenance.TunnelArtifact.RoutingPolicySHA256 = bad
+		if _, err := svc.ReportRuntimeObservationsWithEvidence(t.Context(), req); !errors.Is(err, ErrRuntimeEvidenceProvenance) {
+			t.Fatalf("invalid policy accepted: %v", err)
+		}
+	}
+	want := map[string]int64{}
+	for i, policy := range []string{"", "sha256:" + strings.Repeat("a", 64), "sha256:" + strings.Repeat("b", 64)} {
+		req.Provenance.TunnelArtifact.RoutingPolicySHA256 = policy
+		req.EvidenceBatchID = fmt.Sprintf("batch-%d", i)
+		req.Observations[0].DownloadBytes = int64(100 + i)
+		want[policy] = req.Observations[0].DownloadBytes
+		r, err := svc.ReportRuntimeObservationsWithEvidence(t.Context(), req)
+		if err != nil || r.AcceptedCount != 1 || r.Provenance.TunnelArtifact.RoutingPolicySHA256 != policy {
+			t.Fatalf("receipt %d: %+v %v", i, r, err)
+		}
+	}
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	after, err := reopened.RuntimeConfig(t.Context(), model.ListRuntimeConfigRequest{ProfileID: profile.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range after.Observations {
+		policy := row.Provenance.TunnelArtifact.RoutingPolicySHA256
+		if n, ok := want[policy]; !ok || n != row.DownloadBytes {
+			t.Fatalf("cross-policy observation: %+v", row)
+		}
+		delete(want, policy)
+	}
+	if len(want) != 0 {
+		t.Fatalf("lost %d owners on restart", len(want))
+	}
+}
 
 func TestObservationReportReceiptModesSQLitePersistenceAndReplay(t *testing.T) {
 	for _, receiptOnly := range []bool{false, true} {

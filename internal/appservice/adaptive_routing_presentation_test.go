@@ -136,10 +136,10 @@ func TestAdaptiveRoutingPresentationCoversCustomAndIncompatibleStates(t *testing
 		t.Fatalf("custom adaptive routing presentation = %#v", custom)
 	}
 
-	if _, err := populateAdaptiveRoutingPresentation(profileID, nil, custom.RuntimePolicy, nil); err == nil {
+	if _, err := compileRuntimeRouting(profileID, nil, custom.RuntimePolicy); err == nil {
 		t.Fatal("nil adaptive routing presentation unexpectedly succeeded")
 	}
-	if _, err := populateAdaptiveRoutingPresentation(profileID, &model.Profile{ID: profileID}, custom.RuntimePolicy, nil); err == nil {
+	if _, err := compileRuntimeRouting(profileID, &model.Profile{ID: profileID}, custom.RuntimePolicy); err == nil {
 		t.Fatal("invalid Profile adaptive routing summary unexpectedly succeeded")
 	}
 
