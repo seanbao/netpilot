@@ -132,6 +132,43 @@ class AndroidWatchdogCoordinatorTest {
     private fun stackFrames(): Array<StackTraceElement> =
         arrayOf(StackTraceElement("Example", "block", "Example.kt", 42))
 
+    @Test
+    fun hiddenActivityCancelsTimersWithoutRetiringTheVisibleOwner() {
+        val prefs = FakeSharedPreferences()
+        val scheduler = RecordingWatchdogScheduler()
+        var now = 1_000L
+        var pings = 0
+        val main = AndroidMainThreadWatchdog(
+            prefs, mainThreadPoster = { pings++ }, stackProvider = { stackFrames() }, nowMs = { now },
+        )
+        val coordinator = AndroidWatchdogCoordinator(
+            main, FlutterHeartbeatDiagnostics(prefs, AndroidInputDiagnostics(prefs), nowMs = { now }), scheduler,
+        )
+        coordinator.setVisible(false)
+        coordinator.start()
+        assertTrue(scheduler.fixedTasks.isEmpty())
+        coordinator.setVisible(true)
+        val previous = scheduler.fixedTasks.toList()
+        previous.first().action()
+        assertEquals(1, pings)
+        coordinator.setVisible(false)
+        assertTrue(scheduler.fixedTasks.isEmpty())
+        now += 15_000L
+        coordinator.setVisible(true)
+        previous.forEach { it.action() }
+        scheduler.delayedTasks.single().action()
+        assertEquals(1, pings)
+        assertEquals(0L, main.snapshot().stallCount)
+        assertEquals(2, scheduler.fixedTasks.size)
+        scheduler.fixedTasks.first().action()
+        assertEquals(2, pings)
+        coordinator.stop()
+        coordinator.setVisible(false)
+        coordinator.setVisible(true)
+        scheduler.fixedTasks.first().action()
+        assertEquals(2, pings)
+    }
+
     private fun heartbeat(now: Long): UiHeartbeatRequest = UiHeartbeatRequest(
         clientTimeMS = now,
         sessionID = "s1",
@@ -164,6 +201,10 @@ class AndroidWatchdogCoordinatorTest {
             action: () -> Unit,
         ) {
             fixedTasks.add(FixedTask(initialDelayMs, delayMs, action))
+        }
+
+        override fun cancelPeriodic() {
+            fixedTasks.clear()
         }
 
         override fun shutdownNow() {

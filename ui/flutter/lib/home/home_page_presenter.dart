@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../app_route.dart';
 import '../app_strings.dart';
 import '../app_scope/app_vpn_scope_page.dart';
-import '../widgets/presentation.dart';
 import '../activity/target_evidence_page.dart';
 import '../activity/target_evidence_presentation.dart' show targetEndpoint;
 import '../activity/target_details_page.dart';
@@ -241,7 +240,8 @@ class HomePagePresenter {
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
   void _refreshDiagnostics() {
-    unawaited(controller.refreshRuntimeData(force: true, full: true));
+    unawaited(controller.refreshRuntimeData(
+        force: true, full: true, reportFailure: false));
     unawaited(controller.syncHostDiagnostics());
     unawaited(
         controller.syncNotificationPermission(ensureFreshAfterActive: true));
@@ -284,6 +284,8 @@ class HomePagePresenter {
                                       maxHeight: constraints.maxHeight * .34),
                                   child: SingleChildScrollView(
                                       child: HomeOperationFeedback(
+                                          onDismissError:
+                                              controller.dismissOperationError,
                                           message: message,
                                           isError: controller
                                                   .state.operation.error !=
@@ -1632,20 +1634,12 @@ class HomePagePresenter {
                                     localOperationInProgress,
                                 compact: compact),
                       ),
-                    if (state.operation.error != null ||
-                        state.operation.notice != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: StatusBanner(
-                            isError: state.operation.error != null,
-                            message: (state.operation.error ??
-                                    state.operation.notice)!
-                                .text(context.t),
-                          ),
-                        ),
-                      ),
+                    if (state.operation.error ?? state.operation.notice
+                        case final message?)
+                      HomeOperationFeedback(
+                          message: message,
+                          isError: state.operation.error != null,
+                          onDismissError: controller.dismissOperationError),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                       child: Text(zh

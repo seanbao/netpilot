@@ -95,10 +95,12 @@ class StatusBanner extends StatelessWidget {
     super.key,
     required this.message,
     this.isError = false,
+    this.onDismiss,
   });
 
   final String message;
   final bool isError;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
@@ -106,9 +108,9 @@ class StatusBanner extends StatelessWidget {
     final accent = isError ? colors.error : colors.primary;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         horizontal: NetPilotSpacing.sm,
-        vertical: 11,
+        vertical: onDismiss == null ? 11 : 4,
       ),
       decoration: BoxDecoration(
         color: isError
@@ -123,7 +125,9 @@ class StatusBanner extends StatelessWidget {
         ),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: onDismiss == null
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
         children: [
           Icon(
             isError ? Icons.error_outline_rounded : Icons.info_outline_rounded,
@@ -139,6 +143,14 @@ class StatusBanner extends StatelessWidget {
                   ),
             ),
           ),
+          if (onDismiss != null)
+            IconButton(
+              key: const Key('dismiss-operation-error'),
+              tooltip: context.t.close,
+              onPressed: onDismiss,
+              color: colors.onErrorContainer,
+              icon: const Icon(Icons.close_rounded, size: 20),
+            ),
         ],
       ),
     );

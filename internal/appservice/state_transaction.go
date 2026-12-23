@@ -211,6 +211,24 @@ func (s *stateStore) commitRuntimeEvidenceLocked(before stateFile, updates ...in
 			s.state = before
 			return err
 		}
+		// Only the outer evidence guard can own publication. Keep the actual
+		// authority comparison before I/O even for these typed writers: a
+		// pending telemetry delta or clock change can invalidate an old head.
+		if a := s.runtimeAuthority; s.coreState != nil && a != nil && a.runtimeEvidenceDepth == 1 &&
+			a.depth == 0 && !s.durabilityUncertain && !a.exhausted.Load() &&
+			runtimeEnhancementAuthorityFactsEqual(a.head.Load(), buildRuntimeEnhancementAuthorityHeadForStateLocked(s, s.state)) {
+			err := s.installFromLocked(&before, s.writeCoreStateLockedFrom, updates)
+			if err != nil {
+				if persistenceWasInstalled(err) {
+					// Close admission immediately, before the caller rebuilds its
+					// inert view. The final guard still publishes the settled state.
+					publishRuntimeEnhancementAuthorityLocked(s)
+				} else {
+					s.state = before
+				}
+			}
+			return err
+		}
 		return s.commitMutationLocked(before, updates...)
 	}
 	version, err := s.nextVersionLocked()

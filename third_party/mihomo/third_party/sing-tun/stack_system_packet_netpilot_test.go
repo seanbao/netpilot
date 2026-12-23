@@ -5,12 +5,16 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/metacubex/sing-tun/internal/gtcpip/checksum"
 	"github.com/metacubex/sing-tun/internal/gtcpip/header"
+	"github.com/metacubex/sing/common/buf"
 	"github.com/metacubex/sing/common/logger"
+	M "github.com/metacubex/sing/common/metadata"
+	N "github.com/metacubex/sing/common/network"
 )
 
 func netpilotTCPPacket(src, dst netip.AddrPort) []byte {
@@ -144,5 +148,105 @@ func TestNetpilotTCPNatFirstBatchContainsOnlyRealPackets(t *testing.T) {
 	want := netpilotTCPPacket(netip.AddrPortFrom(s.inet4NextAddress, 10000), netip.AddrPortFrom(s.inet4Address, s.tcpPort))
 	if len(adapter.written) != 1 || !bytes.Equal(want, adapter.written[0]) {
 		t.Fatalf("first batch contained %d records or malformed data", len(adapter.written))
+	}
+}
+
+type netpilotUDPReply struct {
+	Tun
+	Handler
+	writer N.PacketWriter
+	write  func([]byte) (int, error)
+}
+
+func (r *netpilotUDPReply) NewPacket(_ context.Context, _ netip.AddrPort, b *buf.Buffer, _ M.Metadata, init func(N.PacketConn) N.PacketWriter) {
+	r.writer = init(nil)
+	b.Release()
+}
+
+func (r *netpilotUDPReply) Write(p []byte) (int, error) { return r.write(p) }
+
+func netpilotUDPFrame(src, dst netip.AddrPort, payload []byte) []byte {
+	size := header.UDPMinimumSize + len(payload)
+	var p []byte
+	if src.Addr().Is4() {
+		p = make([]byte, header.IPv4MinimumSize+size)
+		ip := header.IPv4(p)
+		ip.Encode(&header.IPv4Fields{TotalLength: uint16(len(p)), TTL: 46, Protocol: uint8(header.UDPProtocolNumber)})
+		ip.SetSourceAddr(src.Addr())
+		ip.SetDestinationAddr(dst.Addr())
+		ip.SetChecksum(^ip.CalculateChecksum())
+	} else {
+		p = make([]byte, header.IPv6MinimumSize+size)
+		ip := header.IPv6(p)
+		ip[0] = 6 << 4
+		ip.SetPayloadLength(uint16(size))
+		ip.SetHopLimit(46)
+		ip.SetNextHeader(uint8(header.UDPProtocolNumber))
+		ip.SetSourceAddr(src.Addr())
+		ip.SetDestinationAddr(dst.Addr())
+	}
+	udp := header.UDP(p[len(p)-size:])
+	udp.SetSourcePort(src.Port())
+	udp.SetDestinationPort(dst.Port())
+	udp.SetLength(uint16(size))
+	copy(udp.Payload(), payload)
+	udp.SetChecksum(^checksum.Checksum(udp, header.PseudoHeaderChecksum(header.UDPProtocolNumber, src.Addr().AsSlice(), dst.Addr().AsSlice(), uint16(size))))
+	return p
+}
+
+func TestNetpilotSystemUDPReplyOwnership(t *testing.T) {
+	for _, family := range []struct{ name, client, server string }{
+		{"IPv4", "192.0.2.1:51234", "192.0.2.2:53"},
+		{"IPv6", "[2001:db8::1]:51234", "[2001:db8::2]:53"},
+	} {
+		t.Run(family.name, func(t *testing.T) {
+			src, dst := netip.MustParseAddrPort(family.client), netip.MustParseAddrPort(family.server)
+			req := netpilotUDPFrame(src, dst, []byte("query"))
+			r := new(netpilotUDPReply)
+			s := netpilotPacketStack(t)
+			s.tun, s.handler = r, r
+			if s.processPacket(req) || r.writer == nil {
+				t.Fatal("missing UDP reply writer")
+			}
+			// The TUN loop reuses its first read buffer immediately.
+			for i := range req {
+				req[i] = 0xff
+			}
+			reply := []byte("longer UDP reply")
+			want := netpilotUDPFrame(dst, src, reply)
+			addr := M.SocksaddrFromNetIP(dst)
+			r.write = func(p []byte) (int, error) {
+				if !bytes.Equal(p[PacketOffset:], want) {
+					t.Error("UDP reply changed header, checksum or payload")
+				}
+				return len(p), nil
+			}
+			write := func(wantErr error) {
+				b := buf.NewSize(2048)
+				b.Write(reply)
+				err := r.writer.WritePacket(b, addr)
+				if err != wantErr || b.RawCap() != 0 {
+					t.Errorf("UDP write error %v, input capacity after write %d", err, b.RawCap())
+				}
+				if err != nil {
+					b.Release() // The DNS relay also releases on error.
+				}
+			}
+			var done sync.WaitGroup
+			for i := 0; i < 4; i++ {
+				done.Add(1)
+				go func() {
+					defer done.Done()
+					write(nil)
+				}()
+			}
+			done.Wait()
+			borrowed := buf.As(reply)
+			if err := r.writer.WritePacket(borrowed, addr); err != nil || !bytes.Equal(borrowed.Bytes(), reply) {
+				t.Fatal("borrowed UDP reply was consumed")
+			}
+			r.write = func([]byte) (int, error) { return 0, net.ErrClosed }
+			write(net.ErrClosed)
+		})
 	}
 }

@@ -1515,6 +1515,8 @@ class OwnedOwnerCycleOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPreVPNContinuityProtocol, historical / "pre-vpn-continuity-224c.schema.pb"),
+                    (V.HistoricalPreTCPConnectProtocol, historical / "pre-tcp-connect-ca80.schema.pb"),
                     (V.HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
                     (V.HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
                     (V.HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),
@@ -1731,6 +1733,8 @@ class OwnedIdentityOriginTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         historical = repo / "scripts/targetlab/descriptor_snapshots"
         versions = [(V.Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                    (V.HistoricalPreVPNContinuityProtocol, historical / "pre-vpn-continuity-224c.schema.pb"),
+                    (V.HistoricalPreTCPConnectProtocol, historical / "pre-tcp-connect-ca80.schema.pb"),
                     (V.HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
                     (V.HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
                     (V.HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),

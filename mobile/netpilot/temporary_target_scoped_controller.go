@@ -259,7 +259,7 @@ func (c *temporaryTargetScopedController) refreshLocked(parent context.Context, 
 	}
 	core, err := prepareTemporaryTargetScopedStateCollection(ctx, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest{ProfileID: profile,
 		ExpectedStateVersion: read.SourceStateVersion, ExpectedConfigurationRevision: read.ConfigurationRevision, CatalogIdentitySHA256: catalog.Catalog.IdentitySHA256,
-		ExpectedCollectionEpoch: read.Epoch, PreparedLeases: leases}, service.PrepareRuntimeTemporaryTargetScopedStateCollection)
+		ExpectedCollectionEpoch: read.Epoch, PreparedLeases: leases}, service.LearningWriterRelease, service.PrepareRuntimeTemporaryTargetScopedStateCollection)
 	if err != nil {
 		return temporaryTargetScopedRefreshFailure(ctx, "corePrepare", err)
 	}
@@ -283,13 +283,15 @@ func (c *temporaryTargetScopedController) refreshLocked(parent context.Context, 
 // Cooperate only before Core obtains its collection-admission Store lock. The
 // exact request and refresh context remain fixed; no other stage is replayed.
 func prepareTemporaryTargetScopedStateCollection(ctx context.Context, request appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest,
+	writerRelease func() <-chan struct{},
 	prepare func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error)) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
-	if ctx == nil || prepare == nil {
+	if ctx == nil || prepare == nil || writerRelease == nil {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
+	backoff := time.Millisecond
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -301,7 +303,21 @@ func prepareTemporaryTargetScopedStateCollection(ctx context.Context, request ap
 		if core != nil {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
-		timer := time.NewTimer(time.Millisecond)
+		// An actual busy store signals its next release. Only admission
+		// is retried. This signal has no authority and cannot refresh the
+		// request, lease or parent deadline.
+		if ready := writerRelease(); ready != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-ready:
+			}
+			continue
+		}
+		// A release may beat registration. Keep a bounded fallback for
+		// repeated handoffs instead of spinning on a missed edge.
+		timer := time.NewTimer(backoff)
+		backoff = min(2*backoff, scopedLearningRetry)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

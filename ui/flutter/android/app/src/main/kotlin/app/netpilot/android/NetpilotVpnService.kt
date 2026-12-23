@@ -1430,15 +1430,29 @@ class NetpilotVpnService : VpnService() {
             super.dump(fd, writer, args)
             return
         }
+        AndroidDnsHandoffTimings.process.snapshot().forEach { (name, count) ->
+            writer.println("$name=$count")
+        }
         val stats = runCatching { JSONObject(Mihomo.trafficJSON()) }.getOrNull() ?: return
         for (name in listOf(
             "quietComparisons", "quietReplies", "udpReplies", "udpDirectReplies",
             "underlayChanges", "underlayHeld", "underlayResumed",
             "underlayExpired", "underlayFull", "underlayCancelled",
             "underlayRefresh", "underlayPublished", "underlayFallback",
+            "dnsUdpEntries", "dnsUdpStartupRejected", "dnsUdpStartupMicros", "dnsUdpQueuedMicros",
+            "dnsUdpHandoffMicros", "dnsUdpAnswerMicros", "dnsUdpWriteMicros",
+            "dnsUdpStale", "dnsUdpPhysicalReady", "dnsUdpDeadlines",
+            "dnsUdpReceived", "dnsUdpWritten", "dnsUdpWriteError", "dnsUdpCancelled",
+            "dnsUdpInvalid", "dnsUdpHandoffFailed", "dnsUdpServerFailure",
+            "dnsUdpSlowHandoff", "dnsUdpSlowAnswer", "dnsUdpSlowWrite",
             "udpFallbackReplies", "udpFallbackDirectReplies",
             "learningPrepareRejected", "learningBeforeWrite", "learningAfterWrite", "learningCompactedHealth",
             "learningWriteError", "learningDeadline", "learningCommitted", "learningBusy", "learningInvalid",
+            "learningDnsOffered", "learningDnsJoined", "learningDnsSeparate",
+            "learningDnsJoinFailed", "learningBlockedDNS", "learningBlockedTelemetry",
+            "learningBlockedOrdinary", "learningBlockedLearning", "learningBlockedCatalog",
+            "learningBlockedOther", "tcpPlainDialDirectWon", "tcpPlainDialProxyWon",
+            "tcpPlainDialRaced",
             "learningCacheBusy", "learningWriterDeferred", "learningWriterQueued",
             "learningWriterAcquired", "learningWriterExpired", "learningWriterFenced",
             "scopedSelectionSlotDeclined", "learningFlowSlotMisses",
@@ -1536,6 +1550,13 @@ class NetpilotVpnService : VpnService() {
             "tcpSiblingPilotPrimary", "tcpSiblingPilotStandby", "tcpSiblingPilotOther",
             "tcpSiblingPilotDirect", "tcpSiblingPilotOverlapWrites", "tcpSiblingPilotOverlapBytes",
             "tcpSiblingPilotHandoffMicros",
+            "tcpHelloRecord", "tcpHelloVersion", "tcpHelloFragment",
+            "tcpHelloStructure", "tcpHelloExtension", "tcpHelloExtensionFormat",
+            "tcpHelloConflict", "tcpHelloKeyShare", "tcpHelloSuite",
+            "tcpHelloReadyExtended",
+            "tcpHelloRecordVersion", "tcpHelloLegacyVersion", "tcpHelloOfferedVersion",
+            "tcpHelloExtensionLow", "tcpHelloExtensionHigh",
+            "tcpHelloReadyMultiRecord", "tcpHelloReadyFragmentLimit", "tcpHelloReadyStatusList",
             "tcpHelloPrivate", "tcpHelloEarlyData", "tcpHelloOversize",
             "tcpRelayFatalAlert", "tcpPostHelloPending", "tcpPostHelloWait", "learningPostHelloClaimed", "tcpPostHelloPreferred",
             "learningQUICRotatingClaimed", "learningQUICRecoveryClaimed", "learningPacedReplyClaimed",
@@ -1672,7 +1693,9 @@ class NetpilotVpnService : VpnService() {
                     captureConnectionClose = {
                         Mihomo.captureUnderlayConnectionCutoff()?.let { it::flushPoolsAndCloseStale }
                     },
-                    pauseNewStarts = { Mihomo.pauseUnderlayStarts()?.let { it::finish } },
+                    pauseNewStarts = {
+                        Mihomo.pauseUnderlayStarts()?.let { AndroidDnsHandoffTimings.process.trackSwitch(it::finish) }
+                    },
                     isSessionLive = ::isUnderlaySessionLive,
                     recordEvent = ::recordEvent,
                     powerWake = AndroidPowerWakeSelfHealCoordinator(
@@ -1914,6 +1937,7 @@ class NetpilotVpnService : VpnService() {
         get() = frameworkHostOwner.value
     private val stallHints by lazy { AndroidStallHints(this) }
     private val notificationLiveSpeed = AndroidVpnLiveSpeedThrottle()
+    private val notificationTraffic = AndroidVpnSpeedSampler()
     private val notificationIdleHandler = lazy { Handler(Looper.getMainLooper()) }
     private val notificationIdleLock = Any()
     private var notificationIdleRequest: AndroidRuntimeMonitorRequest? = null
@@ -2045,6 +2069,7 @@ class NetpilotVpnService : VpnService() {
                 initialOverriddenSelectorGroups = request.selectorControlState.overriddenGroups,
                 onStallObserved = { snapshot -> showStallHint(request, snapshot) },
                 onNotificationSpeedTick = { hasActive -> sampleNotificationLiveSpeed(request, hasActive) },
+                liveViewVisible = { notificationLiveSpeed.interactive && AndroidStallHints.visibleActivities.get() > 0 },
                 resolveConnectionOwner = ::resolveConnectionOwner,
             )
         },
@@ -2058,14 +2083,20 @@ class NetpilotVpnService : VpnService() {
     private var powerReceiverRegistered = false
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> setNotificationDisplayActive(false)
+                Intent.ACTION_SCREEN_ON -> setNotificationDisplayActive(true)
+            }
             if (!physicalUnderlayRuntimeOwner.isInitialized()) return
             val wake = physicalUnderlayRuntime.powerWakeCoordinator() ?: return
             when (intent.action) {
-                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> wake.onDeviceIdleModeChanged()
-                Intent.ACTION_SCREEN_OFF -> wake.onScreenOff()
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> if (!wake.onDeviceIdleModeChanged()) return
+                Intent.ACTION_SCREEN_OFF -> return wake.onScreenOff()
                 Intent.ACTION_SCREEN_ON -> wake.onScreenOn()
                 Intent.ACTION_USER_PRESENT -> wake.onUserPresent()
+                else -> return
             }
+            physicalUnderlayRuntime.requestWakeRecovery(wake)
         }
     }
 
@@ -2078,6 +2109,9 @@ class NetpilotVpnService : VpnService() {
             addAction(Intent.ACTION_USER_PRESENT)
         })
         powerReceiverRegistered = true
+        if (getSystemService(PowerManager::class.java)?.isInteractive == false) {
+            setNotificationDisplayActive(false)
+        }
         val dispatched = AndroidNetpilotTunnelTransitions.dispatch(
             name = "service-created",
             onAcceptedFailure = { terminal ->
@@ -4950,16 +4984,36 @@ class NetpilotVpnService : VpnService() {
         }
     }
 
+    private fun setNotificationDisplayActive(active: Boolean) {
+        if (!notificationLiveSpeed.setDisplayActive(active)) return
+        setNotificationIdleRequest(null)
+        notificationTraffic.reset()
+        // A parked monitor may not produce another tick. Replace its previous
+        // rate with idle on wake, unless a live tick has already taken over.
+        if (active) enableNotificationLiveSpeed()
+    }
+
     private fun sampleNotificationLiveSpeed(request: AndroidRuntimeMonitorRequest, hasActive: Boolean) {
-        if (!AndroidVpnNotificationSpeedPreference.enabled(this) || !runtimeMonitorCoordinator.isCurrentActiveRequest(request)) return
+        if (!notificationLiveSpeed.interactive || !AndroidVpnNotificationSpeedPreference.enabled(this) || !runtimeMonitorCoordinator.isCurrentActiveRequest(request)) return
         setNotificationIdleRequest(request.takeUnless { hasActive })
-        val speed = if (hasActive) {
-            notificationLiveSpeed.readTrafficIfDue(SystemClock.elapsedRealtime()) {
-                val rates = JSONObject(Mihomo.trafficJSON())
-                AndroidVpnNotificationSpeed(rates.getLong("upload").coerceAtLeast(0),
-                    rates.getLong("download").coerceAtLeast(0))
-            } ?: return
-        } else AndroidVpnNotificationSpeed.Idle
+        // Probe on the final monitor tick too. A whole transfer can open
+        // and close between snapshots, leaving no active connection.
+        val now = SystemClock.elapsedRealtime()
+        val speed = notificationLiveSpeed.readTrafficIfDue(now) {
+            val rates = JSONObject(Mihomo.trafficRatesJSON())
+            notificationTraffic.sample(
+                request.observationOwnerEpoch,
+                now,
+                AndroidVpnNotificationSpeed(
+                    rates.getLong("sessionUpload").coerceAtLeast(0),
+                    rates.getLong("sessionDownload").coerceAtLeast(0),
+                ),
+                AndroidVpnNotificationSpeed(
+                    rates.getLong("upload").coerceAtLeast(0),
+                    rates.getLong("download").coerceAtLeast(0),
+                ),
+            )
+        } ?: if (hasActive) return else AndroidVpnNotificationSpeed.Idle
         if (!offerNotificationLiveSpeed(request, speed) && !hasActive) scheduleNotificationIdleRefresh()
     }
 
@@ -5012,9 +5066,28 @@ class NetpilotVpnService : VpnService() {
         }
     }
 
+    // The monitor can be parked indefinitely when the preference is
+    // changed. Publish the initial idle line without waking the poller.
+    internal fun enableNotificationLiveSpeed() {
+        AndroidNetpilotTunnelTransitions.dispatch(
+            name = "enable-vpn-notification-live-speed",
+            onAcceptedFailure = {},
+        ) {
+            runCatching {
+                if (AndroidVpnNotificationSpeedPreference.enabled(this) && notificationLiveSpeed.unpublished()) {
+                    updateNotificationSpeedSubtext(AndroidVpnNotificationSpeed.Idle.subtext())
+                }
+            }
+            Unit
+        }
+    }
+
     internal fun clearNotificationLiveSpeed() {
         setNotificationIdleRequest(null)
-        if (!notificationLiveSpeed.disable()) return
+        notificationTraffic.reset()
+        // The initial line can have been rendered by a normal foreground
+        // publication even when no traffic update was ever submitted.
+        notificationLiveSpeed.disable()
         AndroidNetpilotTunnelTransitions.dispatch(
             name = "clear-vpn-notification-live-speed",
             onAcceptedFailure = {},

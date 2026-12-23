@@ -2137,6 +2137,43 @@ AndroidHostDiagnosticsView _androidHostDiagnostics(
       vpnDataPlane: android.hasVpnDataPlane()
           ? _androidVpnDataPlaneDiagnostics(android.vpnDataPlane)
           : null,
+      vpnContinuity: android.hasVpnContinuity()
+          ? _androidVpnContinuity(android.vpnContinuity)
+          : null,
+    );
+
+AndroidVpnContinuityDiagnosticsView _androidVpnContinuity(
+  pb.AndroidVpnContinuityDiagnostics value,
+) =>
+    AndroidVpnContinuityDiagnosticsView(
+      current: value.hasCurrent() ? _continuitySample(value.current) : null,
+      previous: value.hasPrevious() ? _continuitySample(value.previous) : null,
+    );
+
+AndroidVpnContinuitySampleView _continuitySample(
+  pb.AndroidVpnContinuitySample sample,
+) =>
+    AndroidVpnContinuitySampleView(
+      sampledUnixMs: sample.sampledUnixMs.toInt(),
+      startedUnixMs: sample.startedUnixMs.toInt(),
+      readerSupported: sample.readerSupported,
+      readerExited: sample.readerExited,
+      tcpAcceptExited: sample.tcpAcceptExited,
+      readFailures: sample.readFailures,
+      tcpAcceptFailures: sample.tcpAcceptFailures,
+      readBatches: sample.readBatches.toInt(),
+      awaitingUnderlay: sample.awaitingUnderlay,
+      awaitingPlan: sample.awaitingPlan,
+      underlayChanges: sample.underlayChanges.toInt(),
+      handoffExpired: sample.handoffExpired.toInt(),
+      handoffResumed: sample.handoffResumed.toInt(),
+      wakeRefreshes: sample.wakeRefreshes.toInt(),
+      dnsUdpReceived: sample.dnsUdpReceived.toInt(),
+      dnsUdpWritten: sample.dnsUdpWritten.toInt(),
+      dnsUdpDeadlines: sample.dnsUdpDeadlines.toInt(),
+      dnsUdpWriteErrors: sample.dnsUdpWriteErrors.toInt(),
+      dnsUdpHandoffFailed: sample.dnsUdpHandoffFailed.toInt(),
+      dnsUdpServerFailure: sample.dnsUdpServerFailure.toInt(),
     );
 
 AndroidVpnDataPlaneDiagnosticsView _androidVpnDataPlaneDiagnostics(

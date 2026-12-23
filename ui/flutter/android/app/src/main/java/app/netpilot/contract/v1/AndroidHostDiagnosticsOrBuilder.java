@@ -102,4 +102,15 @@ public interface AndroidHostDiagnosticsOrBuilder extends
    * @return The vpnDataPlane.
    */
   app.netpilot.contract.v1.AndroidVpnDataPlaneDiagnostics getVpnDataPlane();
+
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   * @return Whether the vpnContinuity field is set.
+   */
+  boolean hasVpnContinuity();
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   * @return The vpnContinuity.
+   */
+  app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics getVpnContinuity();
 }

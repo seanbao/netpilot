@@ -4,8 +4,9 @@ import '../app_strings.dart';
 import '../bridge/scoped_target_transfer_models.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
-import '../app/netpilot_theme.dart';
+import '../design/route_colors.dart';
 import 'route_record_overview.dart';
+import 'route_timing_comparison.dart';
 import 'target_evidence_presentation.dart';
 import 'target_route_labels.dart';
 
@@ -296,20 +297,21 @@ class ScopedTargetResultPanel extends StatelessWidget {
     }
     final compact = summarizeConfirmedOutcome;
     final entry = record.facts;
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final colors = Theme.of(context).colorScheme;
+    final muted = colors.onSurfaceVariant;
     Widget group(IconData icon, String label, List<Widget> content) =>
         Container(
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-                color: NetPilotTheme.graphDeep,
+                color: colors.routeBackdrop,
                 borderRadius: BorderRadius.circular(14)),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 5,
                 children: [
                   Row(children: [
-                    Icon(icon, size: 16, color: NetPilotTheme.navigation),
+                    Icon(icon, size: 16, color: colors.routeProxy),
                     const SizedBox(width: 7),
                     Expanded(
                         child: Text(label,
@@ -333,7 +335,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
             collapsedShape: const Border(),
             expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
             title: Row(children: [
-              Icon(icon, size: 18, color: NetPilotTheme.graphMuted),
+              Icon(icon, size: 18, color: colors.onSurfaceVariant),
               const SizedBox(width: 9),
               Expanded(
                   child: Text(title,
@@ -392,18 +394,18 @@ class ScopedTargetResultPanel extends StatelessWidget {
     Widget check(String id, String name, String atRead, bool? valid) {
       final (ink, fill, icon) = switch (valid) {
         true => (
-            NetPilotTheme.healthy,
-            NetPilotTheme.healthySurface,
+            colors.routeDirect,
+            colors.routeDirect.withValues(alpha: .10),
             Icons.check_circle_outline_rounded
           ),
         false => (
-            NetPilotTheme.caution,
-            NetPilotTheme.cautionSurface,
+            colors.routeWarning,
+            colors.routeWarning.withValues(alpha: .10),
             Icons.cancel_outlined
           ),
         null => (
-            NetPilotTheme.graphMuted,
-            NetPilotTheme.graphDeep,
+            colors.onSurfaceVariant,
+            colors.routeBackdrop,
             Icons.help_outline_rounded
           ),
       };
@@ -437,14 +439,14 @@ class ScopedTargetResultPanel extends StatelessWidget {
       final failed = a.stage == 'adapter_error';
       final ended = a.stage == 'transport_closed';
       final accent = failed
-          ? NetPilotTheme.caution
+          ? colors.routeWarning
           : ended
-              ? NetPilotTheme.graphMuted
-              : NetPilotTheme.navigation;
+              ? colors.onSurfaceVariant
+              : colors.routeProxy;
       final up = a.uploadBytes.toStringUnsigned();
       final down = a.downloadBytes.toStringUnsigned();
       final keyLabel = labels.bodySmall
-          ?.copyWith(color: NetPilotTheme.graphMuted, height: 1.45);
+          ?.copyWith(color: colors.onSurfaceVariant, height: 1.45);
       Widget detail(IconData icon, String label, String value,
               {String? spoken, bool prominent = false}) =>
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -453,8 +455,8 @@ class ScopedTargetResultPanel extends StatelessWidget {
                 child: Icon(icon,
                     size: 15,
                     color: prominent
-                        ? NetPilotTheme.navigation
-                        : NetPilotTheme.graphMuted)),
+                        ? colors.routeProxy
+                        : colors.onSurfaceVariant)),
             const SizedBox(width: 7),
             Expanded(
                 child: Text.rich(TextSpan(children: [
@@ -466,7 +468,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                   text: value,
                   style: labels.labelLarge?.copyWith(
                       height: 1.45,
-                      color: NetPilotTheme.graphInk,
+                      color: colors.onSurface,
                       fontWeight:
                           prominent ? FontWeight.w800 : FontWeight.w600)),
             ]))),
@@ -476,9 +478,9 @@ class ScopedTargetResultPanel extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-            color: Colors.white,
+            color: colors.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: NetPilotTheme.hairline)),
+            border: Border.all(color: colors.outlineVariant)),
         child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 8,
@@ -490,13 +492,13 @@ class ScopedTargetResultPanel extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.schedule_rounded,
-                          size: 15, color: NetPilotTheme.graphMuted),
+                      Icon(Icons.schedule_rounded,
+                          size: 15, color: colors.onSurfaceVariant),
                       const SizedBox(width: 6),
                       Flexible(
                           child: Text(time(a.observedAtUnixMs.toInt()),
                               style: labels.labelMedium?.copyWith(
-                                  color: NetPilotTheme.graphMuted,
+                                  color: colors.onSurfaceVariant,
                                   fontWeight: FontWeight.w600))),
                     ]),
                     Container(
@@ -534,7 +536,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                         text('实际连接的观察出口链', 'Observed actual connection chain')),
               Container(
                 decoration: BoxDecoration(
-                    color: NetPilotTheme.graphDeep,
+                    color: colors.routeBackdrop,
                     borderRadius: BorderRadius.circular(10)),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -549,20 +551,18 @@ class ScopedTargetResultPanel extends StatelessWidget {
                           TextSpan(children: [
                             TextSpan(
                                 text: up,
-                                style: const TextStyle(
-                                    color: NetPilotTheme.healthy)),
+                                style: TextStyle(color: colors.routeDirect)),
                             const TextSpan(text: ' / '),
                             TextSpan(
                                 text: down,
-                                style: const TextStyle(
-                                    color: NetPilotTheme.navigation)),
+                                style: TextStyle(color: colors.routeProxy)),
                             TextSpan(
                                 text: ' B',
                                 semanticsLabel: text(' 字节', ' bytes')),
                           ]),
                           style: labels.titleSmall?.copyWith(
                               fontWeight: FontWeight.w800,
-                              color: NetPilotTheme.graphMuted)),
+                              color: colors.onSurfaceVariant)),
                     ]),
               ),
               detail(Icons.sort_rounded, text('排序依据', 'Rank basis'),
@@ -601,7 +601,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                   children: [
                     Text(text('上次读取时', 'At last read'),
                         style: labels.labelMedium
-                            ?.copyWith(color: NetPilotTheme.graphMuted)),
+                            ?.copyWith(color: colors.onSurfaceVariant)),
                     check(
                         'source',
                         text('来源', 'Source'),
@@ -664,6 +664,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
                           'Only retained connection observations; no transfer comparison yet.')),
                     ...transferFacts(),
                   ],
+                  if (RouteTimingComparison.fromValidated(
+                          entry, responseStartPriors)
+                      case final timing?)
+                    timing,
                   if (transfer != null) ...[
                     disclosure(
                         key: ValueKey('scoped-transfer-details:${entry.id}'),
@@ -717,7 +721,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
                                       [path(cohort.path)]),
                                 for (final p in continuation.pending) path(p),
                               ]),
-                    const Divider(height: 1, color: NetPilotTheme.hairline),
+                    Divider(height: 1, color: colors.outlineVariant),
                   ],
                   disclosure(
                       key: ValueKey('scoped-technical-details:${entry.id}'),

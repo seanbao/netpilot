@@ -4803,7 +4803,9 @@ def check_runtime_refresh_failure_owner_boundary(
         "_runtimeRefreshAction = RuntimeRefreshActionCoordinator(",
         "return _runtimeRefreshAction.refresh(",
         "currentOperation: () => _operation",
-        "applyOperation: (operation) => _commit(() => _operation = operation)",
+        "bool reportFailure = true",
+        "applyOperation: (operation) { "
+        "if (reportFailure) _commit(() => _operation = operation); }",
     ):
         if marker not in normalized_home:
             violations.append(
@@ -4962,16 +4964,40 @@ def check_notice_dismiss_result_owner_boundary(
         home_source,
         "set _operation(UiOperationState value)",
     )
+    writer = _dart_function_body(
+        home_source, "void _replaceOperation(UiOperationState value)"
+    )
     if (
         setter_body is None
-        or "_operationCoordinator.replaceState(value)"
-        not in re.sub(r"\s+", " ", setter_body)
+        or "_replaceOperation(value);" not in setter_body
+        or writer is None
+        or "_operationCoordinator.replaceState(value);" not in writer
     ):
         violations.append(
             Violation(
                 home_path,
                 "Home operation writes must pass through the single notice "
                 "owner replacement boundary",
+            )
+        )
+    dismiss_error = _dart_function_body(
+        home_source, "void dismissOperationError(UiMessage owner)"
+    )
+    if (
+        writer is None
+        or "dismissOperationError(error);" not in writer
+        or dismiss_error is None
+        or re.sub(r"\s+", "", dismiss_error) != (
+            "if(_disposed||!identical(_operation.error,owner))return;"
+            "_commit(()=>_replaceOperationPreservingRuntimeApplyOwner("
+            "_operation.clearMessages()));"
+        )
+    ):
+        violations.append(
+            Violation(
+                home_path,
+                "Home error dismissal must revalidate the exact error "
+                "and preserve the current runtime apply owner",
             )
         )
     if (
@@ -7061,7 +7087,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
         ),
         "internal/appservice/state_persistence.go": (
             "if s.coreState != nil {",
-            "return s.writeCoreStateLockedFrom(before, updates)",
+            "return s.writeCoreStateLockedFrom(before, updates...)",
             "func (s *stateStore) writeCoreStateLockedFrom(",
             "s.ensureProfileContentBlobsLocked()",
             "s.coreState.Commit(",
@@ -9231,6 +9257,23 @@ def check_runtime_apply_operation_owner_boundary(
             )
         )
 
+    # Only the setter and the three owner-aware helpers below may use
+    # the shared writer. Include controller parts to catch direct bypasses.
+    for path in home_path.parent.glob("home_controller*.dart"):
+        code = _mask_kotlin_non_code(path.read_text(encoding="utf-8"))
+        writes = re.findall(r"\b_operationCoordinator\s*\.\s*replaceState\b", code)
+        calls = re.findall(r"\b_replaceOperation\b", code)
+        # Count the writer declaration as well as the four validated calls.
+        expected = (1, 5) if path == home_path else (0, 0)
+        if (len(writes), len(calls)) != expected:
+            violations.append(
+                Violation(
+                    path,
+                    "Home operation writes must stay within the shared "
+                    "writer and runtime apply owner boundaries",
+                )
+            )
+
     setter = _dart_function_body(
         home_source,
         "set _operation(UiOperationState value)",
@@ -9249,7 +9292,7 @@ def check_runtime_apply_operation_owner_boundary(
             identity + 1,
         )
         replace = normalized.find(
-            "_operationCoordinator.replaceState(value)",
+            "_replaceOperation(value)",
             release + 1,
         )
         indexes = (identity, release, replace)
@@ -9285,7 +9328,7 @@ def check_runtime_apply_operation_owner_boundary(
     else:
         normalized_claim = re.sub(r"\s+", " ", claim)
         claim_replace = normalized_claim.find(
-            "_operationCoordinator.replaceState(value)"
+            "_replaceOperation(value)"
         )
         claim_owner = normalized_claim.find(
             "_runtimeApplyOperationOwner = _operation",
@@ -9304,7 +9347,7 @@ def check_runtime_apply_operation_owner_boundary(
             stale_release + 1,
         )
         owner_replace = normalized_replace.find(
-            "_operationCoordinator.replaceState(value)",
+            "_replaceOperation(value)",
             stale_return + 1,
         )
         owner_transfer = normalized_replace.find(
@@ -9316,7 +9359,7 @@ def check_runtime_apply_operation_owner_boundary(
             "final preserveOwner = _ownsRuntimeApplyOperation"
         )
         preserve_replace = normalized_preserve.find(
-            "_operationCoordinator.replaceState(value)",
+            "_replaceOperation(value)",
             preserve_capture + 1,
         )
         preserve_transfer = normalized_preserve.find(

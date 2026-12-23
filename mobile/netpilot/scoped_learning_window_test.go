@@ -154,3 +154,49 @@ func TestScopedWorkerDoesNotSpendSuccessorWakeOnRetainedBatch(t *testing.T) {
 		})
 	}
 }
+
+func TestScopedWriterParkOnceBeforeDrain(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		c, service, _, _, _, _ := scopedControllerFixture(t)
+		c.learner, c.service = &appservice.RuntimeEnhancementTargetLearner{}, service
+		clock := &renewalTestClock{now: time.Now(), changed: make(chan struct{}, 32)}
+		c.ports.now, c.ports.newTimer = clock.Now, clock.NewTimer
+		c.ports.coalesceWindow = scopedLearningWindow
+		start := clock.Now()
+		ready := make(chan struct{})
+		var checks, drains atomic.Int32
+		c.ports.writerRelease = func(s *appservice.Service) <-chan struct{} { checks.Add(1); return ready }
+		c.ports.drain = func(limit int) []appservice.RuntimeEnhancementTargetOutcomeWitness {
+			drains.Add(1)
+			clock.signal()
+			return nil
+		}
+		wake, done := make(chan struct{}), make(chan struct{})
+		go func() { defer close(done); c.runWorker(wake) }()
+		wake <- struct{}{}
+		awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(scopedLearningWindow)) })
+		clock.advance(scopedLearningWindow)
+		awaitRenewalTest(t, clock, func() bool { return clock.activeAt(start.Add(scopedLearningWindow + scopedWriterPark)) })
+		if !c.mu.TryLock() {
+			t.Fatal("parked under controller mutex")
+		}
+		c.mu.Unlock()
+		for range 4 {
+			wake <- struct{}{}
+		}
+		if checks.Load() != 1 || drains.Load() != 0 {
+			t.Fatal("sliding delay or early dequeue")
+		}
+		if release {
+			close(ready)
+		} else {
+			clock.advance(scopedWriterPark)
+		}
+		awaitRenewalTest(t, clock, func() bool { return drains.Load() > 0 })
+		close(wake)
+		<-done
+		if checks.Load() != 1 || drains.Load() != 1 || clock.activeCount() != 0 {
+			t.Fatal("repeated park", checks.Load(), drains.Load())
+		}
+	}
+}

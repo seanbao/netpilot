@@ -29,6 +29,7 @@ internal class AndroidMainActivityOwnedResources<MessengerRef>(
     private val activityDestroyed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private var diagnosticsScheduled = false
+    @Volatile private var visible = true
     private var controlV1Registration: AutoCloseable? = null
 
     fun configureControlV1(messenger: MessengerRef) {
@@ -42,10 +43,21 @@ internal class AndroidMainActivityOwnedResources<MessengerRef>(
         diagnosticsExecutor.execute {
             if (activityDestroyed.get()) return@execute
             val diagnostics = diagnosticsOwner.value
+            diagnostics.setVisible(visible)
             diagnostics.start()
             if (activityDestroyed.get()) {
                 diagnostics.stop()
             }
+        }
+    }
+
+    // Keep watchdog lifecycle work off the UI thread. A delayed callback
+    // observes the latest visibility, including a stop before initialization.
+    fun setVisible(value: Boolean) {
+        if (activityDestroyed.get() || visible == value) return
+        visible = value
+        if (diagnosticsScheduled) diagnosticsExecutor.execute {
+            if (!activityDestroyed.get()) diagnosticsOwner.value.setVisible(visible)
         }
     }
 
@@ -91,6 +103,8 @@ internal class AndroidMainActivityComposition private constructor(
     }
 
     fun onFlutterUiDisplayed() = resources.onFlutterUiDisplayed()
+
+    fun setVisible(visible: Boolean) = resources.setVisible(visible)
 
     fun recordMotionAction(action: Int) {
         resources.recordMotionAction(action)

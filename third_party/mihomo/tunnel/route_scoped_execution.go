@@ -1096,7 +1096,10 @@ type routeScopedProxy struct {
 type routeScopedProxySetupReceipt struct{ receipt C.ScopedProxySetupReceipt }
 
 func (p *routeScopedProxy) ObserveScopedProxySetup(ctx context.Context, m *C.Metadata, conn net.Conn, observed C.ScopedProxySetupReceipt) {
-	if ctx == nil || ctx.Value(scopedTLSAttemptKey{}) != nil {
+	if ctx == nil {
+		return
+	}
+	if a, _ := ctx.Value(scopedTLSAttemptKey{}).(*scopedTLSAttempt); a != nil && (!a.connectOnly || a.actor != p || a.metadata != m) {
 		return
 	}
 	receipt := observed
@@ -1114,7 +1117,10 @@ func (p *routeScopedProxy) ObserveScopedProxySetup(ctx context.Context, m *C.Met
 }
 
 func (p *routeScopedProxy) ObserveScopedDirectConnect(ctx context.Context, m *C.Metadata, conn net.Conn, receipt *dialer.TCPConnectReceipt) {
-	if ctx == nil || ctx.Value(scopedTLSAttemptKey{}) != nil {
+	if ctx == nil {
+		return
+	}
+	if a, _ := ctx.Value(scopedTLSAttemptKey{}).(*scopedTLSAttempt); a != nil && (!a.connectOnly || a.actor != p || a.metadata != m) {
 		return
 	}
 	if p == nil || receipt == nil || !receipt.Matches(conn) || !p.leafInvoked.Load() || p.network != C.TCP ||

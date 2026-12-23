@@ -24,11 +24,32 @@ type selectionReviewTotals struct {
 	siblingDeferred                             atomic.Int64
 	tcpHelloOverlapWrites, tcpHelloOverlapBytes atomic.Int64
 	tcpInteractionHistory                       atomic.Int64
+	tcpPlainDialDirectWon, tcpPlainDialProxyWon atomic.Int64
 	// Mutually exclusive subsets of unsupported. Neither an unknown type
 	// nor a malformed message is classified as an encrypted ClientHello.
-	tcpHelloPrivate                         atomic.Int64
-	tcpHelloEarlyData                       atomic.Int64
-	tcpHelloOversize                        atomic.Int64
+	tcpHelloRecord          atomic.Int64
+	tcpHelloVersion         atomic.Int64
+	tcpHelloFragment        atomic.Int64
+	tcpHelloStructure       atomic.Int64
+	tcpHelloExtension       atomic.Int64
+	tcpHelloExtensionFormat atomic.Int64
+	tcpHelloConflict        atomic.Int64
+	tcpHelloKeyShare        atomic.Int64
+	tcpHelloSuite           atomic.Int64
+	tcpHelloPrivate         atomic.Int64
+	tcpHelloEarlyData       atomic.Int64
+	tcpHelloOversize        atomic.Int64
+	// The first five counters refine Version and Extension. The final
+	// four are potentially overlapping subsets of Ready.
+	tcpHelloRecordVersion                   atomic.Int64
+	tcpHelloLegacyVersion                   atomic.Int64
+	tcpHelloOfferedVersion                  atomic.Int64
+	tcpHelloExtensionLow                    atomic.Int64
+	tcpHelloExtensionHigh                   atomic.Int64
+	tcpHelloReadyMultiRecord                atomic.Int64
+	tcpHelloReadyFragmentLimit              atomic.Int64
+	tcpHelloReadyStatusList                 atomic.Int64
+	tcpHelloReadyExtended                   atomic.Int64
 	tcpPostHelloPending                     atomic.Int64
 	tcpRelayFatalAlert                      atomic.Int64
 	tcpPostHelloWait, tcpPostHelloPreferred atomic.Int64
@@ -76,14 +97,83 @@ type helloAttemptTotals struct {
 
 var reviews selectionReviewTotals
 
-func (r *selectionReviewTotals) declinedClientHello(extension uint16) {
+// Exactly one terminal category accompanies each unsupported hello.
+// Only a bounded integer count crosses the diagnostics boundary.
+type tlsHelloRejection uint8
+
+const (
+	rejectHelloStructure tlsHelloRejection = iota
+	rejectHelloPrivate
+	rejectHelloEarlyData
+	rejectHelloOversize
+	rejectHelloRecord
+	rejectHelloRecordVersion
+	rejectHelloLegacyVersion
+	rejectHelloOfferedVersion
+	rejectHelloFragment
+	rejectHelloExtensionLow
+	rejectHelloExtensionHigh
+	rejectHelloExtensionFormat
+	rejectHelloConflict
+	rejectHelloKeyShare
+	rejectHelloSuite
+)
+
+func (r *selectionReviewTotals) declinedClientHello(reason tlsHelloRejection) {
 	r.tcpHelloUnsupported.Add(1)
-	switch extension {
-	case 0xfe0d, 0xfd00:
+	switch reason {
+	case rejectHelloPrivate:
 		r.tcpHelloPrivate.Add(1)
-	case 0x002a:
+	case rejectHelloEarlyData:
 		r.tcpHelloEarlyData.Add(1)
+	case rejectHelloOversize:
+		r.tcpHelloOversize.Add(1)
+	case rejectHelloRecord:
+		r.tcpHelloRecord.Add(1)
+	case rejectHelloRecordVersion:
+		r.tcpHelloVersion.Add(1)
+		r.tcpHelloRecordVersion.Add(1)
+	case rejectHelloLegacyVersion:
+		r.tcpHelloVersion.Add(1)
+		r.tcpHelloLegacyVersion.Add(1)
+	case rejectHelloOfferedVersion:
+		r.tcpHelloVersion.Add(1)
+		r.tcpHelloOfferedVersion.Add(1)
+	case rejectHelloFragment:
+		r.tcpHelloFragment.Add(1)
+	case rejectHelloExtensionLow:
+		r.tcpHelloExtension.Add(1)
+		r.tcpHelloExtensionLow.Add(1)
+	case rejectHelloExtensionHigh:
+		r.tcpHelloExtension.Add(1)
+		r.tcpHelloExtensionHigh.Add(1)
+	case rejectHelloExtensionFormat:
+		r.tcpHelloExtensionFormat.Add(1)
+	case rejectHelloConflict:
+		r.tcpHelloConflict.Add(1)
+	case rejectHelloKeyShare:
+		r.tcpHelloKeyShare.Add(1)
+	case rejectHelloSuite:
+		r.tcpHelloSuite.Add(1)
+	default:
+		r.tcpHelloStructure.Add(1)
 	}
+}
+
+func (r *selectionReviewTotals) acceptedClientHello(o *tlsHelloOffer, multiple bool) {
+	if o.extendedSuites {
+		r.tcpHelloReadyExtended.Add(1)
+	}
+	if multiple {
+		r.tcpHelloReadyMultiRecord.Add(1)
+	}
+	if o.fragmentLimit != 0 {
+		r.tcpHelloReadyFragmentLimit.Add(1)
+	}
+	if o.extensions[17] {
+		r.tcpHelloReadyStatusList.Add(1)
+	}
+	r.tcpHelloReady.Add(1)
 }
 
 func countSelectionReview(m *C.Metadata, network C.NetWork, selectedDirect bool) {
@@ -101,6 +191,13 @@ func countSelectionReview(m *C.Metadata, network C.NetWork, selectedDirect bool)
 			}
 		}
 	case C.TCP:
+		if m.RouteSelectionDetail == "tcp_connect_race" {
+			if selectedDirect {
+				reviews.tcpPlainDialDirectWon.Add(1)
+			} else {
+				reviews.tcpPlainDialProxyWon.Add(1)
+			}
+		}
 		switch {
 		case m.RouteDirectRaced && selectedDirect:
 			reviews.tcpDirectWonRace.Add(1)
@@ -158,9 +255,29 @@ func AppendSelectionReviewCounts(dst map[string]int64) {
 	dst["tcpHelloUnsupported"] = reviews.tcpHelloUnsupported.Load()
 	dst["tcpHelloTrailing"] = reviews.tcpHelloTrailing.Load()
 	dst["tcpHelloReady"] = reviews.tcpHelloReady.Load()
+	dst["tcpHelloRecord"] = reviews.tcpHelloRecord.Load()
+	dst["tcpHelloVersion"] = reviews.tcpHelloVersion.Load()
+	dst["tcpHelloFragment"] = reviews.tcpHelloFragment.Load()
+	dst["tcpHelloStructure"] = reviews.tcpHelloStructure.Load()
+	dst["tcpHelloExtension"] = reviews.tcpHelloExtension.Load()
+	dst["tcpHelloExtensionFormat"] = reviews.tcpHelloExtensionFormat.Load()
+	dst["tcpHelloConflict"] = reviews.tcpHelloConflict.Load()
+	dst["tcpHelloKeyShare"] = reviews.tcpHelloKeyShare.Load()
+	dst["tcpHelloSuite"] = reviews.tcpHelloSuite.Load()
+	dst["tcpHelloRecordVersion"] = reviews.tcpHelloRecordVersion.Load()
+	dst["tcpHelloLegacyVersion"] = reviews.tcpHelloLegacyVersion.Load()
+	dst["tcpHelloOfferedVersion"] = reviews.tcpHelloOfferedVersion.Load()
+	dst["tcpHelloExtensionLow"] = reviews.tcpHelloExtensionLow.Load()
+	dst["tcpHelloExtensionHigh"] = reviews.tcpHelloExtensionHigh.Load()
+	dst["tcpHelloReadyMultiRecord"] = reviews.tcpHelloReadyMultiRecord.Load()
+	dst["tcpHelloReadyFragmentLimit"] = reviews.tcpHelloReadyFragmentLimit.Load()
+	dst["tcpHelloReadyStatusList"] = reviews.tcpHelloReadyStatusList.Load()
+	dst["tcpHelloReadyExtended"] = reviews.tcpHelloReadyExtended.Load()
 	dst["tcpHelloPrivate"] = reviews.tcpHelloPrivate.Load()
 	dst["tcpHelloEarlyData"] = reviews.tcpHelloEarlyData.Load()
 	dst["tcpHelloOversize"] = reviews.tcpHelloOversize.Load()
+	direct, proxy := reviews.tcpPlainDialDirectWon.Load(), reviews.tcpPlainDialProxyWon.Load()
+	dst["tcpPlainDialDirectWon"], dst["tcpPlainDialProxyWon"], dst["tcpPlainDialRaced"] = direct, proxy, direct+proxy
 	dst["tcpPostHelloPending"] = reviews.tcpPostHelloPending.Load()
 	dst["tcpRelayFatalAlert"] = reviews.tcpRelayFatalAlert.Load()
 	dst["tcpPostHelloWait"] = reviews.tcpPostHelloWait.Load()

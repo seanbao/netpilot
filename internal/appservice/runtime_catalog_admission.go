@@ -42,6 +42,7 @@ func (s *Service) ReadRuntimeCatalogSnapshotReference(ctx context.Context, req R
 	}
 	store := s.stateStore()
 	store.mu.Lock()
+	store.mu.label(writerCatalog)
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
 		return zero, nil, err
@@ -86,6 +87,7 @@ func (r *RuntimeCatalogSnapshotReference) Validate(ctx context.Context, version 
 	}
 	store := r.store
 	store.mu.Lock()
+	store.mu.label(writerCatalog)
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
 		return err
@@ -131,6 +133,7 @@ func (s *Service) AdmitRuntimeRouteCatalog(ctx context.Context, req RuntimeCatal
 	}
 	store := s.stateStore()
 	store.mu.Lock()
+	store.mu.label(writerCatalog)
 	defer store.mu.Unlock()
 	if req.ExpectedStateVersion != store.versionLocked() {
 		return RuntimeCatalogAdmissionResult{}, withEnhancementGrantReadRejection(ErrRuntimeCatalogFence, "catalog_admission.state_version")
@@ -313,6 +316,7 @@ func runtimeCatalogCurrentLocked(ctx context.Context, store *stateStore, config 
 func (s *Service) ApplyRuntimeSelectorChange(change func() (RuntimeCatalogPublication, RuntimeCatalogPublication, error)) error {
 	store := s.stateStore()
 	store.mu.Lock()
+	store.mu.label(writerCatalog)
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
 		return err

@@ -14,15 +14,17 @@ import (
 // route, payload, target name, learned score, lease or socket. A hash collision
 // only misses an optimization: key, query and captured chains must still match.
 type tcpOpeningBatch struct {
-	hash      uint64
-	first     int
-	start     int64
-	used      atomic.Uint32
-	plain     atomic.Bool
-	peer      atomic.Uint32 // independent pending ticket slot + 1, never a flow
-	spent     bool          // immutable debit, installed by replacing the slot
-	signalled atomic.Bool
-	followers chan struct{}
+	hash         uint64
+	first        int
+	start        int64
+	used         atomic.Uint32
+	plain        atomic.Bool
+	plainClaimed atomic.Bool
+	comparing    atomic.Bool
+	peer         atomic.Uint32 // independent pending ticket slot + 1, never a flow
+	spent        bool          // immutable debit, installed by replacing the slot
+	signalled    atomic.Bool
+	followers    chan struct{}
 }
 
 var openingSeed = maphash.MakeSeed()
@@ -131,18 +133,19 @@ func (t *runtimeScopedSelectionTicket) openingUnanswered(prior *runtimeScopedSel
 	}
 	if prior == nil || prior.ticket == nil || !e.nativeAuthenticated || e.history != nil || e.shortBudget != nil || e.shortOffer != nil ||
 		e.bulkActivity != nil || e.transfer != nil || e.trial != nil || e.lastTLSHelloRace != nil ||
-		len(e.adoptions) > 2 || len(e.snapshot.Records) > 2 ||
+		len(e.snapshot.Records) > 2 ||
 		len(e.responseStarts) != 0 || !scopedComparisonWriteCurrent(e) || scopedTransferChainWithdrawn(e) {
 		return nil, false
 	}
 	h := e.quiet
-	if h != nil {
-		if !h.followsFetch(prior.actual, prior.ticket.issued) || h.attempt == prior.attempt ||
-			h.until <= through || prior.until <= through ||
-			!sameScopedSelectionChainMetadata(h.chain.metadata, prior.capture.metadata) || !scopedNativeChainCaptureCurrent(h.chain) ||
-			!prior.waitingForFirstResponse(true) {
-			return nil, false
-		}
+	if h == nil {
+		return nil, t.openingDials(prior, &e)
+	}
+	if len(e.adoptions) > 2 || !h.followsFetch(prior.actual, prior.ticket.issued) || h.attempt == prior.attempt ||
+		h.until <= through || prior.until <= through ||
+		!sameScopedSelectionChainMetadata(h.chain.metadata, prior.capture.metadata) || !scopedNativeChainCaptureCurrent(h.chain) ||
+		!prior.waitingForFirstResponse(true) {
+		return nil, false
 	}
 	// Match both halves of the in-process evidence. The stream cursor
 	// uses a suffixed attempt ID, but its request ID is the socket ID.
@@ -154,13 +157,13 @@ func (t *runtimeScopedSelectionTicket) openingUnanswered(prior *runtimeScopedSel
 		switch {
 		case !opened && a.Stage == "adapter_return" && a.AttemptID == prior.attempt && a.UploadBytes == 0:
 			opened = true
-		case h != nil && !closed && a.Stage == "transport_closed" && a.AttemptID == h.attempt && a.ObservedAtUnixMS == h.closed && a.UploadBytes > 0 && a.UploadBytes <= 4096:
+		case !closed && a.Stage == "transport_closed" && a.AttemptID == h.attempt && a.ObservedAtUnixMS == h.closed && a.UploadBytes > 0 && a.UploadBytes <= 4096:
 			closed = true
 		default:
 			return nil, false
 		}
 	}
-	if closed != (h != nil) || !closed && (!opened || len(e.snapshot.Records) != 1) {
+	if !closed {
 		return nil, false
 	}
 	var dial, closedDial, wait bool
@@ -176,16 +179,77 @@ func (t *runtimeScopedSelectionTicket) openingUnanswered(prior *runtimeScopedSel
 			switch {
 			case opened && !dial && r.Key.Level == routing.TargetEvidenceDial && event.AttemptID == prior.attempt && event.RequestID == prior.attempt:
 				dial = true
-			case closed && !closedDial && r.Key.Level == routing.TargetEvidenceDial && event.AttemptID == h.attempt && event.RequestID == h.attempt:
+			case !closedDial && r.Key.Level == routing.TargetEvidenceDial && event.AttemptID == h.attempt && event.RequestID == h.attempt:
 				closedDial = true
-			case closed && r.Key.Level == routing.TargetEvidenceBidirectional && event.RequestID == h.attempt && event.ObservedAtUnixMS <= h.closed:
+			case r.Key.Level == routing.TargetEvidenceBidirectional && event.RequestID == h.attempt && event.ObservedAtUnixMS <= h.closed:
 				wait = wait || event.ObservedAtUnixMS == h.closed
 			default:
 				return nil, false
 			}
 		}
 	}
-	return h, opened == dial && closed == wait
+	return h, opened == dial && wait
+}
+
+// An original may have returned one or more tunnels while the first
+// fetch is still waiting. A DIRECT socket can also report its target TCP
+// connect time. Neither is a reply. Match the complete set of passive dial
+// observations to this batch's original adoptions. No other path, attempt,
+// error, application progress or earlier visit may authorize a shortcut.
+func (t *runtimeScopedSelectionTicket) openingDials(prior *runtimeScopedSelectionPrior, e *runtimeEnhancementTargetLearningEntry) bool {
+	if len(e.adoptions) == 0 || len(e.adoptions) > 16 || len(e.snapshot.Records) != 1 || t.issued < prior.ticket.issued ||
+		len(e.adoptions) > 1 && t.issued-prior.ticket.issued >= observationFreshnessMS {
+		return false
+	}
+	record := &e.snapshot.Records[0]
+	if record.Key.Target != t.key.Target || record.Key.Path != prior.plan.Primary || record.Key.VerificationID != "" ||
+		record.Key.Level != routing.TargetEvidenceDial || len(record.Events) < len(e.adoptions) || len(record.Events) > 2*len(e.adoptions) {
+		return false
+	}
+	var dials, connects uint16
+	var original bool
+	for i := range e.adoptions {
+		a := &e.adoptions[i]
+		if a.AttemptID == "" || a.Stage != "adapter_return" || a.CandidateIdentity != prior.actual ||
+			a.UploadBytes != 0 || a.DownloadBytes != 0 || !slices.Equal(a.AdapterChain, prior.capture.metadata.AdapterChain) ||
+			a.Selection.SelectedCandidateIdentity != prior.actual || a.Selection.ActualAttemptLane != "rank_selected" ||
+			a.Selection.ComparisonIdentitySHA256 != "" || a.Selection.TrialIdentitySHA256 != "" {
+			return false
+		}
+		if a.Selection.RankBasis != string(routing.RoutePlanReasonOriginalPreferred) &&
+			(t.facts.Query.OriginalAdapter != "DIRECT" || a.AttemptID == prior.attempt || !ordinaryDialRank(routing.RoutePlanReasonCode(a.Selection.RankBasis))) {
+			return false
+		}
+		original = original || a.AttemptID == prior.attempt
+	}
+	if !original {
+		return false
+	}
+	for j := range record.Events {
+		r := &record.Events[j]
+		if r.Key != record.Key || r.Source != routing.TargetEvidencePassive || r.StartedAtUnixMS < prior.ticket.issued ||
+			r.ObservedAtUnixMS < r.StartedAtUnixMS || r.ObservedAtUnixMS > t.issued || r.ValidUntilUnixMS <= t.issued {
+			return false
+		}
+		i := slices.IndexFunc(e.adoptions, func(a RuntimeEnhancementTargetTransferAdoption) bool { return a.AttemptID == r.AttemptID })
+		if i < 0 {
+			return false
+		}
+		bit := uint16(1) << i
+		switch {
+		case r.RequestID == r.AttemptID && r.Outcome == routing.TargetEvidenceUnknown && r.ObservedAtUnixMS == e.adoptions[i].ObservedAtUnixMS && dials&bit == 0:
+			dials |= bit
+		case t.facts.Query.OriginalAdapter == "DIRECT" && r.RequestID == r.AttemptID+":target_tcp_connected" && r.Outcome == routing.TargetEvidenceSuccess && connects&bit == 0:
+			connects |= bit
+		default:
+			return false
+		}
+	}
+	return dials == uint16(1<<len(e.adoptions)-1)
+}
+
+func ordinaryDialRank(reason routing.RoutePlanReasonCode) bool {
+	return reason == routing.RoutePlanReasonWeightedScore || reason == routing.RoutePlanReasonPreviousHysteresis || reason == routing.RoutePlanReasonPreferenceTieBreak
 }
 
 func (t *runtimeScopedSelectionTicket) sameOpeningWait(prior *runtimeScopedSelectionPrior, through int64, expected *scopedQuietHistory) bool {
@@ -356,12 +420,18 @@ func (t *runtimeScopedSelectionTicket) rankOpening(ctx context.Context, ranker *
 	// measurement, never as a carrier for another request. Other traffic
 	// gets the regular short reservation and normal cold-start offset.
 	var adopted *runtimeScopedSelectionPrior
-	if b != nil && b.hash == hash && now-b.start >= observationFreshnessMS && now-b.start < liveFetchWindowMS {
+	connected := in.ColdOriginalIdentity == ""
+	if b != nil && b.hash == hash && now-b.start < liveFetchWindowMS && (connected || now-b.start >= observationFreshnessMS) {
 		adopted = t.waitingOpening(b, now)
+	}
+	// A live connect measurement can join the original blocked read,
+	// but never create a cold reservation or change the normal ranking.
+	if connected && adopted == nil {
+		return ranker.Rank(in)
 	}
 	in.FastOpening = adopted == nil && b.reusable(now)
 	r, err := ranker.Rank(in)
-	if err != nil || r.Plan.ReasonCode != routing.RoutePlanReasonOriginalPreferred ||
+	if err != nil || (r.Plan.ReasonCode != routing.RoutePlanReasonOriginalPreferred && (!connected || !ordinaryDialRank(r.Plan.ReasonCode))) ||
 		r.Plan.Secondary == nil || len(r.OrderedCandidateIdentities) < 2 || r.OrderedCandidateIdentities[0] != q.OriginalCandidateIdentity ||
 		r.StrongL1(now) {
 		return r, err
@@ -508,7 +578,13 @@ func (t *runtimeScopedSelectionTicket) rankOpening(ctx context.Context, ranker *
 }
 
 func (t *runtimeScopedSelectionTicket) claimOpening(slot *atomic.Pointer[tcpOpeningBatch], b *tcpOpeningBatch, waited *scopedQuietHistory, alternate string, now int64) bool {
-	consume := func() bool { return slot.CompareAndSwap(b, &tcpOpeningBatch{hash: b.hash, start: now, spent: true}) }
+	consume := func() bool {
+		if !b.comparing.CompareAndSwap(false, true) {
+			return false
+		}
+		defer b.comparing.Store(false)
+		return slot.CompareAndSwap(b, &tcpOpeningBatch{hash: b.hash, start: now, spent: true})
+	}
 	if waited != nil || now-b.start >= 3*promptExchangeMS {
 		return consume()
 	}

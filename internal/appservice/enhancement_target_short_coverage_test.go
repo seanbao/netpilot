@@ -507,3 +507,75 @@ func TestShortCoverageModerateJitterHasABoundedPause(t *testing.T) {
 		t.Error("compared incompatible phases")
 	}
 }
+
+// A second unknown proxy can be subject to a long shared cooldown. A
+// completed fast trial needs one more independent source receipt first.
+func TestShortCoverageKeepsRoomForPaidConfirmation(t *testing.T) {
+	for _, mode := range []string{"lead", "reversal", "near tie", "slow trial", "unpaid", "no receipt", "overlap", "open", "stale", "body", "mixed chain", "lost permission"} {
+		t.Run(mode, func(t *testing.T) {
+			_, e, f, x := directShortFixture(t)
+			b, now := &f.lease.private.binding, x.ObservedAtUnixMS
+			unseen := e.candidates[1]
+			unseen.Identity = b.Roots[1].RuntimeIdentity + "/rn1:" + strings.Repeat("c", 32)
+			e.candidates = append(e.candidates, unseen)
+			x.Query.Candidates = e.candidates
+			ref := shortChangeSamples(t, x.Query.OriginalCandidateIdentity, now-1600, 240, 242, 241)
+			peer := shortChangeSamples(t, e.candidates[1].Identity, now-1300, 24)[0]
+			peer.explored = true
+			for _, row := range []*runtimeScopedResponseStart{&ref[0], &ref[1], &ref[2], &peer} {
+				row.interactionEnd = row.ObservedAtUnixMS
+				row.interactionOriginal = x.Query.OriginalCandidateIdentity
+				row.interactionFamily = x.Query.SpeedDestination.Family
+			}
+			p := shortCoverage{binding: b, query: x.Query, now: now, matchedFallback: true, backupGroup: true,
+				early: true, responses: ref[:2], primary: ref[1], budget: &runtimeShortExplorationBudget{Reserved: []uint16{0, 1, 0}}}
+			want := 2
+			switch mode {
+			case "lead", "reversal":
+				want = -1
+			case "near tie":
+				peer.interactionEnd = peer.StartedAtUnixMS + 180
+			case "slow trial":
+				peer.interactionEnd = peer.StartedAtUnixMS + 300
+			case "unpaid":
+				peer.explored = false
+			case "no receipt":
+				p.budget.Reserved[1] = 0
+			case "overlap":
+				peer.StartedAtUnixMS = ref[0].interactionEnd - 1
+			case "open":
+				peer.interactionEnd = 0
+			case "stale":
+				peer.ValidUntilUnixMS = now
+			case "body":
+				peer.PayloadMS = 88
+			case "mixed chain":
+				peer.interactionOriginal = "other"
+			case "lost permission":
+				b.Permissions.DirectToProxy = new(bool)
+				want = -1
+			}
+			e.responseStarts = []runtimeScopedResponseStart{ref[0], peer, ref[1]}
+			if got := e.nextShortSample(p).index; got != want {
+				t.Fatalf("second original chose %d, want %d", got, want)
+			}
+			if want != -1 || mode == "lost permission" {
+				return
+			}
+			if mode == "reversal" {
+				ref[2].ElapsedMS = 52
+				ref[2].ObservedAtUnixMS = ref[2].StartedAtUnixMS + 52
+				ref[2].interactionEnd = ref[2].ObservedAtUnixMS
+			}
+			p.early, p.responses, p.primary = false, ref, ref[2]
+			e.responseStarts = append(e.responseStarts, ref[2])
+			want = 1
+			if mode == "reversal" {
+				want = 2
+			}
+			if got := e.nextShortSample(p).index; got != want {
+				t.Fatalf("third original chose %d, want %d", got, want)
+			}
+		})
+	}
+}

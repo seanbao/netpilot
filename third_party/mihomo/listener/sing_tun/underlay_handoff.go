@@ -22,6 +22,8 @@ var errUnderlayChanged = errors.New("physical route unavailable during handoff")
 type UnderlayHandoff struct {
 	gate       *StartupDispatchGate
 	wake       chan struct{}
+	physical   chan struct{}
+	dns        *dnsGeneration
 	ready      bool // Published by closing wake.
 	refreshing atomic.Bool
 	inherited  bool
@@ -39,16 +41,20 @@ func (l *Listener) PauseForUnderlay() *UnderlayHandoff {
 		return nil
 	}
 	g := l.startupGate
-	h := &UnderlayHandoff{gate: g, wake: make(chan struct{})}
+	h := &UnderlayHandoff{gate: g, wake: make(chan struct{}), physical: make(chan struct{}), dns: newDNSGeneration()}
 	for {
 		prev := g.handoff.Load()
 		if prev != nil && !prev.refreshing.Load() {
+			h.dns.cancel()
 			return nil
 		}
 		// A second physical change can overtake the asynchronous routing
 		// publication. Replace it without opening dispatch between changes.
 		h.inherited = prev != nil
 		if g.handoff.CompareAndSwap(prev, h) {
+			if old := g.dns.Swap(h.dns); old != nil {
+				old.cancel()
+			}
 			if prev != nil {
 				close(prev.wake) // CAS owns the old wake. ready remains false.
 			}
@@ -57,14 +63,16 @@ func (l *Listener) PauseForUnderlay() *UnderlayHandoff {
 	}
 	if g.state.Load() != dispatchReleased {
 		h.Finish(false)
+		h.dns.cancel()
 		return nil
 	}
 	handoffCounters.begun.Add(1)
 	return h
 }
 
-func (h *UnderlayHandoff) Finish(ready bool) {
-	h.finish(ready)
+// Finish returns false for a stale or already released handoff.
+func (h *UnderlayHandoff) Finish(ready bool) bool {
+	return h.finish(ready)
 }
 
 func (h *UnderlayHandoff) finish(ready bool) bool {
@@ -89,6 +97,9 @@ func (h *UnderlayHandoff) RouteCommitted(expectRefresh bool) {
 		return
 	}
 	if h.refreshing.CompareAndSwap(false, true) {
+		// Android has committed the exact physical binding and DNS policy.
+		// Only business connections need the optional scoped-plan refresh.
+		close(h.physical)
 		handoffCounters.refresh.Add(1)
 		time.AfterFunc(450*time.Millisecond, func() {
 			if h.finish(true) {
@@ -122,7 +133,11 @@ func (g *StartupDispatchGate) waitForUnderlay(ctx context.Context) error {
 	if g == nil {
 		return nil
 	}
-	h := g.handoff.Load()
+	return g.waitForPublication(ctx, g.handoff.Load(), nil)
+}
+
+// A nil physical signal keeps application traffic on the full publication path.
+func (g *StartupDispatchGate) waitForPublication(ctx context.Context, h *UnderlayHandoff, physical <-chan struct{}) error {
 	if h == nil {
 		return nil
 	}
@@ -135,6 +150,8 @@ func (g *StartupDispatchGate) waitForUnderlay(ctx context.Context) error {
 	handoffCounters.held.Add(1)
 	timer := time.NewTimer(handoffWindow)
 	defer timer.Stop()
+	var expected *UnderlayHandoff
+	ready := true
 	select {
 	case <-ctx.Done():
 		handoffCounters.cancelled.Add(1)
@@ -142,18 +159,22 @@ func (g *StartupDispatchGate) waitForUnderlay(ctx context.Context) error {
 	case <-timer.C:
 		handoffCounters.expired.Add(1)
 		return errUnderlayChanged
+	case <-physical:
+		// The optional policy may be published while this waiter wakes.
+		expected = h
 	case <-h.wake:
-		if ctx.Err() != nil {
-			handoffCounters.cancelled.Add(1)
-			return ctx.Err()
-		}
-		if !h.ready || g.state.Load() != dispatchReleased || g.handoff.Load() != nil {
-			handoffCounters.cancelled.Add(1)
-			return errUnderlayChanged
-		}
-		handoffCounters.resumed.Add(1)
-		return nil
+		ready = h.ready
 	}
+	if err := ctx.Err(); err != nil {
+		handoffCounters.cancelled.Add(1)
+		return err
+	}
+	if next := g.handoff.Load(); !ready || g.state.Load() != dispatchReleased || next != nil && next != expected {
+		handoffCounters.cancelled.Add(1)
+		return errUnderlayChanged
+	}
+	handoffCounters.resumed.Add(1)
+	return nil
 }
 
 func AppendUnderlayCounts(stats map[string]int64) {
@@ -166,4 +187,16 @@ func AppendUnderlayCounts(stats map[string]int64) {
 	stats["underlayExpired"] = handoffCounters.expired.Load()
 	stats["underlayFull"] = handoffCounters.full.Load()
 	stats["underlayCancelled"] = handoffCounters.cancelled.Load()
+}
+
+// PendingHandoff distinguishes a missing physical commit from the bounded
+// policy refresh. This observation can never release or prolong a pause.
+func (l *Listener) PendingHandoff() (physical, policy bool) {
+	if l != nil && l.startupGate != nil {
+		if h := l.startupGate.handoff.Load(); h != nil {
+			waiting := h.refreshing.Load()
+			return !waiting, waiting
+		}
+	}
+	return false, false
 }

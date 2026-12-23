@@ -1681,6 +1681,7 @@ enum RuntimeSelectionDetail {
   batchWait('batch_wait'),
   costGuard('cost_guard'),
   shortPair('short_pair'),
+  tcpConnectRace('tcp_connect_race'),
   interactive('interactive'),
   segments('segments'),
   historyPaused('history_paused'),
@@ -1712,7 +1713,8 @@ enum RuntimeSelectionDetail {
         tcp && basis == RuntimeSelectionBasis.exploration,
       history ||
       recent ||
-      shortPair =>
+      shortPair ||
+      tcpConnectRace =>
         tcp && basis == RuntimeSelectionBasis.ranked,
       batchWait || costGuard => tcp && normal,
       interactive || segments => tcp &&
@@ -1814,7 +1816,10 @@ final class RuntimeRouteReview {
         ? RuntimeSelectionDetail.values
             .where((v) =>
                 v.wire == selectionDetail &&
-                v.matches(network.toLowerCase(), label))
+                v.matches(network.toLowerCase(), label) &&
+                (v != RuntimeSelectionDetail.tcpConnectRace ||
+                    directCandidate &&
+                        tlsRaceSkip == RuntimeTlsRaceSkip.nonTls.wire))
             .firstOrNull
         : null;
     return RuntimeRouteReview._(

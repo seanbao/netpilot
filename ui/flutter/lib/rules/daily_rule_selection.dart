@@ -941,8 +941,8 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                 changes.addsDirectDefault &&
                     draft.racingDefault == widget.fallback.bindingOrdinal)
               Text(
-                  msg('其余流量最多可用两条线路竞速 TLS 握手。',
-                      'Remaining traffic may race TLS handshakes on up to two paths.'),
+                  msg('其余流量可竞速 TLS 握手，支持时也可并行建连。',
+                      'Remaining traffic can race TLS handshakes or TCP setup where supported.'),
                   key: const Key('daily-direct-race-disclosure'),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: NetPilotTheme.selectedRoute)),
@@ -954,8 +954,8 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             if (changes.additions
                 .any((n) => widget.catalog.failoverGroup(rows[n]!) != null))
               Text(
-                  msg('允许组内换线、代理转直连和 TLS 握手竞速。',
-                      'Allow group switching, direct access and TLS racing.'),
+                  msg('允许组内换线、改走直连和并发尝试。',
+                      'Allow group switching, direct access and parallel attempts.'),
                   key: const Key('daily-failover-disclosure'),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: NetPilotTheme.selectedRoute)),

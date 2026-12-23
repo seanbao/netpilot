@@ -19,7 +19,7 @@ import app.netpilot.contract.v1.TunnelArtifactTunExecutionCapability
 internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
     const val CAPABILITY_ID = "netpilot.android.mihomo"
     const val CAPABILITY_ID_NO_REDIR = "$CAPABILITY_ID.no-redir"
-    const val REVISION = 8
+    const val REVISION = 9
 
     val capability: TunnelArtifactHostExecutionCapability =
         TunnelArtifactHostExecutionCapability.newBuilder()
@@ -36,8 +36,11 @@ internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
                     .setDnsCaptureMode(
                         TunnelArtifactDNSCaptureMode.TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
                     )
+                    // Both virtual next hops terminate at the same DNS relay.
+                    // Announce it once so a pending system lookup cannot spend
+                    // a second retry interval on another address of that relay.
+                    // The relay accepts both A and AAAA over this local link.
                     .addDnsAddresses("172.19.0.2")
-                    .addDnsAddresses("fdfe:dcba:9876::2")
                     .setAutoRoute(true)
                     .setStrictRoute(true),
             )

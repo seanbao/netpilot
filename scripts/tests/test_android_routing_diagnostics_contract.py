@@ -18,8 +18,9 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         native = (ROOT / "mobile/mihomo/route_observation_counts.go").read_text()
         review = (ROOT / "third_party/mihomo/tunnel/route_selection_counts.go").read_text()
         underlay = (ROOT / "third_party/mihomo/listener/sing_tun/underlay_handoff.go").read_text()
+        relay = (ROOT / "third_party/mihomo/listener/sing_tun/dns.go").read_text()
         monitor = (ROOT / "third_party/mihomo/tunnel/statistic/connection_monitor.go").read_text()
-        keys = re.findall(r'(?:dst|stats)\["([a-zA-Z]+)"\] = .*?\.Load\(\)', learning + native + review + underlay + monitor)
+        keys = re.findall(r'(?:dst|stats)\["([a-zA-Z]+)"\] = .*?\.Load\(\)', learning + native + review + underlay + relay + monitor)
         # All row dispositions come from the same immutable control-turn snapshot.
         snapshot_keys = re.findall(r'dst\["([a-zA-Z]+)"\] = (?:totals|last)\.[a-zA-Z]+', learning)
         self.assertEqual({name for name in snapshot_keys if name.startswith("learningRows")},
@@ -28,6 +29,10 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         recent = re.findall(r'dst\["(learningRecentQueued[a-zA-Z]+)"\] = [a-zA-Z]+', learning)
         self.assertCountEqual(recent, ["learningRecentQueuedBatches", "learningRecentQueuedMaxWaitMicros",
                                        "learningRecentQueuedUnconfirmed"])
+        races = re.findall(r'dst\["(tcpPlainDial[a-zA-Z]+)"\]', review)
+        self.assertCountEqual(races, ["tcpPlainDialDirectWon", "tcpPlainDialProxyWon", "tcpPlainDialRaced"])
+        self.assertIn("= direct, proxy, direct+proxy", review)
+        keys.extend(races)
         keys.extend(recent)
         keys.extend(snapshot_keys)
         # The tunnel returns four atomic counts in a single assignment.
@@ -42,7 +47,16 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         expected_src = (ROOT / "mobile/mihomo/route_observation_counts_test.go").read_text()
         expected = expected_src.split("expected := []string{", 1)[1].split("}", 1)[0]
         self.assertCountEqual(fields, re.findall(r'"([a-zA-Z]+)"', expected))
-        self.assertEqual(len(fields), 233)
+        self.assertEqual(len(fields), 284)
+        self.assertIn("sing_tun.AppendDNSRelayCounts(stats)", native)
+        self.assertEqual({name for name in fields if name.startswith("dnsUdp")}, {
+            "dnsUdpEntries", "dnsUdpStartupRejected", "dnsUdpStartupMicros", "dnsUdpQueuedMicros",
+            "dnsUdpHandoffMicros", "dnsUdpAnswerMicros", "dnsUdpWriteMicros",
+            "dnsUdpStale", "dnsUdpPhysicalReady", "dnsUdpDeadlines",
+            "dnsUdpReceived", "dnsUdpWritten", "dnsUdpWriteError", "dnsUdpCancelled",
+            "dnsUdpInvalid", "dnsUdpHandoffFailed", "dnsUdpServerFailure",
+            "dnsUdpSlowHandoff", "dnsUdpSlowAnswer", "dnsUdpSlowWrite",
+        })
         self.assertEqual({name for name in fields if name.startswith("tcpPostHello")}, {
             "tcpPostHelloPending", "tcpPostHelloWait", "tcpPostHelloPreferred",
         })
@@ -75,6 +89,13 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         self.assertTrue(expected_opening.issubset(fields))
         self.assertTrue({"tcpHelloIncomplete", "tcpHelloNonTLS", "tcpHelloUnsupported",
                          "tcpHelloTrailing", "tcpHelloReady", "udpQUICTrial",
+                         "tcpHelloRecord", "tcpHelloVersion", "tcpHelloFragment",
+                         "tcpHelloStructure", "tcpHelloExtension", "tcpHelloExtensionFormat",
+                         "tcpHelloConflict", "tcpHelloKeyShare", "tcpHelloSuite",
+                         "tcpHelloReadyExtended",
+                         "tcpHelloRecordVersion", "tcpHelloLegacyVersion", "tcpHelloOfferedVersion",
+                         "tcpHelloExtensionLow", "tcpHelloExtensionHigh",
+                         "tcpHelloReadyMultiRecord", "tcpHelloReadyFragmentLimit", "tcpHelloReadyStatusList",
                          "tcpHelloPrivate", "tcpHelloEarlyData", "tcpHelloOversize",
                          "tcpRelayFatalAlert", "tcpPostHelloPending", "tcpPostHelloWait", "learningPostHelloClaimed", "tcpPostHelloPreferred",
                          "learningQUICRotatingClaimed", "learningQUICRecoveryClaimed", "learningPacedReplyClaimed",
@@ -85,9 +106,14 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
                          "learningQUICSamples", "learningQUICPeerChanges", "learningQUICPeerResumed",
                          "learningQUICBindingChanges", "learningQUICCompared", "learningQUICPaired"}.issubset(fields))
         for field in fields:
-            self.assertRegex(field, r'^(?:learning|quiet|tcp|udp|ordinary|scoped|close|underlay)[A-Z][a-zA-Z]+$')
+            self.assertRegex(field, r'^(?:learning|quiet|tcp|udp|ordinary|scoped|close|underlay|dnsUdp)[A-Z][a-zA-Z]+$')
         self.assertIn('val count = stats.optLong(name, -1L)', dump)
-        self.assertEqual(re.findall(r'writer\.[^\n]+', dump), ['writer.println("$name=$count")'])
+        host = (ROOT / "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidDnsHandoffTimings.kt").read_text()
+        self.assertCountEqual(re.findall(r'"(dnsHost[A-Za-z]+)"', host),
+                              ["dnsHost" + stage + "Micros" for stage in
+                               ("Bootstrap", "Establish", "Commit", "Attach", "Load", "Select", "Listen", "Switch")])
+        self.assertIn('AndroidDnsHandoffTimings.process.snapshot().forEach { (name, count) ->', dump)
+        self.assertEqual(re.findall(r'writer\.[^\n]+', dump), ['writer.println("$name=$count")'] * 2)
         self.assertIn('appservice.AppendLearningCounts(stats)', native)
         self.assertIn('tunnel.AppendSelectionReviewCounts(stats)', native)
 

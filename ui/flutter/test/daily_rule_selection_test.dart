@@ -252,8 +252,8 @@ void main() {
             find.descendant(
                 of: row,
                 matching: find.textContaining(language == AppLanguage.zh
-                    ? '只有胜出线路传输应用数据'
-                    : 'Only the winner carries app data')),
+                    ? '备选代理可见目标，应用请求只发一次'
+                    : 'The app request goes over one path')),
             findsOneWidget);
       }
       final save = find.byKey(const Key('daily-save'));
@@ -404,7 +404,7 @@ void main() {
     expect(p.otherGroups.single.name, 'Proxy');
     expect(p.withinOriginalGroup || p.proxyToDirect || p.activeProbe, isFalse);
     expect(t.widget<CheckboxListTile>(fallback).value, isTrue);
-    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
+    expect(find.text('已允许并发尝试'), findsOneWidget);
     expect(t.widget<SwitchListTile>(race).value, isTrue);
     final other = host.records[0]!.deepCopy();
     final current = host.records[1]!.deepCopy();
@@ -747,7 +747,7 @@ void main() {
     expect(t.widget<SwitchListTile>(race).value, isFalse);
     await t.tap(race.hitTestable());
     await t.pumpAndSettle();
-    expect(find.text('TLS 握手竞速 · 日常代理'), findsOneWidget);
+    expect(find.text('并发尝试 · 日常代理'), findsOneWidget);
     expect(host.sends, 0);
     await t.tap(confirm);
     await t.pumpAndSettle();
@@ -759,7 +759,7 @@ void main() {
     expect(host.records[8]!.record.permissions.otherGroups, isEmpty);
     expect(host.records[9]!.record.permissions.directToProxy, isTrue);
     expect(host.records[9]!.record.permissions.hedge, isTrue);
-    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
+    expect(find.text('已允许并发尝试'), findsOneWidget);
     expect(host.records[9]!.record.permissions.otherGroups.single.name, '日常代理');
     expect(find.text('已授权规则 · 2'), findsOneWidget);
     expect(find.text('原出口 直连'), findsOneWidget);

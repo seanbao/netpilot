@@ -113,6 +113,10 @@ internal class AndroidPhysicalNetworkCallbackDispatcher<NetworkValue : Any>(
         true
     }
 
+    fun beginReobservation(requireUnblocked: Boolean) = synchronized(dispatchLock) {
+        reducer.beginReobservation(requireUnblocked)?.let(publish)
+    }
+
     fun registrationFailed(): Boolean = synchronized(dispatchLock) {
         val update = reducer.onRegistrationFailed() ?: return@synchronized false
         publish(update)
@@ -123,6 +127,55 @@ internal class AndroidPhysicalNetworkCallbackDispatcher<NetworkValue : Any>(
         val update = reducer.stop() ?: return@synchronized false
         publish(update)
         true
+    }
+}
+
+/**
+ * Make before break. The callback thread is the only writer during observation.
+ * Rejected registrations never invalidate the still-active listener. If framework cleanup
+ * fails, retain at most one retired callback for cleanup before another replacement.
+ */
+internal class AndroidPhysicalCallbackLease<C : Any>(
+    initial: C,
+    private val unregister: (C) -> Unit,
+) {
+    @Volatile var current: C = initial
+        private set
+    private var retired: C? = null
+
+    @Synchronized fun replace(next: C, register: (C) -> Unit): Boolean {
+        retired?.let { if (!release(it)) return false }
+        try {
+            register(next)
+        } catch (_: Exception) {
+            release(next)
+            return false
+        }
+        val old = current
+        current = next
+        release(old)
+        return true
+    }
+
+    private fun release(callback: C): Boolean {
+        try {
+            unregister(callback)
+        } catch (_: IllegalArgumentException) {
+            // Framework rejected registration, or already unregistered this callback.
+        } catch (_: Exception) {
+            retired = callback
+            return false
+        }
+        retired = null
+        return true
+    }
+
+    @Synchronized fun close() {
+        try {
+            unregister(current)
+        } finally {
+            retired?.let(unregister)
+        }
     }
 }
 
@@ -168,7 +221,13 @@ internal class AndroidPhysicalNetworkRegistration(
     private var callbackThread: HandlerThread? = null
     private var callbackHandler: Handler? = null
 
-    private val callback = object : ConnectivityManager.NetworkCallback() {
+    private val callbacks = AndroidPhysicalCallbackLease(newCallback(), manager::unregisterNetworkCallback)
+
+    private fun newCallback(): ConnectivityManager.NetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        private fun postEvent(event: AndroidPhysicalNetworkCallbackEvent<Network>) {
+            dispatchEvent(this, event)
+        }
+
         override fun onAvailable(network: Network) {
             postEvent(
                 AndroidPhysicalNetworkAvailable(
@@ -245,9 +304,27 @@ internal class AndroidPhysicalNetworkRegistration(
             synchronized(lifecycleLock) {
                 frameworkRegistrationMayExist = true
             }
-            registerFrameworkCallback(request, handler)
+            registerFrameworkCallback(request, handler, callbacks.current)
         } catch (failure: Throwable) {
             cleanupFailedRegistration(failure, preparedHandler)
+        }
+    }
+
+    // Called from a power broadcast. All binder work and the source change stay on
+    // the existing reducer thread, behind any framework updates already in flight.
+    fun reobserveOnWake(admit: () -> Boolean, complete: (Boolean) -> Unit): Boolean {
+        val handler = synchronized(lifecycleLock) { callbackHandler.takeUnless { closed } } ?: return false
+        return handler.post {
+            val replaced = runCatching {
+                if (!admit()) return@runCatching false
+                val request = buildNetworkRequest(AndroidPhysicalNetworkRequestContract.AUTHORITATIVE)
+                callbacks.replace(newCallback()) {
+                    check(!synchronized(lifecycleLock) { closed })
+                    registerFrameworkCallback(request, handler, it)
+                }
+            }.getOrDefault(false)
+            if (replaced) dispatcher.beginReobservation(requireUnblocked = sdkInt >= Build.VERSION_CODES.Q)
+            complete(replaced)
         }
     }
 
@@ -271,7 +348,7 @@ internal class AndroidPhysicalNetworkRegistration(
         } ?: dispatcher.stop()
         try {
             if (closePlan.unregisterFrameworkCallback) {
-                manager.unregisterNetworkCallback(callback)
+                callbacks.close()
             }
         } catch (failure: Throwable) {
             stopFailure?.let(failure::addSuppressed)
@@ -291,12 +368,15 @@ internal class AndroidPhysicalNetworkRegistration(
         unregister()
     }
 
-    private fun postEvent(event: AndroidPhysicalNetworkCallbackEvent<Network>) {
+    private fun dispatchEvent(
+        source: ConnectivityManager.NetworkCallback,
+        event: AndroidPhysicalNetworkCallbackEvent<Network>,
+    ) {
         val handler = synchronized(lifecycleLock) {
             callbackHandler
         } ?: return
         val action = Runnable {
-            dispatcher.accept(event)
+            if (source === callbacks.current) dispatcher.accept(event)
         }
         if (Looper.myLooper() === handler.looper) {
             action.run()
@@ -312,6 +392,7 @@ internal class AndroidPhysicalNetworkRegistration(
     private fun registerFrameworkCallback(
         request: NetworkRequest,
         handler: Handler,
+        callback: ConnectivityManager.NetworkCallback,
     ) {
         when (mode) {
             AndroidPhysicalNetworkRegistrationMode.API_31_PLUS_BEST_MATCHING_WITH_HANDLER ->
@@ -363,7 +444,7 @@ internal class AndroidPhysicalNetworkRegistration(
                 },
                 {
                     if (cleanupPlan.unregisterFrameworkCallback) {
-                        manager.unregisterNetworkCallback(callback)
+                        callbacks.close()
                     }
                 },
                 {

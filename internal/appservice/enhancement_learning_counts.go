@@ -7,6 +7,8 @@ import "sync/atomic"
 // identities or exception messages are retained. These totals are not inputs
 // to authorization, retry scheduling or ranking.
 var learningCounts struct {
+	dnsOffered, dnsJoined, dnsSeparate, dnsJoinFailed                                                                                                          atomic.Int64
+	blockedDNS, blockedTelemetry, blockedOrdinary, blockedLearning, blockedCatalog, blockedOther                                                               atomic.Int64
 	pacedAdmitted, pacedDeferred, pacedShadow, pacedIndependent, pacedResumed                                                                                  atomic.Int64
 	revisitQualified, revisitRanked                                                                                                                            atomic.Int64
 	coverageClaimed, reusedSlotClaimed, timeoutReviewClaimed                                                                                                   atomic.Int64
@@ -116,6 +118,16 @@ func AppendLearningCounts(dst map[string]int64) {
 	// Evaluations include bounded retries, not unique flows. Quiet comparison
 	// and reply totals are counted separately by the settled native receipt.
 	dst["learningCacheBusy"] = learningCounts.cacheBusy.Load()
+	dst["learningDnsOffered"] = learningCounts.dnsOffered.Load()
+	dst["learningDnsJoined"] = learningCounts.dnsJoined.Load()
+	dst["learningDnsSeparate"] = learningCounts.dnsSeparate.Load()
+	dst["learningDnsJoinFailed"] = learningCounts.dnsJoinFailed.Load()
+	dst["learningBlockedDNS"] = learningCounts.blockedDNS.Load()
+	dst["learningBlockedTelemetry"] = learningCounts.blockedTelemetry.Load()
+	dst["learningBlockedOrdinary"] = learningCounts.blockedOrdinary.Load()
+	dst["learningBlockedLearning"] = learningCounts.blockedLearning.Load()
+	dst["learningBlockedCatalog"] = learningCounts.blockedCatalog.Load()
+	dst["learningBlockedOther"] = learningCounts.blockedOther.Load()
 	dst["learningWriterDeferred"] = learningCounts.writerDeferred.Load()
 	dst["learningWriterQueued"] = learningCounts.writerQueued.Load()
 	dst["learningWriterAcquired"] = learningCounts.writerAcquired.Load()

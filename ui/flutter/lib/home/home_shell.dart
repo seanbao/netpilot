@@ -33,6 +33,7 @@ class HomeShell extends StatelessWidget {
     required this.route,
     required this.page,
     required this.operation,
+    this.onDismissOperationError,
     this.tunnelAuthorityState = TunnelAuthoritySyncState.ready,
     this.stopAwaitingConfirmation = false,
     this.onRetryTunnelAuthority,
@@ -59,6 +60,7 @@ class HomeShell extends StatelessWidget {
   final HomeRoute route;
   final Widget page;
   final UiOperationState operation;
+  final ValueChanged<UiMessage>? onDismissOperationError;
   final TunnelAuthoritySyncState tunnelAuthorityState;
   final bool stopAwaitingConfirmation;
   final VoidCallback? onRetryTunnelAuthority;
@@ -477,7 +479,10 @@ class HomeShell extends StatelessWidget {
                                     ),
                                   if (operation.error case final error?)
                                     HomeOperationFeedback(
-                                        message: error, isError: true),
+                                        message: error,
+                                        isError: true,
+                                        onDismissError:
+                                            onDismissOperationError),
                                   if (showAuthorityNotice)
                                     Padding(
                                       padding: const EdgeInsets.fromLTRB(
@@ -580,19 +585,38 @@ class HomeShell extends StatelessWidget {
 
 class HomeOperationFeedback extends StatelessWidget {
   const HomeOperationFeedback(
-      {super.key, required this.message, this.isError = false});
+      {super.key,
+      required this.message,
+      this.isError = false,
+      this.onDismissError});
+  final ValueChanged<UiMessage>? onDismissError;
   final UiMessage message;
   final bool isError;
 
   @override
   Widget build(BuildContext context) {
+    final t = context.t;
+    final label = message.text(t);
+    final generic = isError &&
+        message.kind == UiMessageKind.bridgeError &&
+        label == t.operationFailedWithDiagnostics;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: Semantics(
         identifier: isError ? homeOperationErrorSemanticsIdentifier : null,
         container: isError,
         liveRegion: true,
-        child: StatusBanner(message: message.text(context.t), isError: isError),
+        child: StatusBanner(
+          message: generic
+              ? (t.isZh
+                  ? '操作未完成，请重试。'
+                  : 'Could not complete the action. Try again.')
+              : label,
+          isError: isError,
+          onDismiss: isError && onDismissError != null
+              ? () => onDismissError!(message)
+              : null,
+        ),
       ),
     );
   }

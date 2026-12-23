@@ -155,13 +155,24 @@ func (h *Hysteria2) detachLocked() *hysteria2Session {
 // RetireUnderlayBefore also releases an idle tunnel with no tracked streams.
 // A delayed cleanup cannot retire a connection from the new network.
 func (h *Hysteria2) RetireUnderlayBefore(cutoff uint64) {
+	if release := h.DetachUnderlay(0, cutoff); release != nil {
+		release()
+	}
+}
+
+// DetachUnderlay captures only the outgoing listener's generation range.
+// The returned function has no reference to the adapter or its next session.
+func (h *Hysteria2) DetachUnderlay(first, cutoff uint64) func() {
 	h.mu.Lock()
 	var old *hysteria2Session
-	if h.session != nil && h.session.generation < cutoff {
+	if h.session != nil && h.session.generation >= first && h.session.generation < cutoff {
 		old = h.detachLocked()
 	}
 	h.mu.Unlock()
-	_ = old.close()
+	if old == nil {
+		return nil
+	}
+	return func() { _ = old.close() }
 }
 
 func (h *Hysteria2) acquire(ctx context.Context, generation uint64) (*hysteria2Session, context.Context, error) {
@@ -250,7 +261,16 @@ func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (C.Co
 		return nil, err
 	}
 	if stream, ok := c.(hysteria2ResponseStream); ok && metadata.RouteScopedExecution != nil {
-		c = &scopedHysteria2Conn{hysteria2ResponseStream: stream}
+		observed := &scopedHysteria2Conn{hysteria2ResponseStream: stream}
+		if owner, ok := metadata.RouteScopedExecution.(interface {
+			PrepareScopedHysteria2(context.Context, *C.Metadata, net.Conn, func(context.Context, func() bool) error) error
+		}); ok && actualHysteria2Owner(metadata.RouteScopedExecution) && C.ScopedProxySetupObservationEnabled(ctx, metadata) {
+			if err = owner.PrepareScopedHysteria2(ctx, metadata, observed, observed.prepareConnect); err != nil {
+				_ = observed.Close()
+				return nil, err
+			}
+		}
+		c = observed
 	}
 	return NewConn(c, h), nil
 }

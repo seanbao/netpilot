@@ -118,3 +118,51 @@ func TestPreMatchDNSObservationUnverifiedMappingKeepsNativeRoute(t *testing.T) {
 		t.Fatalf("wrong sniff API fact: %+v", last)
 	}
 }
+
+func TestUDPAddressOnlyDoesNotProduceDNSHistory(t *testing.T) {
+	mapper := &targetEvidenceMapper{&targetLegacyMapper{}, resolver.HostMappingEvidence{Source: "destination_ip", Confidence: "missing"}}
+	installTargetMappingTestState(t, mapper)
+	var rows []resolver.DNSObservation
+	if err := resolver.SetDNSObserver(func(row resolver.DNSObservation) { rows = append(rows, row) }); err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.ClearDNSObserver()
+	for _, address := range []string{"192.0.2.12", "2001:db8::4"} {
+		for i := 0; i < 128; i++ {
+			m := &C.Metadata{NetWork: C.UDP, DstIP: netip.MustParseAddr(address), DstPort: 32000 + uint16(i)}
+			if err := preHandleMetadata(m); err != nil || m.DstIP.String() != address || m.RouteTargetHostSource != "destination_ip" || m.RouteTargetHostConfidence != "missing" {
+				t.Fatal("literal route changed", err)
+			}
+		}
+	}
+	if len(rows) != 0 {
+		t.Fatalf("bare IP created %d DNS events", len(rows))
+	}
+	checkPair := func() {
+		t.Helper()
+		if len(rows) != 2 || rows[0].Stage != "started" || rows[1].Stage != "completed" || rows[0].OperationID == "" || rows[0].OperationID != rows[1].OperationID || rows[0].StartedUnixNS != rows[1].StartedUnixNS {
+			t.Fatal("lost mapping provenance", rows)
+		}
+		rows = nil
+	}
+	addr := netip.MustParseAddr("192.0.2.12")
+	for _, conf := range []string{"expired", "conflicted", "corroborated"} {
+		mapper.evidence = resolver.HostMappingEvidence{Source: "dns", Confidence: conf, Host: "mapped.example", DNSValidUntilUnixMS: 88}
+		mapper.host = "mapped.example"
+		m := &C.Metadata{NetWork: C.UDP, DstIP: addr, DstPort: 53}
+		if err := preHandleMetadata(m); err != nil || m.Host != mapper.host || m.RouteTargetHostConfidence != conf {
+			t.Fatal("mapped route changed", err)
+		}
+		checkPair()
+	}
+	mapper.host = ""
+	mapper.fake = true
+	mapper.evidence = resolver.HostMappingEvidence{Source: "fake_ip", Confidence: "missing", DestinationIsFakeIP: true}
+	if err := preHandleMetadata(&C.Metadata{NetWork: C.UDP, DstIP: addr, DstPort: 53}); err == nil {
+		t.Fatal("unexpectedly trusted fake IP")
+	}
+	if len(rows) != 2 || rows[1].FailureKind != "fake_ip_mapping_missing" {
+		t.Fatal("lost actual failure")
+	}
+	checkPair()
+}

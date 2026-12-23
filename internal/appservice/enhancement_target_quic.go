@@ -89,8 +89,11 @@ type quicPeerHistory struct {
 }
 
 type quicResponseWindow struct {
-	previous *quicPeerHistory
-	recovery *quicRecoveryWindow
+	// At most one live association per newly confirmed response can
+	// consult the two-sided rescue timing. A timeout cannot replenish it.
+	fastRescue *atomic.Bool
+	previous   *quicPeerHistory
+	recovery   *quicRecoveryWindow
 	*quicResponseOrigin
 	paths                      map[string]quicPath
 	through, latest, lastStart int64
@@ -161,8 +164,8 @@ func (w *quicResponseWindow) returningPaths(t *runtimeScopedSelectionTicket, x *
 	// a comparison on return. Never give an old sample a new deadline.
 	for _, path := range prev.paths {
 		last := path.last[0]
-		wait, stalled, _ := last.followup()
-		if last.at <= 0 || last.at > x.StartedAtUnixMS || last.until <= x.ObservedAtUnixMS || wait == 0 || stalled != 0 {
+		wait, stalled, delivered := last.followup()
+		if last.at <= 0 || last.at > x.StartedAtUnixMS || last.until <= x.ObservedAtUnixMS || wait == 0 || stalled != 0 || !delivered {
 			return nil
 		}
 	}
@@ -294,6 +297,9 @@ func (e *runtimeEnhancementTargetLearningEntry) observeQUICResponse(a *establish
 	path.last[0] = receipt
 	next.recovery = recovery
 	next.paths[x.CandidateIdentity] = path
+	if len(next.paths) > 1 {
+		next.fastRescue = new(atomic.Bool)
+	}
 	if x.ObservedAtUnixMS >= w.through {
 		next.through = x.ObservedAtUnixMS + shortSlowRetryMS
 		next.turn = w.turn.next()
@@ -327,8 +333,10 @@ func (p quicPath) stats(now, through int64) quicStats {
 		// The first datagram can be a very quick reply to an Initial
 		// followed by a stalled handshake. It can account for one visit
 		// and its debit, never qualify a speed lead on its own.
-		wait, stalled, _ := x.followup()
-		if wait == 0 || stalled != 0 {
+		// A single short-header packet may be an ACK. Wait for the
+		// detached observer to confirm the downstream byte floor too.
+		wait, stalled, delivered := x.followup()
+		if wait == 0 || stalled != 0 || !delivered {
 			r.incomplete = true
 		}
 		r.followupHigh = max(r.followupHigh, wait)

@@ -17,7 +17,7 @@ class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
     fun `Android execution capability suppresses redirect and captures both address families`() {
         val expected = TunnelArtifactHostExecutionCapability.newBuilder()
             .setCapabilityId("netpilot.android.mihomo.no-redir")
-            .setRevision(8)
+            .setRevision(9)
             .setPlatform(Platform.PLATFORM_ANDROID)
             .setIngressMode(TunnelArtifactIngressMode.TUNNEL_ARTIFACT_INGRESS_MODE_TUN)
             .setTun(
@@ -30,7 +30,6 @@ class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
                         TunnelArtifactDNSCaptureMode.TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
                     )
                     .addDnsAddresses("172.19.0.2")
-                    .addDnsAddresses("fdfe:dcba:9876::2")
                     .setAutoRoute(true)
                     .setStrictRoute(true),
             )
@@ -70,10 +69,25 @@ class AndroidTunnelArtifactHostExecutionCapabilityProviderTest {
             ),
             plan.addresses,
         )
-        assertEquals(listOf("172.19.0.2", "fdfe:dcba:9876::2"), plan.dnsServers)
+        assertEquals(listOf("172.19.0.2"), plan.dnsServers)
         assertEquals(
             listOf(AndroidTunRoutePrefixSpec("0.0.0.0", 0), AndroidTunRoutePrefixSpec("::", 0)),
             plan.routes,
+        )
+    }
+
+    @Test
+    fun `a saved two-resolver plan must be reissued even if its revision is relabeled`() {
+        val current = AndroidTunnelArtifactHostExecutionCapabilityProvider.capability
+        val legacy = current.toBuilder()
+            .setRevision(8)
+            .setTun(current.tun.toBuilder().addDnsAddresses("fdfe:dcba:9876::2"))
+            .build()
+        assertFalse(AndroidTunnelArtifactHostExecutionCapabilityProvider.isExact(legacy))
+        assertFalse(
+            AndroidTunnelArtifactHostExecutionCapabilityProvider.isExact(
+                legacy.toBuilder().setRevision(current.revision).build(),
+            ),
         )
     }
 

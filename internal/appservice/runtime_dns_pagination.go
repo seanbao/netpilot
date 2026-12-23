@@ -43,7 +43,12 @@ func (s *Service) ListRuntimeDNSEvidencePage(ctx context.Context, req RuntimeDNS
 		return nil, ErrRuntimeDNSRequest
 	}
 	store := s.stateStore()
-	store.mu.Lock()
+	if err := store.expediteDNS(ctx); err != nil {
+		return nil, err
+	}
+	if err := store.mu.lockContext(ctx); err != nil {
+		return nil, err
+	}
 	if now.UnixMilli() < store.runtimeDNSClockUnixMS {
 		store.mu.Unlock()
 		return nil, dnsevidence.ErrClock

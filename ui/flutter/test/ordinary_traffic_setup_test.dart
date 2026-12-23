@@ -656,7 +656,7 @@ void main() {
     expect(find.textContaining('逐步比较直连和组内所有可用节点'), findsOneWidget);
     await t.tap(find.byKey(const Key('ordinary-routing-backup')));
     await t.pumpAndSettle();
-    expect(find.textContaining('参与握手的代理可见连接目标'), findsOneWidget);
+    expect(find.textContaining('备选代理也可能看到连接目标'), findsOneWidget);
     await t.tap(find.text('Other').last);
     await t.pumpAndSettle();
     expect(host.sends, 0);
@@ -702,7 +702,7 @@ void main() {
     expect(host.sends, 0);
     await tap(find.byKey(const Key('ordinary-routing-enable')));
     expect(host.sends, 1);
-    expect(find.text('已允许 TLS 握手竞速'), findsOneWidget);
+    expect(find.text('已允许并发尝试'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

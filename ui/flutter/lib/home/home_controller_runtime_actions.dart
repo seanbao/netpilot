@@ -1107,7 +1107,8 @@ extension HomeRuntimeActions on HomeController {
     );
   }
 
-  Future<void> refreshRuntimeData({bool force = false, bool full = false}) {
+  Future<void> refreshRuntimeData(
+      {bool force = false, bool full = false, bool reportFailure = true}) {
     final effectiveFull = full || _tabIndex == _homeDiagnosticsTabIndex;
     return _runtimeRefreshAction.refresh(
       force: force,
@@ -1123,7 +1124,11 @@ extension HomeRuntimeActions on HomeController {
         _workspace = workspace;
         _runtimeConfigRefreshedAt = refreshedAt;
       }),
-      applyOperation: (operation) => _commit(() => _operation = operation),
+      // Entering a page and resuming the app may need a full, forced read.
+      // Only an explicit refresh owns user-facing operation feedback.
+      applyOperation: (operation) {
+        if (reportFailure) _commit(() => _operation = operation);
+      },
       notifyUi: _notify,
     );
   }

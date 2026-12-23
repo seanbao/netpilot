@@ -26,6 +26,7 @@ import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_route_outcome.dart';
 import 'home_route_review.dart';
+import 'home_route_trail.dart';
 import 'home_selector_group_sheet.dart';
 import 'home_selector_probe_history.dart';
 import 'home_selector_selection_result.dart';
@@ -1556,7 +1557,13 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           itemIdentity: (line) =>
               (line.id, line.target, line.observation.createdAt),
           detailPane: live
-              ? (sheet, line, inPane, onBack) => HomeLineDetails(
+              ? (sheet, line, inPane, onBack, matches) => HomeLineDetails(
+                    routeTrail: reviewRoutes
+                        ? HomeRouteTrail(
+                            selected: line,
+                            matches: matches,
+                            telemetry: currentTelemetry())
+                        : null,
                     key: ValueKey(
                         (line.id, line.target, line.observation.createdAt)),
                     line: line,
@@ -1997,7 +2004,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     Widget? Function(T)? badge,
     T? initialSelection,
     Object Function(T)? itemIdentity,
-    Widget Function(BuildContext, T, bool inPane, VoidCallback? onBack)?
+    Widget Function(BuildContext, T, bool inPane, VoidCallback? onBack,
+            List<T> matches)?
         detailPane,
     Widget? Function(T, VoidCallback)? supplementary,
     Widget Function(T, VoidCallback)? memberPicker,
@@ -2175,7 +2183,8 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final Widget? Function(T)? badge;
   final T? initialSelection;
   final Object Function(T)? itemIdentity;
-  final Widget Function(BuildContext, T, bool inPane, VoidCallback? onBack)?
+  final Widget Function(
+          BuildContext, T, bool inPane, VoidCallback? onBack, List<T> matches)?
       detailPane;
   final Widget? Function(T, VoidCallback)? supplementary;
   final Widget Function(T, VoidCallback)? memberPicker;
@@ -2394,7 +2403,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
             top: false,
             child: SizedBox(
               height: MediaQuery.sizeOf(context).height * .72,
-              child: pane(context, selection, false, _backToInventory),
+              child: pane(context, selection, false, _backToInventory, matches),
             ),
           )
         : null;
@@ -2627,7 +2636,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                           flex: 6,
                           child: selection == null
                               ? _selectionPrompt(context, matches, select)
-                              : pane(context, selection, true, null)),
+                              : pane(context, selection, true, null, matches)),
                     ],
                   ),
                 ),

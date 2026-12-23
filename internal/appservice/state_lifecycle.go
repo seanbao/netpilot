@@ -139,6 +139,7 @@ func (s *stateStore) flushPendingRuntimeSaveLocked() error {
 
 func (s *stateStore) flushRuntimeSave() {
 	s.mu.Lock()
+	s.mu.label(writerTelemetry)
 	defer s.mu.Unlock()
 	err := s.flushPendingRuntimeSaveLocked()
 	if err != nil {

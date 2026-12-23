@@ -251,8 +251,8 @@ class AppStrings {
       ? '授权同时命中时，精确目标优先，其次是规则，最后是策略组。每次只用一份授权。撤销规则授权后，组授权仍可能适用。'
       : 'Only one permission applies. An exact destination takes precedence over a rule, and a rule over a group. After you revoke a rule, its group permission may still apply.';
   String get helpRoutingComparisons => isZh
-      ? '握手竞速随新连接比较两条线路。后台比较默认关闭，另行授权后才会额外握手。两种方式都可能让目标看到直连 IP。'
-      : 'Handshake racing compares two paths on a new connection. Background comparison is off by default and needs separate permission for extra handshakes. Either can expose your direct IP to the destination.';
+      ? '允许并发尝试后，最多两条线路可竞速 TLS 握手。符合条件的普通 TCP 连接命中 MATCH 后还可并行建连。备选代理可见目标，目标可能看到直连 IP。应用请求只发一次。QUIC 按顺序尝试。后台比较默认关闭，需另行授权。'
+      : 'With your permission, two paths can race TLS handshakes. Eligible plain TCP connections matching MATCH can also try two paths in parallel. The backup proxy can see the destination, which may see your direct IP. Only one path carries the app request. QUIC retries are sequential. Background checks are off by default and need separate permission.';
   String get helpRoutingTiming => isZh
       ? '选路只影响新连接。应用复用长连接时，出口可能保持不变。编辑规则可能重新加载配置。'
       : 'Routing decisions apply to new connections. An app can reuse an open connection. Editing rules may reload the profile.';

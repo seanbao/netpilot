@@ -374,7 +374,7 @@ internal class AndroidVpnNotificationController(
         }
     }
 
-    /** Reuses the exact active notification's actions and receipt. Only subtext is cosmetic. */
+    /** Reuses the exact active notification's actions and receipt. Only the optional rate is cosmetic. */
     fun updateLiveSpeed(expectedTarget: AndroidVpnNotificationStopTarget, subtext: String?): Boolean =
         synchronized(publicationLock) {
             if (subtext == null) liveSpeedSubtext = null
@@ -387,8 +387,11 @@ internal class AndroidVpnNotificationController(
                 !stopActionMatchesTarget(context, current.stop, target)
             ) return@synchronized false
             if (current.subtext != subtext) {
-                val updated = Notification.Builder.recoverBuilder(context, active.clone())
-                    .setSubText(subtext)
+                // Older builders merge the recovered extras over addExtras() at build time.
+                // Discard only our previous rate marker so it cannot outlive its text.
+                val copy = active.clone().apply { extras.remove(EXTRA_SPEED_LINE) }
+                val updated = Notification.Builder.recoverBuilder(context, copy)
+                    .withLiveSpeed(current.text, subtext)
                     .setOnlyAlertOnce(true)
                     .build()
                 frameworkNotifications.prepareForPublication(updated)
@@ -397,6 +400,11 @@ internal class AndroidVpnNotificationController(
             liveSpeedSubtext = subtext?.let { expectedTarget to it }
             true
         }
+
+    private fun Notification.Builder.withLiveSpeed(body: String, speed: String?): Notification.Builder =
+        setSubText(null)
+            .setContentText(AndroidVpnSpeedLine.display(body, speed))
+            .addExtras(Bundle().apply { putString(EXTRA_SPEED_LINE, speed) })
 
     private fun isRunningTitle(title: String): Boolean =
         title == nativeNotificationText("zh", NativeNotificationText.RUNNING_TITLE) ||
@@ -409,14 +417,14 @@ internal class AndroidVpnNotificationController(
         if (extras.containsKey(EXTRA_RECEIPT_EFFECT_ID) && stamp == null) return null
         return AndroidVpnNotificationPresentation(
             title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return null,
-            text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return null,
+            text = statusBody(extras) ?: return null,
             channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) channelId else null,
             open = contentIntent ?: return null,
             stopLabel = action?.title?.toString(),
             stop = action?.actionIntent,
             stopTarget = extras.getString(EXTRA_ACTION_STOP_TARGET),
             stamp = stamp,
-            subtext = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+            subtext = extras.getString(EXTRA_SPEED_LINE),
         )
     }
 
@@ -500,7 +508,7 @@ internal class AndroidVpnNotificationController(
                     .filter { it.id == notificationID }.singleOrNull()?.notification
                 val stamp = receiptStamp(active?.extras)
                 val title = active?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-                val body = active?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                val body = statusBody(active?.extras)
                 val content = if (title != null && body != null) {
                     AndroidPlatformNotificationContent.Active(title, body)
                 } else {
@@ -549,7 +557,7 @@ internal class AndroidVpnNotificationController(
                     check(observed != null && receiptStamp(observed.extras) == null &&
                         standaloneStopTarget(observed.extras) == expectedTarget &&
                         observed.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() == content.title &&
-                        observed.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() == content.body &&
+                        statusBody(observed.extras) == content.body &&
                         stopActionMatchesTarget(context, observed.actions?.singleOrNull()?.actionIntent, expectedTarget)
                     ) { "notification Stop rearm was not observed at its original active target" }
                 }
@@ -705,8 +713,11 @@ internal class AndroidVpnNotificationController(
             builder.addExtras(Bundle().apply { putString(EXTRA_ACTION_STOP_TARGET, target.value) })
         }
         stamp?.let { builder.addExtras(receiptExtras(it)) }
-        liveSpeedSubtext?.takeIf { it.first == actionTarget && isRunningTitle(title) }?.let { (_, subtext) ->
-            builder.setSubText(subtext)
+        if (actionTarget != null && isRunningTitle(title) &&
+            runCatching { AndroidVpnNotificationSpeedPreference.enabled(context) }.getOrDefault(false)
+        ) {
+            val rate = liveSpeedSubtext?.takeIf { it.first == actionTarget }?.second
+            builder.withLiveSpeed(text, rate ?: AndroidVpnNotificationSpeed.Idle.subtext())
         }
         return builder.build()
     }
@@ -775,6 +786,13 @@ internal class AndroidVpnNotificationController(
     }
 
     companion object {
+        private const val EXTRA_SPEED_LINE = "app.netpilot.notification.live_rate"
+
+        private fun statusBody(extras: Bundle?): String? {
+            val displayed = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return null
+            return AndroidVpnSpeedLine.status(displayed, extras.getString(EXTRA_SPEED_LINE))
+        }
+
         internal const val EXTRA_ACTION_STOP_TARGET = "app.netpilot.notification.stop.target"
         internal const val EXTRA_RECEIPT_EFFECT_ID =
             "app.netpilot.notification.receipt.effect_id"
@@ -824,9 +842,7 @@ internal class AndroidVpnNotificationController(
                     title = notification.extras
                         ?.getCharSequence(Notification.EXTRA_TITLE)
                         ?.toString(),
-                    body = notification.extras
-                        ?.getCharSequence(Notification.EXTRA_TEXT)
-                        ?.toString(),
+                    body = statusBody(notification.extras),
                     stopActionPresent = notification.actions
                         ?.singleOrNull()
                         ?.actionIntent != null,

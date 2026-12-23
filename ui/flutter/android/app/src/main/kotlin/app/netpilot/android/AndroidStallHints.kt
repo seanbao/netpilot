@@ -28,8 +28,24 @@ internal class StallHintThrottle {
 }
 
 internal fun stallHintText(zh: Boolean): String =
-    if (zh) "原线路未收到响应。重试时，新连接可按授权尝试备用线路。"
-    else "No response on the original route. A retry may use a backup route if your rules allow it."
+    if (zh) "连接超时。重试时可按授权尝试备用线路。"
+    else "Connection timed out. Retry to use a backup if your rules allow it."
+
+// A successful retry can be in the same coalesced batch or arrive while
+// its predecessor is being committed. Do not surface the old timeout when
+// another path has already replied. This never changes Core evidence.
+internal fun RuntimeConnectionSnapshot.hasReplyAfter(stall: RuntimeConnectionSnapshot): Boolean {
+    if (download <= 0L || !network.equals("tcp", ignoreCase = true) ||
+        !host.trimEnd('.').equals(stall.host.trimEnd('.'), ignoreCase = true)
+    ) return false
+    val samePort = if (destinationPort > 0 && stall.destinationPort > 0) {
+        destinationPort == stall.destinationPort
+    } else {
+        destination.isNotBlank() && destination == stall.destination
+    }
+    val at = if (closed) closedAt else maxOf(createdAt, sampledAt)
+    return samePort && at >= stall.closedAt
+}
 
 internal class AndroidStallHints(private val context: Context) {
     private val throttle = StallHintThrottle()
@@ -56,7 +72,8 @@ internal class AndroidStallHints(private val context: Context) {
             .setContentTitle("NetPilot").setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setSilent(true).setOnlyAlertOnce(true).setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setTimeoutAfter(DURATION_MS).build()
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET).setTimeoutAfter(DURATION_MS).build()
+        if (visibleActivities.get() > 0 || !enabled(context)) return
         manager.notify(CHANNEL, ID, notification)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             Handler(Looper.getMainLooper()).postDelayed({ manager.cancel(CHANNEL, ID) }, DURATION_MS)
@@ -71,6 +88,14 @@ internal class AndroidStallHints(private val context: Context) {
         private fun prefs(context: Context) =
             context.applicationContext.getSharedPreferences("netpilot_notification_display", Context.MODE_PRIVATE)
         fun enabled(context: Context): Boolean = prefs(context).getBoolean(CHANNEL, false)
+        fun enterForeground(context: Context) {
+            if (visibleActivities.incrementAndGet() == 1) {
+                runCatching {
+                    if (enabled(context)) context.getSystemService(NotificationManager::class.java)?.cancel(CHANNEL, ID)
+                }
+            }
+        }
+
         fun setEnabled(context: Context, enabled: Boolean): Boolean {
             prefs(context).edit().putBoolean(CHANNEL, enabled).apply()
             if (!enabled) context.getSystemService(NotificationManager::class.java)?.cancel(CHANNEL, ID)

@@ -449,6 +449,61 @@ final class AndroidVpnDataPlaneDiagnosticsView {
   final AndroidVpnServiceDiagnosticsBindingView? serviceBinding;
 }
 
+/// Anonymous counters for a single Android TUN listener. The previous
+/// sample is historical evidence only, never a substitute for current.
+final class AndroidVpnContinuityDiagnosticsView {
+  const AndroidVpnContinuityDiagnosticsView({this.current, this.previous});
+
+  final AndroidVpnContinuitySampleView? current;
+  final AndroidVpnContinuitySampleView? previous;
+}
+
+final class AndroidVpnContinuitySampleView {
+  const AndroidVpnContinuitySampleView({
+    required this.sampledUnixMs,
+    required this.startedUnixMs,
+    required this.readerSupported,
+    required this.readerExited,
+    required this.tcpAcceptExited,
+    required this.readFailures,
+    required this.tcpAcceptFailures,
+    required this.readBatches,
+    required this.awaitingUnderlay,
+    required this.awaitingPlan,
+    required this.underlayChanges,
+    required this.handoffExpired,
+    required this.handoffResumed,
+    required this.wakeRefreshes,
+    required this.dnsUdpReceived,
+    required this.dnsUdpWritten,
+    required this.dnsUdpDeadlines,
+    required this.dnsUdpWriteErrors,
+    required this.dnsUdpHandoffFailed,
+    required this.dnsUdpServerFailure,
+  });
+
+  final int sampledUnixMs;
+  final int startedUnixMs;
+  final bool readerSupported;
+  final bool readerExited;
+  final bool tcpAcceptExited;
+  final int readFailures;
+  final int tcpAcceptFailures;
+  final int readBatches;
+  final bool awaitingUnderlay;
+  final bool awaitingPlan;
+  final int underlayChanges;
+  final int handoffExpired;
+  final int handoffResumed;
+  final int wakeRefreshes;
+  final int dnsUdpReceived;
+  final int dnsUdpWritten;
+  final int dnsUdpDeadlines;
+  final int dnsUdpWriteErrors;
+  final int dnsUdpHandoffFailed;
+  final int dnsUdpServerFailure;
+}
+
 final class AndroidHostDiagnosticsView extends HostPlatformDiagnosticsView {
   AndroidHostDiagnosticsView({
     this.os,
@@ -459,6 +514,7 @@ final class AndroidHostDiagnosticsView extends HostPlatformDiagnosticsView {
     this.previousNativeInput,
     Iterable<AndroidApplicationExitInfoView> recentApplicationExits = const [],
     this.vpnDataPlane,
+    this.vpnContinuity,
   }) : recentApplicationExits =
             List<AndroidApplicationExitInfoView>.unmodifiable(
           recentApplicationExits,
@@ -472,6 +528,7 @@ final class AndroidHostDiagnosticsView extends HostPlatformDiagnosticsView {
   final PointerInputDiagnosticsView? previousNativeInput;
   final List<AndroidApplicationExitInfoView> recentApplicationExits;
   final AndroidVpnDataPlaneDiagnosticsView? vpnDataPlane;
+  final AndroidVpnContinuityDiagnosticsView? vpnContinuity;
 }
 
 enum HostDiagnosticSectionView {

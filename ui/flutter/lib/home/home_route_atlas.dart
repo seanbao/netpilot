@@ -1013,25 +1013,36 @@ class _HomeRouteAtlasState extends State<_HomeRouteAtlas> {
         : null;
     final choiceColor = HomeRouteOutcome.of(line.observation).color;
     final note = selectionNote != null
-        ? Padding(
-            key: const Key('route-selection-evidence'),
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(
-                  line.observation.routeDecision?.review?.basis ==
-                          RuntimeSelectionBasis.tlsRace
-                      ? Icons.bolt_rounded
-                      : Icons.alt_route_rounded,
-                  size: 17,
-                  color: choiceColor),
-              const SizedBox(width: 6),
-              Expanded(
-                  child: Text(selectionNote,
-                      style: _meta.copyWith(
-                          color: choiceColor,
-                          fontWeight: FontWeight.w600,
-                          height: 1.35))),
-            ]))
+        ? Semantics(
+            button: true,
+            label: _text('查看选路依据', 'View route evidence'),
+            child: InkWell(
+                key: const Key('route-selection-evidence'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => widget.onInspect(line),
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(children: [
+                          Icon(
+                              line.observation.routeDecision?.review?.basis ==
+                                      RuntimeSelectionBasis.tlsRace
+                                  ? Icons.bolt_rounded
+                                  : Icons.alt_route_rounded,
+                              size: 17,
+                              color: choiceColor),
+                          const SizedBox(width: 6),
+                          Expanded(
+                              child: Text(selectionNote,
+                                  style: _meta.copyWith(
+                                      color: choiceColor,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.35))),
+                          const SizedBox(width: 3),
+                          Icon(Icons.chevron_right_rounded,
+                              size: 17, color: choiceColor),
+                        ])))))
         : proxyNote == null
             ? null
             : Text(proxyNote, key: const Key('route-kept-proxy'), style: _meta);

@@ -776,7 +776,7 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('已保存 1 条授权 · 加载状态待确认'), findsOneWidget);
-    expect(find.text('握手竞速'), findsOneWidget);
+    expect(find.text('并发尝试'), findsOneWidget);
     expect(find.byKey(const Key('smart-routing-mismatch')), findsOneWidget);
     final switchRanking =
         find.byKey(const Key('smart-routing-mismatch-policy'));

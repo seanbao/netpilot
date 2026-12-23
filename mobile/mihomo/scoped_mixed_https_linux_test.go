@@ -116,6 +116,33 @@ func TestScopedPostHelloWaitUsesOnlyNewConnections(t *testing.T) {
 	}
 }
 
+// A long, still open wait does not prove a failure. Only a fresh,
+// independently issued request may try the other actual race participant.
+// A late reply before that request has an immediate veto.
+func TestScopedPostHelloIndependentRetry(t *testing.T) {
+	for _, original := range []string{"proxy-1", "DIRECT"} {
+		for _, mode := range []string{"held-retry", "held-retry-late", "held-retry-silent"} {
+			t.Run(original+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				inScopedDirectNamespaceFor(t, 40*time.Second, func(t *testing.T) { mixedHTTPS(t, original, mode) })
+			})
+		}
+	}
+}
+
+// Two separate, closely spaced short waits can justify one fresh
+// application request. A late byte from either source vetoes it.
+func TestScopedPostHelloShortPair(t *testing.T) {
+	for _, original := range []string{"proxy-1", "DIRECT"} {
+		for _, mode := range []string{"held-short", "held-short-late"} {
+			t.Run(original+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				inScopedDirectNamespaceFor(t, 30*time.Second, func(t *testing.T) { mixedHTTPS(t, original, mode) })
+			})
+		}
+	}
+}
+
 // These pages have equally fast handshakes and equal idle time after
 // reading the complete document. Only the delayed body merits a trial.
 func TestScopedHTTPSIdleAfterBody(t *testing.T) {
@@ -170,16 +197,20 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 	}
 	var served atomic.Int32
 	heldReply := strings.HasPrefix(workload, "held-")
+	singleRetry := strings.HasPrefix(workload, "held-retry")
+	shortRetry := strings.HasPrefix(workload, "held-short")
 	lateAt := 0
 	switch workload {
-	case "held-late":
+	case "held-retry-late":
+		lateAt = 1
+	case "held-late", "held-short-late":
 		lateAt = 2
 	case "held-late-after-comparison":
 		lateAt = 3
 	}
 	lateResponse := make(chan struct{})
-	repeatedWait := workload == "post-hello" || heldReply
-	waiting := repeatedWait || workload == "once"
+	repeatedWait := workload == "post-hello" || heldReply && !singleRetry
+	waiting := repeatedWait || workload == "once" || singleRetry
 	// A relay forwards FIN on the upload direction. A peer can keep its
 	// own direction open for much longer than the application's read timeout.
 	uploadEnded, closePeer := make(chan struct{}, 4), make(chan struct{})
@@ -198,7 +229,7 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 		visit := served.Add(1)
 		if waiting {
 			requests <- leaf
-			if leaf == want && (repeatedWait && (lateAt == 0 || visit <= 2) || visit == 1) {
+			if leaf == want && (repeatedWait && (lateAt == 0 || visit <= 2) || visit == 1 || workload == "held-retry-silent") {
 				conn, rw, hijackErr := w.(http.Hijacker).Hijack()
 				if hijackErr != nil {
 					return
@@ -401,6 +432,11 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 			deadline := 10 * time.Second
 			if waiting {
 				deadline = 5500 * time.Millisecond
+				if singleRetry {
+					deadline = 8700 * time.Millisecond
+				} else if shortRetry {
+					deadline = 3200 * time.Millisecond
+				}
 			}
 			client.SetDeadline(time.Now().Add(deadline))
 			socket := tls.Client(client, cfg)
@@ -500,7 +536,20 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 				scopedMigrationReadmit(t, &f)
 				current, learner = scopedMigrationRefresh(t, f, planning, current)
 			}
-			waitingOnPeer := heldReply && visit <= 2
+			if shortRetry && visit > 3 {
+				if served.Load() != 3 || sent != 3 {
+					t.Fatal("business send count", served.Load(), sent)
+				}
+				break
+			}
+			if singleRetry && visit > 2 {
+				if served.Load() != 2 || sent != 2 {
+					t.Fatal("business send count", served.Load(), sent)
+				}
+				break
+			}
+			waitingOnPeer := heldReply && (visit == 1 || !singleRetry && visit == 2)
+			startedAt := time.Now()
 			attempt := open(false, false)
 			if waitingOnPeer {
 				// Drain the early dial/handshake before the client read deadline.
@@ -541,6 +590,9 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 			default:
 				t.Fatalf("HTTP request did not reach the origin on visit %d: %v", visit, result.err)
 			}
+			if singleRetry || shortRetry {
+				t.Logf("RETRY host=%s original=%s mode=%s visit=%d leaf=%s elapsed=%dms served=%d", host, original, workload, visit, leaf, time.Since(startedAt).Milliseconds(), served.Load())
+			}
 			silent := visit == 1 || repeatedWait && visit == 2
 			if silent {
 				var timeout net.Error
@@ -549,7 +601,7 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 				}
 			} else {
 				expected := want
-				if repeatedWait && (lateAt == 0 || visit <= lateAt) {
+				if singleRetry && lateAt == 0 || repeatedWait && (lateAt == 0 || visit <= lateAt) {
 					expected = original
 				}
 				if result.err != nil || result.leaf != leaf || leaf != expected {
@@ -569,7 +621,7 @@ func mixedHTTPS(t *testing.T, original string, workload string) {
 					t.Fatalf("visit %d missing or mismatched terminal, blocked=%v", visit, blocked)
 				}
 				basis := facts.Selection.RankBasis
-				if (basis == "short_connection_exploration") != (repeatedWait && visit == 3 && lateAt != 2) ||
+				if (basis == "short_connection_exploration") != (singleRetry && visit == 2 && lateAt == 0 || repeatedWait && visit == 3 && lateAt != 2) ||
 					(basis == "post_hello_reply_preferred") != (repeatedWait && visit > 3 && lateAt == 0) {
 					t.Fatalf("visit %d had unexpected basis %s", visit, basis)
 				}

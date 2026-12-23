@@ -46,6 +46,15 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private var lastStartedMs: Long? = null
     private var waitingStarts: ((Boolean) -> Unit)? = null
 
+    // The service supplies SystemClock.elapsedRealtime, which advances during suspend.
+    fun elapsedRealtimeMs(): Long = nowMs()
+
+    fun canReobserve(): Boolean = synchronized(lock) { !retired && isSessionLive() }
+
+    fun reportRouteEvent(event: String) {
+        runCatching { if (canReobserve()) recordEvent(event) }
+    }
+
     // Called by the serialized binding transaction, never by a raw
     // onAvailable callback. A rollback can also restore a committed route.
     fun onBindingChanged(ready: Boolean) = synchronized(lock) {

@@ -201,6 +201,22 @@ func (e *runtimeEnhancementTargetLearningEntry) nextShortSample(plan shortCovera
 			other = plan.measure.comparable(other)
 		}
 		n := len(other)
+		// There is only one pending offer. A discovery published just
+		// before the third original receipt can block a paid confirmation
+		// for the entire cross-target cooldown. Collect the missing
+		// original on the ordinary path instead. This neither reserves
+		// the peer nor confirms it: the next receipt must qualify again.
+		if plan.early && plan.backupGroup && plan.measure == measureNone && required == 1 && n == 1 &&
+			len(plan.responses) == shortExplorationSamples-1 && plan.responses[len(plan.responses)-1].AttemptID == plan.primary.AttemptID &&
+			plan.confirmationEvidence(other) != 0 {
+			return shortCoverageSelection{index: -1}
+		}
+		// An opaque reply is weak evidence. Do not keep spending a full
+		// request on the same peer when even its best arrival did not help.
+		// A different phase, real failure or positive confirmation is independent.
+		if plan.measure.isBurst() && plan.retry == nil && n > 0 && !worthBurstRetry(other, plan.slowFloor, plan.now) {
+			continue
+		}
 		if keepMeasured && n == 0 || n < required || plan.early && (required != 0 || n != 0) || n >= shortExplorationSamples && !plan.spaceTrials {
 			continue
 		}
@@ -334,8 +350,17 @@ func allDeliveredTrials(rows []runtimeScopedResponseStart) bool {
 // independent rounds, the current target and no intervening change of
 // response phase. This chooses between existing authorized slots only.
 func (p *shortCoverage) confirmationWait(peer []runtimeScopedResponseStart) uint32 {
-	if !p.matchedFallback || p.retry != nil || p.early || p.spaceTrials || p.paced != nil || p.measure.dataBoundary() ||
-		len(peer) == 0 || len(peer) >= shortExplorationSamples || len(p.responses) < shortExplorationSamples ||
+	if p.early || len(p.responses) < shortExplorationSamples {
+		return 0
+	}
+	return p.confirmationEvidence(peer)
+}
+
+// Before the full sample count this evidence may only postpone a new
+// discovery. Only confirmationWait can give a measured branch priority.
+func (p *shortCoverage) confirmationEvidence(peer []runtimeScopedResponseStart) uint32 {
+	if !p.matchedFallback || p.retry != nil || p.spaceTrials || p.paced != nil || p.measure.dataBoundary() ||
+		len(peer) == 0 || len(peer) >= shortExplorationSamples ||
 		p.primary.CandidateIdentity != p.query.OriginalCandidateIdentity || len(p.query.Candidates) < 3 {
 		return 0
 	}
@@ -389,6 +414,9 @@ func (p *shortCoverage) sampleOrder(c routing.ScopedNativeRankCandidate, samples
 		// entered the shortlist. Break ties by its slowest real reply.
 		_, high := responseRange(samples)
 		return explorationChoice{priority: exploreConfirm, wait: high}
+	}
+	if p.measure.dataBoundary() && len(samples) == 0 && c.Identity == p.query.OriginalCandidateIdentity && p.primary.CandidateIdentity != c.Identity {
+		return explorationChoice{priority: exploreDirection}
 	}
 	if p.measure.dataBoundary() && len(samples) > 0 {
 		_, wait := responseRange(samples)

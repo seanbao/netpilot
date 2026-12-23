@@ -80,12 +80,24 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 		network = fmt.Sprintf("%s%d", network, opt.network)
 	}
 
+	tcpConcurrent := GetTcpConcurrent()
+	if network == "tcp" && tcpConcurrent && opt.tcpConnectCollector != nil &&
+		opt.resolvedDestinationGuard != nil && opt.prefer == 0 && !opt.tfo {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		if r := resolver.ConcurrentDialResolver(ctx, host, opt.resolver); r != nil {
+			return dialFamilies(ctx, host, port, opt, r)
+		}
+	}
 	ips, port, err := parseAddr(ctx, network, address, opt)
 	if err != nil {
 		return nil, err
 	}
-
-	tcpConcurrent := GetTcpConcurrent()
 
 	switch network {
 	case "tcp4", "tcp6", "udp4", "udp6":

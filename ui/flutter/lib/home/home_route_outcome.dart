@@ -18,6 +18,14 @@ enum HomeRouteOutcome {
   unrecorded;
 
   static HomeRouteOutcome of(RuntimeObservationView flow) {
+    final review = flow.routeDecision?.review;
+    if (flow.routeSource == RuntimeRouteSource.unknown) return unrecorded;
+    // The policy receipt takes precedence over a changed exit name. Neither
+    // a fixed route nor a single eligible exit demonstrates a better path.
+    if (review?.basis == RuntimeSelectionBasis.fixed ||
+        review?.basis == RuntimeSelectionBasis.onlyEligible) {
+      return single;
+    }
     if (flow.routeSource == RuntimeRouteSource.netpilot) {
       return switch (flow.routeDecision?.reason) {
         RuntimeRouteChangeReason.trial => trial,
@@ -33,14 +41,13 @@ enum HomeRouteOutcome {
         _ => changed,
       };
     }
-    final review = flow.routeDecision?.review;
-    if (flow.routeSource != RuntimeRouteSource.yaml) return unrecorded;
     if (review == null) {
       return flow.routeDecision?.originalAdapter.isNotEmpty == true
           ? originalRule
           : unrecorded;
     }
     if (review.detail?.deferredTrial == true) return deferred;
+    if (review.detail == RuntimeSelectionDetail.tcpConnectRace) return compared;
     return switch (review.basis) {
       RuntimeSelectionBasis.exploration => trial,
       RuntimeSelectionBasis.fallback => fallback,

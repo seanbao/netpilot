@@ -525,7 +525,35 @@ class HomeController extends ChangeNotifier {
     if (!identical(_operationCoordinator.state, value)) {
       _runtimeApplyOperationOwner = null;
     }
+    _replaceOperation(value);
+  }
+
+  Timer? _operationErrorTimer;
+
+  // Own the lifetime alongside the operation, independent of shell rebuilds,
+  // fold transitions and duplicate views in stacked pages.
+  void _replaceOperation(UiOperationState value) {
+    final previous = _operation;
     _operationCoordinator.replaceState(value);
+    final error = value.error;
+    if (identical(previous.error, error) && previous.busy == value.busy) return;
+    _operationErrorTimer?.cancel();
+    _operationErrorTimer = null;
+    if (_disposed ||
+        value.busy ||
+        error == null ||
+        error.kind != UiMessageKind.bridgeError) {
+      return;
+    }
+    _operationErrorTimer = Timer(const Duration(seconds: 8), () {
+      dismissOperationError(error);
+    });
+  }
+
+  void dismissOperationError(UiMessage owner) {
+    if (_disposed || !identical(_operation.error, owner)) return;
+    _commit(() => _replaceOperationPreservingRuntimeApplyOwner(
+        _operation.clearMessages()));
   }
 
   bool get _ownsRuntimeApplyOperation => identical(
@@ -534,7 +562,7 @@ class HomeController extends ChangeNotifier {
       );
 
   void _claimRuntimeApplyOperation(UiOperationState value) {
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = _operation;
   }
 
@@ -550,7 +578,7 @@ class HomeController extends ChangeNotifier {
       _runtimeApplyOperationOwner = null;
       return false;
     }
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = retainOwner ? _operation : null;
     return true;
   }
@@ -559,7 +587,7 @@ class HomeController extends ChangeNotifier {
     UiOperationState value,
   ) {
     final preserveOwner = _ownsRuntimeApplyOperation;
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = preserveOwner ? _operation : null;
   }
 
@@ -648,7 +676,8 @@ class HomeController extends ChangeNotifier {
     return _sessionWins;
   }
 
-  final stallHints = LiveStallHintController();
+  final stallHints = LiveStallHintController()
+    ..resume(DateTime.now().millisecondsSinceEpoch);
   Future<RuntimeConfigView>? _stallRead;
   RuntimeEvidenceOwner? _stallOwner;
   int _lastStallReadMs = 0;
@@ -798,10 +827,11 @@ class HomeController extends ChangeNotifier {
         _workspace.profile != null &&
         _workspace.runtimeConfig?.routingPolicy?.authoritative != true &&
         !_runtimeRefresh.inProgress) {
-      unawaited(refreshRuntimeData(force: true));
+      unawaited(refreshRuntimeData(force: true, reportFailure: false));
     }
     if (route == HomeRoute.advancedDiagnostics) {
-      unawaited(refreshRuntimeData(force: true, full: true));
+      unawaited(
+          refreshRuntimeData(force: true, full: true, reportFailure: false));
       unawaited(syncHostDiagnostics());
       unawaited(syncNotificationPermission(ensureFreshAfterActive: true));
     }
@@ -817,7 +847,11 @@ class HomeController extends ChangeNotifier {
     }
     _lifecycleState = state;
     _statusPolling.setForeground(state == 'resumed');
-    if (state != 'resumed') stallHints.hide();
+    if (state == 'resumed') {
+      stallHints.resume(DateTime.now().millisecondsSinceEpoch);
+    } else {
+      stallHints.hide();
+    }
     if (state != 'resumed' && _profileSwitchInProgress) {
       ++_profileSwitchEpoch;
     }
@@ -834,7 +868,7 @@ class HomeController extends ChangeNotifier {
       unawaited(
         syncNotificationPermission(ensureFreshAfterActive: true),
       );
-      unawaited(refreshRuntimeData(force: true));
+      unawaited(refreshRuntimeData(force: true, reportFailure: false));
       if (_importedRulesToggleAction.hasPendingOutcome) {
         unawaited(setSmartRouting(_smartRouting));
       }
@@ -962,6 +996,9 @@ class HomeController extends ChangeNotifier {
 
   void _publishChanges({bool trafficOnly = false}) {
     if (_disposed) return;
+    if (stallHints.value != null && _stallOwner != _liveStallOwner) {
+      stallHints.hide();
+    }
     final traffic = _tunnelStatus.runtime.monitor?.sessionNodeTraffic;
     if (!mapEquals(_sessionNodeTraffic.value, traffic)) {
       _sessionNodeTraffic.value = traffic;
@@ -1027,6 +1064,7 @@ class HomeController extends ChangeNotifier {
     _selectorProbes.dispose();
     _presentationRevision.dispose();
     _sessionNodeTraffic.dispose();
+    _operationErrorTimer?.cancel();
     _operationCoordinator.dispose();
     _runtimeRefresh.dispose();
     _uiSession.dispose();

@@ -464,3 +464,91 @@ func TestOpeningBatchPlanAndReadDeadlines(t *testing.T) {
 		}
 	}
 }
+
+// All admission and credential checks precede this reduction. A single
+// genuine pending read can survive reporting of the other dial attempts.
+// A reply, stale admission, different route or orphan cannot be ignored.
+func TestOpeningDialSet(t *testing.T) {
+	for _, direction := range []string{"DIRECT", "Review"} {
+		for _, scenario := range []string{"connected", "one", "reordered", "other", "unexpected", "early", "expired", "orphan", "unpaired", "duplicate", "connect", "wrongkey", "response", "error", "trial", "chain", "later", "nonpassive", "oldwave", "progress", "fallback", "extra"} {
+			t.Run(direction+"/"+scenario, func(t *testing.T) {
+				target := routing.TargetIdentity{Value: "cold.example", Protocol: routing.TargetTCP}
+				prior := &runtimeScopedSelectionPrior{actual: direction, attempt: "one", ticket: &runtimeScopedSelectionTicket{issued: 1000}}
+				prior.plan.Primary.Name = direction
+				prior.capture.metadata.AdapterChain = []string{direction}
+				req := &runtimeScopedSelectionTicket{issued: 1300}
+				req.key.Target = target
+				req.facts.Query.OriginalAdapter = direction
+				key := routing.TargetEvidenceKey{Level: routing.TargetEvidenceDial, Target: target, Path: prior.plan.Primary}
+				record := routing.TargetEvidenceRecord{Key: key}
+				e := runtimeEnhancementTargetLearningEntry{}
+				for _, id := range []string{"one", "two"} {
+					a := RuntimeEnhancementTargetTransferAdoption{ObservedAtUnixMS: 1010, Stage: "adapter_return", AttemptID: id, CandidateIdentity: direction, AdapterChain: []string{direction},
+						Selection: RuntimeEnhancementTargetSelectionFacts{SelectedCandidateIdentity: direction, ActualAttemptLane: "rank_selected", RankBasis: string(routing.RoutePlanReasonOriginalPreferred)}}
+					e.adoptions = append(e.adoptions, a)
+					r := routing.TargetObservation{AttemptID: id, RequestID: id, Key: key, Source: routing.TargetEvidencePassive, StartedAtUnixMS: 1001, ObservedAtUnixMS: 1010, ValidUntilUnixMS: 9000, Outcome: routing.TargetEvidenceUnknown}
+					record.Events = append(record.Events, r)
+					if scenario == "one" {
+						break
+					}
+				}
+				if direction == "DIRECT" || scenario == "connect" {
+					v := record.Events[0]
+					v.RequestID += ":target_tcp_connected"
+					v.Outcome = routing.TargetEvidenceSuccess
+					record.Events = append(record.Events, v)
+				}
+				want := false
+				switch scenario {
+				case "one", "connected":
+					want = true
+				case "reordered":
+					record.Events[0], record.Events[1] = record.Events[1], record.Events[0]
+					want = true
+				case "other":
+					e.adoptions[0].CandidateIdentity = "other"
+				case "unexpected":
+					prior.attempt = "elsewhere"
+				case "early":
+					record.Events[0].StartedAtUnixMS = 999
+				case "expired":
+					record.Events[0].ValidUntilUnixMS = req.issued
+				case "orphan":
+					record.Events[0].AttemptID = "other"
+				case "unpaired":
+					record.Events = record.Events[1:]
+				case "duplicate":
+					record.Events[0] = record.Events[1]
+				case "connect":
+					want = direction == "DIRECT"
+				case "wrongkey":
+					record.Key.Path.Name = "new"
+				case "response":
+					e.adoptions[1].DownloadBytes = 1024
+				case "error":
+					record.Events[1].Outcome = routing.TargetEvidenceFailure
+				case "trial":
+					e.adoptions[1].Selection.TrialIdentitySHA256 = "trial"
+				case "chain":
+					e.adoptions[1].AdapterChain[0] = "other"
+				case "later":
+					record.Events[1].ObservedAtUnixMS = 1310
+				case "nonpassive":
+					record.Events[1].Source = routing.TargetEvidenceActiveProbe
+				case "oldwave":
+					req.issued = prior.ticket.issued + observationFreshnessMS
+				case "progress":
+					e.adoptions[1].Stage = "transport_opened"
+				case "fallback":
+					e.adoptions[1].Selection.ActualAttemptLane = "ordered_prebusiness_fallback"
+				case "extra":
+					record.Events = append(record.Events, record.Events[0])
+				}
+				e.snapshot.Records = []routing.TargetEvidenceRecord{record}
+				if req.openingDials(prior, &e) != want {
+					t.Fatalf("expected %t", want)
+				}
+			})
+		}
+	}
+}

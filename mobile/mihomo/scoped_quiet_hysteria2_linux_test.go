@@ -36,12 +36,16 @@ rules:
 }
 
 type quietQUICPeer struct {
+	start   func(context.Context, net.Conn, M.Metadata) error
 	address string
 	refuse  bool
 }
 
-func (p quietQUICPeer) NewConnection(ctx context.Context, c net.Conn, _ M.Metadata) error {
+func (p quietQUICPeer) NewConnection(ctx context.Context, c net.Conn, m M.Metadata) error {
 	defer c.Close()
+	if p.start != nil {
+		return p.start(ctx, c, m)
+	}
 	dst, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)}}).DialContext(ctx, "tcp4", p.address)
 	if err != nil {
 		return err
@@ -72,10 +76,14 @@ func (quietQUICPeer) NewPacketConnection(context.Context, N.PacketConn, M.Metada
 
 func newQuietQUICPeer(t *testing.T, address string, refuse bool) netip.AddrPort {
 	t.Helper()
+	return newQuietQUICService(t, quietQUICPeer{address: address, refuse: refuse})
+}
+
+func newQuietQUICService(t *testing.T, peer quietQUICPeer) netip.AddrPort {
+	t.Helper()
 	certServer := httptest.NewTLSServer(nil)
 	cert := certServer.TLS.Certificates[0]
 	certServer.Close()
-	peer := quietQUICPeer{address: address, refuse: refuse}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	service, err := hysteria2.NewService[string](hysteria2.ServiceOptions{

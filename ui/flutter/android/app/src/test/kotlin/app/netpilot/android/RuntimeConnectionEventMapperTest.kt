@@ -462,6 +462,26 @@ class RuntimeConnectionEventMapperTest {
     }
 
     @Test
+    fun `a fresh reply on a different path suppresses a timeout hint without changing evidence`() {
+        val stall = snapshot(upload = 392, closedAt = 6_000).copy(
+            host = "site.test", destinationPort = 443, network = "tcp", stallFallbackRecorded = true,
+        )
+        val success = stall.copy(
+            host = "Site.Test.", outbound = "DIRECT", id = "other",
+            closedAt = 6_001, download = 100, closed = true, stallFallbackRecorded = false,
+        )
+        assertTrue(success.hasReplyAfter(stall))
+        assertTrue(success.copy(closedAt = 6_000).hasReplyAfter(stall))
+        assertTrue(success.copy(closed = false, sampledAt = 7_000).hasReplyAfter(stall))
+        assertFalse(success.copy(closedAt = 5_999).hasReplyAfter(stall))
+        assertFalse(success.copy(destinationPort = 8443).hasReplyAfter(stall))
+        assertFalse(success.copy(host = "other.test").hasReplyAfter(stall))
+        assertFalse(success.copy(network = "udp").hasReplyAfter(stall))
+        assertFalse(success.copy(download = 0).hasReplyAfter(stall))
+        assertTrue(stall.stallFallbackRecorded)
+    }
+
+    @Test
     fun `stall hints throttle targets globally and distinguish a recorded fallback`() {
         val throttle = StallHintThrottle()
         assertTrue(throttle.admit("one.test", 443, 100))

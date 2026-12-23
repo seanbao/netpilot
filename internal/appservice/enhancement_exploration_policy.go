@@ -71,8 +71,14 @@ func stableReplyDemand(low, high uint32) bool {
 // hysteresis, but only independent deliveries may earn a return preference.
 // All comparisons use the slowest completed exchange vs the quickest first
 // byte on the other path. No mean, best-of-three or idle time as throughput.
+const interactionLeadMS = 350
+
 func clearInteractionLead(fast, slow int64) bool {
-	return fast > 0 && fast <= promptExchangeMS && slow >= max(4*fast, fast+350)
+	return fast <= promptExchangeMS && separatedInteraction(fast, slow)
+}
+
+func separatedInteraction(fast, slow int64) bool {
+	return fast > 0 && slow >= max(4*fast, fast+interactionLeadMS)
 }
 
 type explorationChoice struct {

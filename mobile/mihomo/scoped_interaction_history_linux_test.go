@@ -23,22 +23,26 @@ import (
 
 func TestScopedFirstPlainRequestAfterRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name, original string
-		withGroup      bool
+		name, original               string
+		withGroup, delayedComparison bool
 	}{
-		{"Review", "Review", false},
-		{"DIRECT", "DIRECT", false},
-		{"rule-and-group", "Review", true},
+		{"Review", "Review", false, false},
+		{"DIRECT", "DIRECT", false, false},
+		{"rule-and-group", "Review", true, false},
+		{"proxy-recovered-with-jitter", "Review", false, true},
+		{"direct-recovered-with-jitter", "DIRECT", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inScopedDirectNamespace(t, func(t *testing.T) { testFirstPlainRequestAfterRestart(t, tc.original, tc.withGroup) })
+			inScopedDirectNamespace(t, func(t *testing.T) {
+				testFirstPlainRequestAfterRestart(t, tc.original, tc.withGroup, tc.delayedComparison)
+			})
 		})
 	}
 }
 
 // Actual SOCKS and direct TCP, no probe or handshake permission, one server.
 // Close the database and replace all native handles before each first visit.
-func testFirstPlainRequestAfterRestart(t *testing.T, original string, withGroup bool) {
+func testFirstPlainRequestAfterRestart(t *testing.T, original string, withGroup, delayedComparison bool) {
 	drainScopedTCPQueueForTest()
 	ip := netip.MustParseAddr("8.8.8.8")
 	const host = "one.example.com"
@@ -47,7 +51,7 @@ func testFirstPlainRequestAfterRestart(t *testing.T, original string, withGroup 
 		t.Fatal(err)
 	}
 	var served atomic.Int32
-	var reversed atomic.Bool
+	var reversed, delayed atomic.Bool
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || r.Host != host || r.URL.Path != "/fixture" {
@@ -58,6 +62,10 @@ func testFirstPlainRequestAfterRestart(t *testing.T, original string, withGroup 
 		leaf := map[string]string{ip.String(): "DIRECT", "127.0.0.2": "HK", "127.0.0.3": "US"}[peer.Addr().String()]
 		if reversed.Load() && (original == "DIRECT") != (leaf == "DIRECT") {
 			time.Sleep(360 * time.Millisecond)
+		} else if reversed.Load() && delayedComparison && delayed.CompareAndSwap(false, true) {
+			// The first trial still wins by over 100 ms, but no longer by
+			// a factor of two. It cannot decide the result on its own.
+			time.Sleep(210 * time.Millisecond)
 		} else if !reversed.Load() && (original == "DIRECT") == (leaf == "DIRECT") {
 			time.Sleep(240 * time.Millisecond)
 		} else if leaf == "HK" {

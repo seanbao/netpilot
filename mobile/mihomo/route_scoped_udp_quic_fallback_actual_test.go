@@ -271,6 +271,10 @@ func scopedQUICFallbackOriginAt(t *testing.T, version quic.Version, early bool, 
 }
 func serveScopedQUICOrigin(t *testing.T, version quic.Version, early bool, sockets ...net.PacketConn) *tls.Config {
 	t.Helper()
+	return serveScopedQUICOriginContent(t, version, early, scopedQUICFallbackBody, sockets...)
+}
+func serveScopedQUICOriginContent(t *testing.T, version quic.Version, early bool, content string, sockets ...net.PacketConn) *tls.Config {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +299,7 @@ func serveScopedQUICOrigin(t *testing.T, version quic.Version, early bool, socke
 			if r.ProtoMajor != 3 || r.TLS == nil || r.TLS.ServerName != "scope.example" {
 				t.Error("unexpected HTTP/3 origin identity")
 			}
-			_, _ = io.WriteString(w, scopedQUICFallbackBody)
+			_, _ = io.WriteString(w, content)
 		}),
 	}
 	for _, pc := range sockets {

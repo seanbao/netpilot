@@ -26,11 +26,12 @@ internal class AndroidPowerWakeSelfHealCoordinator(
     private var pending: Recovery? = null
     private var ticket: AndroidUnderlayRetryCancellation? = null
 
-    @Synchronized fun onDeviceIdleModeChanged(isIdle: Boolean = isDeviceIdle()) {
-        if (retired) return
+    @Synchronized fun onDeviceIdleModeChanged(isIdle: Boolean = isDeviceIdle()): Boolean {
+        if (retired) return false
         val exited = sawIdle && !isIdle
         sawIdle = isIdle
         if (exited) wake(dozeExit = true)
+        return exited
     }
 
     @Synchronized fun onScreenOff() {

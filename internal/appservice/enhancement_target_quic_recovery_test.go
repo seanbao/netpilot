@@ -340,3 +340,108 @@ func TestQUICRollingLimitAcrossDiscoveryWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestQUICWarmRescueRequiresRecentDelivery(t *testing.T) {
+	for _, direct := range []bool{true, false} {
+		for _, mode := range []string{"ready", "late reply", "only two", "small packet", "slow", "stale", "different address", "other network", "without health", "unhealthy", "already paid", "revoked", "rotation", "no budget", "overlap"} {
+			t.Run(fmt.Sprintf("direct=%v/%s", direct, mode), func(t *testing.T) {
+				e, a, d := quicTestCaseWithOrigin(t, direct)
+				ids := a.ranked.OrderedCandidateIdentities
+				candidate := "DIRECT"
+				if direct {
+					candidate = ids[1]
+				}
+				base := d.exchange.ObservedAtUnixMS
+				until := base + 30000
+				var replied atomic.Bool
+				for i := range 2 {
+					d.exchange.AttemptID = fmt.Sprint(i)
+					d.exchange.FirstReplyElapsedMS = 30
+					d.exchange.ObservedAtUnixMS = base + int64(i)*4000
+					d.exchange.StartedAtUnixMS = d.exchange.ObservedAtUnixMS - 30
+					stalled := d.exchange.ObservedAtUnixMS + 1800
+					d.progress = func() (uint32, int64, bool) {
+						if replied.Load() {
+							return 10, 0, true
+						}
+						return 0, stalled, false
+					}
+					e.observeQUICResponse(&d, until, d.exchange.ObservedAtUnixMS)
+				}
+				w := e.quic
+				if w == nil || w.recovery == nil {
+					t.Fatal("missing native stall observations")
+				}
+				backup := quicPath{chain: a.captures[candidate].metadata}
+				for i := range backup.last {
+					backup.last[i] = quicRound{at: base - 1000*int64(i+1), until: until - 1000, reply: 105, progress: quicProgressForTest}
+				}
+				in := routing.ScopedNativeRankInput{NowUnixMS: base + 6200, Health: []routing.ScopedNativeRankHealth{{Identity: candidate, Health: routing.PathHealth{State: routing.PathHealthHealthy, EvidenceCount: 3}}}}
+				through := in.NowUnixMS + 3000
+				switch mode {
+				case "late reply":
+					replied.Store(true)
+				case "only two":
+					backup.last[2] = quicRound{}
+				case "small packet":
+					backup.last[1].progress = func() (uint32, int64, bool) { return 20, 0, false }
+				case "slow":
+					backup.last[1].progress = func() (uint32, int64, bool) { return 650, 0, true }
+				case "stale":
+					backup.last[1].until = through
+				case "different address":
+					w.peer = "8.8.4.4"
+				case "other network":
+					delete(a.captures, candidate)
+				case "without health":
+					in.Health = nil
+				case "unhealthy":
+					in.Health[0].Health.ConsecutiveFailures = 2
+				case "already paid":
+					w.recovery.alternative = candidate
+				case "revoked":
+					off := false
+					if direct {
+						a.lease.private.binding.Permissions.DirectToProxy = &off
+					} else {
+						a.lease.private.binding.Permissions.ProxyToDirect = &off
+					}
+				case "rotation":
+					w.previous = &quicPeerHistory{}
+				case "no budget":
+					w.spent = quicTrialsPerWindow
+				case "overlap":
+					backup.last[0].at = base - 15
+				}
+				w.paths[candidate] = backup
+				got, ttl := w.recoveryCandidate(a, ids, in, through)
+				if mode != "ready" {
+					if got != "" || w.turn.claimed() {
+						t.Fatal("unsupported rescue", got)
+					}
+					return
+				}
+				if got != candidate || ttl != until-1000 || !w.claim(t.Context(), e, in.NowUnixMS) || w.claim(t.Context(), e, in.NowUnixMS) {
+					t.Fatal("missing bounded rescue", got, ttl)
+				}
+			})
+		}
+	}
+}
+
+func TestQUICOpeningWaitCannotWinOnShortACK(t *testing.T) {
+	var delivered atomic.Bool
+	var fast, slow quicPath
+	for i := range fast.last {
+		fast.last[i] = quicRound{at: 4000 - int64(i)*500, until: 10000, reply: 40, progress: quicProgressForTest}
+		slow.last[i] = quicRound{at: 4200 - int64(i)*500, until: 10000, reply: 320, progress: quicProgressForTest}
+	}
+	fast.last[0].progress = func() (uint32, int64, bool) { return 33, 0, delivered.Load() }
+	if fast.stats(5000, 6000).beats(slow.stats(5000, 6000)) {
+		t.Fatal("short ACK won a speed decision")
+	}
+	delivered.Store(true)
+	if !fast.stats(5000, 6000).beats(slow.stats(5000, 6000)) {
+		t.Fatal("later delivery failed to restore eligibility")
+	}
+}

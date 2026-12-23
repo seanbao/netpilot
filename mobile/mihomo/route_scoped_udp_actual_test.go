@@ -26,6 +26,7 @@ import (
 // global targets travel on the actual SOCKS wire, not an interface/public net.
 // No source mapping, permission, packet peer or outcome is synthesized.
 type scopedUDPRelayFixture struct {
+	setupDelay       atomic.Int64
 	firstReplyDelay  atomic.Int64
 	tcp              net.Listener
 	respondToSetup   func(net.Conn)
@@ -124,6 +125,9 @@ func (f *scopedUDPRelayFixture) serve(c net.Conn) {
 	}
 	if _, err := socks5.ReadAddr0(c); err != nil {
 		return
+	}
+	if delay := f.setupDelay.Load(); delay > 0 {
+		time.Sleep(time.Duration(delay))
 	}
 	if f.respondToSetup != nil {
 		f.respondToSetup(c)

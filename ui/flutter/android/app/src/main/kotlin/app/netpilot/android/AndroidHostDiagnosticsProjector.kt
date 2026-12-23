@@ -204,7 +204,7 @@ internal object AndroidHostDiagnosticsProjector {
         if (
             runtime.device == null && runtime.batteryOptimizationIgnored == null &&
             runtime.processExits == null && source.nativeInput == null && source.mainLooper == null &&
-            source.vpnDataPlane == null
+            source.vpnDataPlane == null && source.vpnContinuity == null
         ) {
             return null
         }
@@ -237,6 +237,7 @@ internal object AndroidHostDiagnosticsProjector {
             builder.previousNativeInput = pointer(input.previous)
         }
         runtime.processExits?.forEach { builder.addRecentApplicationExits(it.toProto()) }
+        source.vpnContinuity?.let { builder.vpnContinuity = it }
         source.vpnDataPlane?.let { builder.vpnDataPlane = vpnDataPlane(it) }
         return builder.build()
     }

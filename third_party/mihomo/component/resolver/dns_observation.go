@@ -99,6 +99,7 @@ type DNSObservationRecorder struct {
 	initial   DNSObservation
 	started   time.Time
 	completed atomic.Bool
+	localUDP  bool
 }
 
 // CarryDNSObservationParent copies only telemetry lineage and its capture fence when native code
@@ -143,8 +144,18 @@ func BeginDNSObservation(ctx context.Context, observation DNSObservation) (*DNSO
 		observation.CorrelationKind = "dns_question"
 		observation.CorrelationKey = dnsCorrelation("dns_question", observation.Host+"\x00"+strconv.Itoa(int(observation.QueryType))+"\x00"+strconv.Itoa(int(observation.QueryClass)))
 	}
-	r := &DNSObservationRecorder{holder: holder, initial: observation, started: started}
-	r.publish(observation)
+	// A UDP metadata precheck is a synchronous, local lookup. For a bare
+	// address it often proves nothing about DNS, even on each packet of
+	// the same association. Hold just this pair until the lookup returns.
+	// Network operations still publish their start immediately, including
+	// those which never complete. Preserve the original capture and clock.
+	local := observation.Phase == "pre_match_mapping" && observation.Transport == "udp" &&
+		observation.Host == "" && !observation.IdentityOmitted && !observation.DestinationIsFakeIP &&
+		observation.OriginalIP != "" && observation.OriginalIP == observation.DestinationIP
+	r := &DNSObservationRecorder{holder: holder, initial: observation, started: started, localUDP: local}
+	if !local {
+		r.publish(observation)
+	}
 	ctx = context.WithValue(ctx, dnsObservationSourceKey{}, observation.DNSObservationSource)
 	return r, context.WithValue(ctx, dnsObservationParentKey{}, observation.OperationID)
 }
@@ -177,6 +188,17 @@ func (r *DNSObservationRecorder) Complete(ctx context.Context, result DNSObserva
 	o := r.initial
 	if result.Target != nil {
 		o.DNSObservationTarget = *result.Target
+	}
+	if r.localUDP {
+		if result.Target != nil && result.Err == nil && ctx.Err() == nil && result.FailureKind == "" &&
+			(result.Outcome == "prepared" || result.Outcome == "identity_unverified") &&
+			o.Host == "" && o.HostSource == "destination_ip" &&
+			(o.HostConfidence == "missing" || o.HostConfidence == "observed") &&
+			o.DNSValidUntilUnixMS == 0 && !o.DestinationIsFakeIP &&
+			o.OriginalIP == r.initial.OriginalIP && o.DestinationIP == o.OriginalIP {
+			return // Connection evidence already holds this exact endpoint.
+		}
+		r.publish(r.initial)
 	}
 	o.Stage = "completed"
 	o.EndedUnixNS = time.Now().UnixNano()

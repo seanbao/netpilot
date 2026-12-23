@@ -474,7 +474,10 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 	}
 	haveLive := canTime && live != nil && len(live.siblingTLS) >= 3
 	haveRecent := live != nil && len(live.revisits) > 0 && live.observedAt <= in.NowUnixMS && in.ColdOriginalIdentity == q.OriginalCandidateIdentity && len(in.Health) == 0
-	if v == nil || !v.has(t.key.Scope.ProfileID) && !haveLive && !haveRecent ||
+	var endpoint endpointPrediction
+	canMap := in.ColdOriginalIdentity != "" && in.ColdOriginalIdentity == q.OriginalCandidateIdentity && len(in.Health) == 0 &&
+		endpoint.possible(t, live, in.NowUnixMS, through)
+	if v == nil || !v.has(t.key.Scope.ProfileID) && !haveLive && !haveRecent && !canMap ||
 		!p.passiveRuleContextKnown(t.key) ||
 		!p.collection.private.catalog.shortExplorationAllowed(t.lease, q) || !speedBranches(q, t.lease.private.binding.Permissions) {
 		return
@@ -494,12 +497,12 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 	var ok bool
 	sessionOnly := t.key.Scope.Network.StableUnderlaySHA256 == ""
 	if sessionOnly {
-		if !haveRecent {
+		if !haveRecent && !canMap {
 			return
 		}
 		keys, ok = p.sessionRevisitKeys(t.key, q, now)
 	} else {
-		keys, ok = p.interactionLookup(t.key, q, now, canTime || len(in.BackupChallengers) >= 2)
+		keys, ok = p.interactionLookup(t.key, q, now, canTime || canMap || len(in.BackupChallengers) >= 2)
 		if ok {
 			row = v.exact[keys.key]
 		}
@@ -524,6 +527,9 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 		}
 	}
 	if sessionOnly && !short {
+		if canMap && t.historyHold == "" {
+			endpoint.predictInSession(t, in, v, live, keys, through)
+		}
 		return
 	}
 	var winner string
@@ -541,10 +547,16 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 		}
 		winner, until = row.winner, row.expires
 	} else {
+		if canMap && !sessionOnly && t.historyHold == "" && endpoint.predict(t, in, v, live, keys, through) {
+			return
+		}
 		if canTime && keys.service != "" {
 			// Optional evidence cannot change the plan, its expiry or
 			// admission. Only the original, sealed pair may consume it.
 			t.siblingTiming = t.siblingProposal(keys, v, live, now, through)
+			if t.predictServiceOpening(in, through) {
+				return
+			}
 		}
 		if len(in.BackupChallengers) < 2 {
 			return
@@ -654,10 +666,16 @@ func (d shortSerialDemand) originalDeadline(e runtimeEnhancementTargetLearningEn
 	if len(peer) != int(d.baseline)-1 {
 		return 0
 	}
-	low, _ := responseRange(recent)
+	low, high := responseRange(recent)
 	for i, r := range peer {
-		if !whole(r) || !r.explored || r.interactionEnd < r.StartedAtUnixMS || r.interactionEnd >= recent[len(recent)-1].StartedAtUnixMS ||
-			low < confirmationThreshold(max(r.ElapsedMS, uint32(r.interactionEnd-r.StartedAtUnixMS))) {
+		if !whole(r) || !r.explored || r.interactionEnd < r.StartedAtUnixMS || r.interactionEnd >= recent[len(recent)-1].StartedAtUnixMS {
+			return 0
+		}
+		// A restored path must meet the same paid-delivery margin as
+		// ordinary coverage. Three stable arrivals can justify confirming
+		// a smaller gain, even with only two authorized candidates.
+		cost := max(r.ElapsedMS, uint32(r.interactionEnd-r.StartedAtUnixMS))
+		if low < confirmationThreshold(cost) && !(usefulConfirmation(cost, low) && stableReplyDemand(low, high)) {
 			return 0
 		}
 		peer[i].ObservedAtUnixMS = r.interactionEnd

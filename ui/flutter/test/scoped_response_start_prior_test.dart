@@ -15,6 +15,7 @@ import 'package:netpilot/bridge/scoped_target_transfer_models.dart';
 
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/product_test_fonts.dart';
+import 'support/route_review_capture.dart';
 
 // Synthetic detached diagnostics exercise reading/display, not Native custody.
 const _candidate = 'actual-root/original-branch';
@@ -332,6 +333,104 @@ void main() {
             snapshotUnixMs: page.readUnixMs),
         hasLength(8));
   });
+  for (final (width, scale, lang) in [
+    (320, 1.55, AppLanguage.en),
+    (394, 1.0, AppLanguage.zh),
+    (841, 1.1, AppLanguage.zh),
+  ]) {
+    testWidgets('captured medians stay on one comparable stage at $width',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width.toDouble(), 740);
+      addTearDown(tester.view.reset);
+      final entry = _entry();
+      final direct = entry.paths.last.deepCopy()..candidateIdentity = 'DIRECT';
+      direct.path
+        ..type = 'direct'
+        ..name = '';
+      entry.paths.add(direct);
+      entry.responseStartPriors.add(entry.responseStartPriors.first.deepCopy()
+        ..candidateIdentity = 'DIRECT'
+        ..waitingP50Ms = 120
+        ..sampleCount = 6);
+      for (final p in [...entry.responseStartPriors]) {
+        entry.responseStartPriors.add(p.deepCopy()
+          ..measurementKind = 'short_exchange_waiting'
+          ..waitingP50Ms = (p.candidateIdentity == 'DIRECT' ? 210 : 489));
+      }
+      Future<void> render() async {
+        final page = await _read(entry);
+        await tester.pumpWidget(AppStringsScope(
+            language: lang,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                theme: width == 320 ? ThemeData.dark() : ThemeData.light(),
+                home: Builder(
+                    builder: (c) => MediaQuery(
+                        data: MediaQuery.of(c)
+                            .copyWith(textScaler: TextScaler.linear(scale)),
+                        child: RepaintBoundary(
+                            key: routeReviewBoundary,
+                            child: Scaffold(
+                                body: SingleChildScrollView(
+                                    padding: const EdgeInsets.all(14),
+                                    child: ScopedTargetResultPanel(
+                                        record: ScopedTargetTransferRecordView(
+                                            page.facts.entries.single),
+                                        readUnixMs: page.readUnixMs,
+                                        capturedSnapshot: true,
+                                        nowUnixMs: cacheNow,
+                                        summarizeConfirmedOutcome:
+                                            true)))))))));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await render();
+      final chart = find.byKey(const Key('route-timing-comparison'));
+      final tab = find.byKey(const ValueKey('timing-stage-read'));
+      expect(chart, findsOneWidget);
+      expect(
+          find.descendant(of: chart, matching: find.textContaining('489 ms')),
+          findsOneWidget);
+      expect(find.descendant(of: chart, matching: find.textContaining('86 ms')),
+          findsNothing);
+      await tester.ensureVisible(tab);
+      await tester.pumpAndSettle();
+      await captureRouteReview(tester, 'comparison-$width');
+      await tester.tap(tab);
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(of: chart, matching: find.textContaining('489 ms')),
+          findsNothing);
+      expect(
+          find.descendant(
+              of: chart, matching: find.textContaining('120 ms · 6')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: chart,
+              matching: find
+                  .textContaining(lang == AppLanguage.zh ? '握手' : 'handshake')),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await captureRouteReview(tester, 'first-read-$width');
+      direct.path.graphGeneration = Int64(8);
+      await render();
+      expect(chart, findsNothing);
+      direct.path.graphGeneration = Int64(7);
+      // Only one path is eligible at each phase. Never join one path's
+      // earlier handshake and another's short exchange to infer a gain.
+      entry.responseStartPriors.removeWhere((p) =>
+          p.candidateIdentity == 'DIRECT' &&
+          p.measurementKind == 'short_exchange_waiting');
+      entry.responseStartPriors.first
+        ..eligibleForRank = false
+        ..state = 'observed_only';
+      await render();
+      expect(chart, findsNothing);
+    });
+  }
   final invalid =
       <String, void Function(pb.RuntimeEnhancementTargetCacheEntry)>{
     'wrong identity kind': (e) =>

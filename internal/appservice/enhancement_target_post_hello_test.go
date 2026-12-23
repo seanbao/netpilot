@@ -346,3 +346,267 @@ func TestPostHelloLiveWaitWithdrawnBeforeAndAfterSelection(t *testing.T) {
 		}
 	}
 }
+
+// This sample represents the original native interval measured while
+// waiting for an encrypted reply. No business outcome is asserted.
+func retryAfterHello(t *testing.T) (*runtimeEnhancementTargetLearner, runtimeEnhancementTargetLearningEntry, *runtimeScopedTransferFlow, RuntimeEnhancementTargetOutcome, chan struct{}) {
+	t.Helper()
+	p, e, f, x := heldOpening(t)
+	f.learner = p
+	yes := true
+	f.lease.private.binding.Permissions.Hedge = &yes
+	policy := &p.collection.private.planning.Behavior
+	policy.MaxParallelAttempts = 2
+	policy.FallbackPermissions.AllowHedge = true
+	x.Kind = "transport_progress"
+	x.Windows[0].Terminal = false
+	x.Selection.ActualAttemptLane = "tls_hello_race"
+	e.responseStarts = e.responseStarts[1:]
+	s := &e.responseStarts[0]
+	s.StartedAtUnixMS -= 2000
+	s.ObservedAtUnixMS -= 2000
+	f.facts.StartedAtUnixMS = s.StartedAtUnixMS
+	f.facts.StartedUnixNS = s.StartedAtUnixMS * 1_000_000
+	done := make(chan struct{})
+	s.postHelloCancel = done
+	s.postHelloBlocked = 8500 * time.Millisecond
+	e.lastTLSHelloRace = &RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: "US", SecondaryCandidateIdentity: "DIRECT", WinnerCandidateIdentity: "US", WinnerAttemptID: s.AttemptID, ClientHelloToServerHelloUS: 80000, ObservedAtUnixMS: s.ObservedAtUnixMS}
+	return p, e, f, x, done
+}
+
+func TestPostHelloRetryStrictEvidence(t *testing.T) {
+	for _, mode := range []string{"active", "winner second", "late data", "caller close", "short", "unrelated", "unmeasured", "other peer", "another delivery", "not raced", "not authorized", "download", "progress", "stale", "budget", "duplicate", "too long", "clock drift", "claimed"} {
+		t.Run(mode, func(t *testing.T) {
+			p, e, f, x, done := retryAfterHello(t)
+			now := x.ObservedAtUnixMS
+			s, r := &e.responseStarts[0], e.lastTLSHelloRace
+			switch mode {
+			case "winner second":
+				r.PrimaryCandidateIdentity, r.SecondaryCandidateIdentity = r.SecondaryCandidateIdentity, r.PrimaryCandidateIdentity
+			case "late data":
+				close(done)
+			case "caller close":
+				s.postHelloCancel = nil
+			case "short":
+				s.postHelloBlocked = 7999 * time.Millisecond
+			case "too long":
+				s.postHelloBlocked = 16 * time.Second
+			case "clock drift":
+				s.ObservedAtUnixMS += 3000
+			case "unrelated":
+				r.WinnerAttemptID = "unrelated"
+			case "unmeasured":
+				r.ClientHelloToServerHelloUS = 0
+			case "other peer":
+				r.SecondaryCandidateIdentity = "HK"
+			case "another delivery":
+				s.ShortExchangeMS = 2
+			case "not raced":
+				x.Selection.ActualAttemptLane = "rank_selected"
+			case "not authorized":
+				f.lease.private.binding.Permissions.Hedge = nil
+			case "download":
+				s.PayloadMS = 300
+			case "progress":
+				s.InitialDataMS = 20
+			case "stale":
+				now += observationFreshnessMS + 1
+			case "budget":
+				e.shortBudget = &runtimeShortExplorationBudget{StartedUnixMS: now, Reserved: []uint16{0, 0, 1}}
+			case "duplicate":
+				e.responseStarts = append(e.responseStarts, *s)
+			}
+			fresh := p.stageShortExploration(e, f, x, now, nil)
+			o := fresh.shortOffer
+			if mode != "active" && mode != "winner second" && mode != "claimed" {
+				if o != nil || fresh.shortBudget != e.shortBudget {
+					t.Fatal("invalid retry")
+				}
+				return
+			}
+			if o == nil || !o.retryOnly || !o.postHello || o.candidate != "DIRECT" || o.waits[1] != done || fresh.shortBudget.Reserved[2] != 1 {
+				t.Fatal("missing live retry")
+			}
+			ticket := &runtimeScopedSelectionTicket{learner: p, lease: f.lease, captures: map[string]runtimeScopedNativeChainCapture{"US": s.chain}}
+			if !ticket.waitingSourceCurrent(&fresh, o, now) || ticket.waitingSourceCurrent(&fresh, o, now+observationFreshnessMS+1) {
+				t.Fatal("not bound to this immediate demand")
+			}
+			if mode == "claimed" {
+				if !o.claim(context.Background(), now) || o.claim(context.Background(), now) {
+					t.Fatal("one-shot trial reused")
+				}
+				fresh.shortAttempt = shortAttemptState{offer: o, terminal: true, answered: true, shortReply: true, postHelloReply: true, at: now}
+				if ticket.postHelloReply(&fresh, now, now) != nil {
+					t.Fatal("one wait persisted a preference")
+				}
+			}
+			close(done)
+			if ticket.waitingSourceCurrent(&fresh, o, now) || o.claim(context.Background(), now) {
+				t.Fatal("late response failed to veto")
+			}
+		})
+	}
+}
+
+func TestPostHelloRetryDelayedDemandKeepsOriginalDebit(t *testing.T) {
+	for _, spent := range []bool{true, false} {
+		p, e, f, x, _ := retryAfterHello(t)
+		now := x.ObservedAtUnixMS
+		e = p.stageShortExploration(e, f, x, now, nil)
+		first := e.shortOffer
+		if first == nil || spent && !first.claim(context.Background(), now) {
+			t.Fatal("missing first debit")
+		}
+		start := now + 4300
+		if e.awaitingShortResult(start) && !spent {
+			t.Fatal("expired demand stayed active")
+		}
+		reply := RuntimeEnhancementResponseStartTiming{AttemptID: "next", CandidateIdentity: "US", StartedAtUnixMS: start, FinishedAtUnixMS: start + 120, Elapsed: 120 * time.Millisecond, chain: e.responseStarts[0].chain}
+		e.snapshot.Limits.TTLMS = 60000
+		e.retainResponseStart(reply, x.Query, start+125)
+		done := make(chan struct{})
+		reply.postHelloCancel = done
+		reply.postHelloClosed = start + 9000
+		reply.postHelloBlocked = 8500 * time.Millisecond
+		e.retainResponseStart(reply, x.Query, reply.postHelloClosed)
+		x.AttemptID = reply.AttemptID
+		x.ObservedAtUnixMS = reply.postHelloClosed
+		out := e.offerAfterHello(f, x, e.responseStarts, x.ObservedAtUnixMS, x.ObservedAtUnixMS+60000)
+		if out.shortBudget != e.shortBudget || out.shortBudget.Reserved[2] != 1 {
+			t.Fatal("changed debit")
+		}
+		if spent {
+			if out.shortOffer != nil {
+				t.Fatal("claimed credit reused")
+			}
+		} else if out.shortOffer == nil || out.shortOffer.retryOnly || out.shortOffer.waits[1] != done || first.claim(context.Background(), x.ObservedAtUnixMS) {
+			t.Fatal("second wait did not supersede stale request")
+		}
+	}
+}
+
+func TestPostHelloShortRetryUsesDistinctRevocableWaits(t *testing.T) {
+	for _, mode := range []string{"ready", "first race", "single", "late", "overlap", "same socket", "same veto", "too short", "different duration", "body", "trial", "revoke", "other path", "older wait", "slow retry", "lost race", "not authorized"} {
+		t.Run(mode, func(t *testing.T) {
+			p, e, f, x, lastCancel := retryAfterHello(t)
+			now := x.ObservedAtUnixMS
+			firstCancel := make(chan struct{})
+			last := e.responseStarts[0]
+			last.StartedAtUnixMS, last.ObservedAtUnixMS, last.postHelloBlocked = now-3200, now-3080, 3*time.Second
+			first := last
+			first.AttemptID, first.postHelloCancel = "first", firstCancel
+			first.StartedAtUnixMS, first.ObservedAtUnixMS, first.postHelloClosed = now-6600, now-6480, now-3400
+			e.lastTLSHelloRace.ObservedAtUnixMS = last.ObservedAtUnixMS
+			f.facts.StartedAtUnixMS, f.facts.StartedUnixNS = last.StartedAtUnixMS, last.StartedAtUnixMS*1_000_000
+			switch mode {
+			case "first race":
+				e.lastTLSHelloRace.WinnerAttemptID, e.lastTLSHelloRace.ObservedAtUnixMS = first.AttemptID, first.ObservedAtUnixMS
+				x.Selection.ActualAttemptLane = "rank_selected"
+			case "overlap":
+				first.postHelloClosed = last.StartedAtUnixMS
+			case "same socket":
+				first.AttemptID = last.AttemptID
+			case "same veto":
+				first.postHelloCancel = lastCancel
+			case "too short":
+				first.postHelloBlocked = postHelloWatchMin - time.Millisecond
+			case "different duration":
+				first.postHelloBlocked = postHelloWatchMin
+				last.postHelloBlocked += time.Millisecond
+			case "body":
+				first.InitialDataMS = 23
+			case "trial":
+				first.explored = true
+			case "late":
+				close(firstCancel)
+			case "revoke":
+				close(lastCancel)
+			case "other path":
+				first.CandidateIdentity = "DIRECT"
+			case "older wait":
+				first.StartedAtUnixMS -= 3500
+				first.ObservedAtUnixMS -= 3500
+				first.postHelloClosed -= 3500
+			case "slow retry":
+				now += observationFreshnessMS + 1
+			case "lost race":
+				e.lastTLSHelloRace.WinnerAttemptID = "unrelated"
+			case "not authorized":
+				f.lease.private.binding.Permissions.Hedge = nil
+			}
+			e.responseStarts = []runtimeScopedResponseStart{last, first}
+			if mode == "single" {
+				e.responseStarts = e.responseStarts[:1]
+			}
+			fresh := p.stageShortExploration(e, f, x, now, nil)
+			if mode != "ready" && mode != "first race" {
+				if fresh.shortOffer != nil || fresh.shortBudget != nil {
+					t.Fatal("insufficient proof earned a turn")
+				}
+				return
+			}
+			o := fresh.shortOffer
+			if o == nil || !o.retryOnly || !o.postHello || o.waits[0] != firstCancel || o.waits[1] != lastCancel || o.candidate != "DIRECT" {
+				t.Fatal("missing one authorized trial", o)
+			}
+			ticket := &runtimeScopedSelectionTicket{learner: p, lease: f.lease, captures: map[string]runtimeScopedNativeChainCapture{"US": last.chain}}
+			if !ticket.waitingSourceCurrent(&fresh, o, now) {
+				t.Fatal("admission failed")
+			}
+			if mode == "ready" {
+				close(firstCancel)
+			} else {
+				close(lastCancel)
+			}
+			if ticket.waitingSourceCurrent(&fresh, o, now) || o.claim(t.Context(), now) {
+				t.Fatal("late reply did not revoke offer")
+			}
+		})
+	}
+}
+
+func TestPostHelloNoTimingLeadFromBlockedHandshakes(t *testing.T) {
+	for _, mode := range []string{"held", "short pair", "parallel pair", "late", "single short", "real exchange", "real block"} {
+		t.Run(mode, func(t *testing.T) {
+			samples := shortChangeSamples(t, "path", 80000, 10, 11, 9, 10, 11)
+			stop := make(chan struct{})
+			samples[0].postHelloClosed, samples[0].postHelloCancel, samples[0].postHelloBlocked = 88100, stop, 8*time.Second
+			for i := 1; i < len(samples); i++ {
+				samples[i].StartedAtUnixMS += 9000
+				samples[i].ObservedAtUnixMS += 9000
+				if mode == "real exchange" {
+					samples[i].ShortExchangeMS = 40
+					samples[i].shortObserved = samples[i].StartedAtUnixMS + 40
+				}
+				if mode == "real block" {
+					samples[i].InitialDataMS = 80
+				}
+			}
+			want := uint32(4)
+			switch mode {
+			case "held":
+				want = 0
+			case "short pair", "parallel pair":
+				samples[0].postHelloClosed, samples[0].postHelloBlocked = 83100, 3*time.Second
+				samples[1].postHelloClosed, samples[1].postHelloBlocked, samples[1].postHelloCancel = 92600, 3*time.Second, make(chan struct{})
+				want = 0
+				if mode == "parallel pair" {
+					samples[1].StartedAtUnixMS = 80500
+					samples[1].ObservedAtUnixMS = 80511
+					samples[1].postHelloClosed = 83600
+					want = 3
+				}
+			case "single short":
+				samples[0].postHelloBlocked = 3 * time.Second
+			case "late":
+				close(stop)
+			}
+			e := runtimeEnhancementTargetLearningEntry{responseStarts: samples}
+			row := routing.ScopedNativeRankHealth{Identity: "path"}
+			projectResponseTiming(e, 94000, 94500, &row, &RuntimeEnhancementTargetHealth{ValidUntilUnixMS: 99000})
+			if row.Health.ResponseStartSampleCount != want || len(samples) != 5 || samples[0].postHelloCancel != stop || samples[4].ElapsedMS != 11 {
+				t.Fatal("wrong timing projection or mutable history", row.Health)
+			}
+		})
+	}
+}

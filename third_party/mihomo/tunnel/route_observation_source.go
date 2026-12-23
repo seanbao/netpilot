@@ -177,6 +177,8 @@ func recordScopedSelectionEvidence(m *C.Metadata, actor *routeScopedProxy, fallb
 	}
 	basis := "scoped"
 	switch {
+	case lane == "tcp_connect_race" && actor.network == C.TCP && count >= 2 && hasDirect && m.RoutePlanHedged:
+		basis, m.RouteSelectionDetail = "ranked", "tcp_connect_race"
 	case hello != nil && lane == "tls_hello_race":
 		basis = "tls_race"
 		m.RouteDirectRaced = direct != "" && (hello.ids[0] == direct || hello.ids[1] == direct)

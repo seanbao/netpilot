@@ -57,67 +57,107 @@ type Resolver struct {
 }
 
 func (r *Resolver) LookupIPPrimaryIPv4(ctx context.Context, host string) ([]netip.Addr, error) {
-	return r.lookupBoth(ctx, host, true)
+	return r.lookupBoth(ctx, host, true, nil)
 }
 
 func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
-	return r.lookupBoth(ctx, host, false)
+	return r.lookupBoth(ctx, host, false, nil)
+}
+
+// LookupIPForDial streams only completed, policy-filtered answers. A slow or
+// absent family must not consume the other family's entire connection window.
+// The caller can cancel the outstanding DNS work after a socket wins.
+func (r *Resolver) LookupIPForDial(ctx context.Context, host string, ready func([]netip.Addr)) error {
+	_, err := r.lookupBoth(ctx, host, false, ready)
+	return err
 }
 
 // The IPv6 grace period applies only when we already have usable IPv4.
 // If A failed, AAAA may be the only answer. Its normal DNS deadline and
 // the caller's budget still apply. Never report a successful empty lookup.
-func (r *Resolver) lookupBoth(ctx context.Context, host string, primaryV4 bool) ([]netip.Addr, error) {
+func (r *Resolver) lookupBoth(ctx context.Context, host string, primaryV4 bool, ready func([]netip.Addr)) ([]netip.Addr, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, resolver.LookupError(err)
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{addr.Unmap()}, nil
+		ips := []netip.Addr{addr.Unmap()}
+		if ready != nil {
+			ready(ips)
+		}
+		return ips, nil
 	}
 	type lookupResult struct {
+		v6  bool
 		ips []netip.Addr
 		err error
 	}
-	ch := make(chan lookupResult, 1)
+	answers := make(chan lookupResult, 2)
 	go func() {
 		ips, err := r.LookupIPv6(ctx, host)
-		ch <- lookupResult{ips, err}
+		answers <- lookupResult{v6: true, ips: ips, err: err}
 	}()
-	v4, err4 := r.LookupIPv4(ctx, host)
-	var grace <-chan time.Time
-	if err4 == nil {
-		if primaryV4 {
-			return v4, nil
-		}
-		timeout := r.ipv6Timeout
-		if timeout <= 0 {
-			timeout = 100 * time.Millisecond
-		}
-		timer := time.NewTimer(timeout)
-		defer timer.Stop()
-		grace = timer.C
+	lookup4 := func() {
+		ips, err := r.LookupIPv4(ctx, host)
+		answers <- lookupResult{ips: ips, err: err}
 	}
-	select {
-	case v6 := <-ch:
-		if err4 == nil {
-			return append(v4, v6.ips...), nil
+	if ready == nil {
+		lookup4()
+	} else {
+		go lookup4()
+	}
+	var v4 []netip.Addr
+	var err4 error
+	var v6 lookupResult
+	var grace <-chan time.Time
+	for count := 0; count < 2; count++ {
+		select {
+		case <-ctx.Done():
+			return nil, resolver.LookupError(ctx.Err())
+		case <-grace:
+			return v4, nil
+		case answer := <-answers:
+			if ready != nil && answer.err == nil && ctx.Err() == nil {
+				ready(answer.ips)
+			}
+			if answer.v6 {
+				v6 = answer
+				continue
+			}
+			v4, err4 = answer.ips, answer.err
+			if err4 != nil {
+				continue
+			}
+			if primaryV4 {
+				return v4, nil
+			}
+			if count == 0 {
+				timeout := r.ipv6Timeout
+				if timeout <= 0 {
+					timeout = 100 * time.Millisecond
+				}
+				timer := time.NewTimer(timeout)
+				defer timer.Stop()
+				grace = timer.C
+			}
 		}
-		if v6.err == nil {
-			return v6.ips, nil
-		}
-		// An empty family must not mask a failed query for the other one.
-		if errors.Is(err4, resolver.ErrIPNotFound) {
-			return nil, v6.err
-		}
-		if errors.Is(v6.err, resolver.ErrIPNotFound) {
-			return nil, err4
-		}
-		return nil, resolver.LookupError(errors.Join(err4, v6.err))
-	case <-ctx.Done():
-		return nil, resolver.LookupError(ctx.Err())
-	case <-grace:
+	}
+	if err4 == nil && ready != nil {
 		return v4, nil
 	}
+	if err4 == nil {
+		return append(v4, v6.ips...), nil
+	}
+	if v6.err == nil {
+		return v6.ips, nil
+	}
+	// An empty family must not mask a failed query for the other one.
+	if errors.Is(err4, resolver.ErrIPNotFound) {
+		return nil, v6.err
+	}
+	if errors.Is(v6.err, resolver.ErrIPNotFound) {
+		return nil, err4
+	}
+	return nil, resolver.LookupError(errors.Join(err4, v6.err))
 }
 
 // LookupIPv4 request with TypeA

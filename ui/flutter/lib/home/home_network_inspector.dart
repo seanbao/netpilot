@@ -22,6 +22,7 @@ import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import '../diagnostics/value_formatters.dart';
 import 'home_network_scene.dart';
+import 'home_route_evidence.dart';
 
 typedef HomeNodeInspection = ({
   HomeNetworkNode node,
@@ -170,22 +171,25 @@ String? homeSelectionEvidence(BuildContext context, HomeNetworkConnection line,
           : text('无直连', 'no direct');
   if (review.basis == RuntimeSelectionBasis.tlsRace) {
     final us = review.serverHelloUs;
-    final latency = us > 0
-        ? ' · ${(us / 1000).toStringAsFixed(us < 100000 ? 1 : 0)} ms'
-        : '';
-    final result = review.directRaced
-        ? (line.direct
-            ? text('直连先响应', 'Direct replied first')
-            : text('代理先于直连响应', 'Proxy replied before direct'))
-        : text('代理间竞速', 'Proxy race');
+    final latency = us == 0
+        ? ''
+        : us < 100
+            ? ' · <0.1 ms'
+            : ' · ${(us / 1000).toStringAsFixed(us < 100000 ? 1 : 0)} ms';
+    final result = switch ((review.directRaced, line.direct)) {
+      (false, false) => text('代理间竞速', 'Proxy race'),
+      (true, true) => text('直连先响应', 'Direct replied first'),
+      (true, false) when line.hops.isNotEmpty =>
+        text('代理先于直连响应', 'Proxy replied before direct'),
+      _ => text('已竞速，胜出线路未确认', 'Race recorded · winner unknown'),
+    };
     final headline = 'TLS · $result$latency';
     if (compact && family != 0) return '$result · $scope';
     return compact ? headline : '$headline\n$candidateCount · $scope';
   }
   final detail = review.detail;
   final gap = review.priorDeliveryGapMs;
-  final previous =
-      gap > 0 ? text('过往快至少 $gap ms', 'Previously ≥$gap ms faster') : null;
+  final previous = gap > 0 ? text('历史耗时差 $gap ms', 'Past gap $gap ms') : null;
   final explanation = switch (detail) {
     RuntimeSelectionDetail.cold => text('暂无可用记录，先用原路', 'No usable history yet'),
     RuntimeSelectionDetail.learning =>
@@ -209,12 +213,14 @@ String? homeSelectionEvidence(BuildContext context, HomeNetworkConnection line,
     RuntimeSelectionDetail.batchWait =>
       text('同批试路已达上限', 'Batch trial limit reached'),
     RuntimeSelectionDetail.costGuard => compact
-        ? text('备选近期较慢', 'Recent slow replies')
-        : text('备选近期较慢，暂缓试路', 'Recent slow replies · trial deferred'),
+        ? text('试路收益不明确', 'Uncertain benefit')
+        : text('备选优势不足，暂缓试路', 'Trial deferred · no clear advantage'),
+    RuntimeSelectionDetail.tcpConnectRace =>
+      text('并行建连，采用先就绪的线路', 'TCP · First route ready'),
     RuntimeSelectionDetail.shortPair =>
-      text('沿用首轮比较结果', 'Recent delivery lead'),
+      text('参考该目标的两路比较', 'Previous comparison for this destination'),
     RuntimeSelectionDetail.interactive =>
-      text('按短请求耗时比较', 'Compared short requests'),
+      text('参考最近交互表现', 'Recent interaction timings'),
     RuntimeSelectionDetail.segments =>
       text('按前 512 KiB 到达时间比较', 'Compared time to 512 KiB'),
     RuntimeSelectionDetail.historyPaused =>
@@ -224,11 +230,15 @@ String? homeSelectionEvidence(BuildContext context, HomeNetworkConnection line,
     RuntimeSelectionDetail.historyContext =>
       text('选路条件已变，暂不复用', 'Route conditions changed'),
     RuntimeSelectionDetail.recent => text('参考近期收发', 'Recent transfers'),
-    RuntimeSelectionDetail.history => text('参考历史收发', 'Past transfers'),
+    RuntimeSelectionDetail.history => gap > 0
+        ? text('参考历史收发', 'Past transfers')
+        : text('参考近期线路表现', 'Recent route performance'),
     RuntimeSelectionDetail.service =>
       text('参考同服务表现，提前试路', 'Earlier trial based on related hosts'),
     RuntimeSelectionDetail.stalled =>
-      text('此前响应慢，尝试其他线路', 'Trying another route after a slow response'),
+      review.basis == RuntimeSelectionBasis.exploration
+          ? text('上次等待过久，本次试用其他线路', 'Long wait earlier · trying an alternative')
+          : text('此前响应较慢，参考后续收发选路', 'Chose by delivery after a slow response'),
     RuntimeSelectionDetail.bulk => text('记录传输速度', 'Measuring throughput'),
     RuntimeSelectionDetail.datagram => text('UDP 沿用原路', 'Original UDP route'),
     RuntimeSelectionDetail.quicTrial =>
@@ -261,6 +271,10 @@ String? homeSelectionEvidence(BuildContext context, HomeNetworkConnection line,
   // Report the gate recorded for this flow. Do not infer a protocol from a
   // port or infer a winner from the presence of a candidate.
   final why = homeTlsRaceSkipLabel(context, review.tlsRaceSkip);
+  if (detail == RuntimeSelectionDetail.tcpConnectRace) {
+    // TCP setup has no TLS participation receipt or usable timing gap.
+    return compact ? title : '$title\n$candidateCount · $scope';
+  }
   if (explanation != null) {
     final headline = previous == null ? title : '$title · $previous';
     final contextLine = <String>[
@@ -882,6 +896,7 @@ class HomeConnectionOwnerBadge extends StatelessWidget {
 class HomeLineDetails extends StatelessWidget {
   const HomeLineDetails(
       {super.key,
+      this.routeTrail,
       required this.line,
       this.inPane = false,
       this.onBack,
@@ -901,6 +916,7 @@ class HomeLineDetails extends StatelessWidget {
       : _traffic = traffic;
 
   final HomeNetworkConnection line;
+  final Widget? routeTrail;
   final bool inPane;
   final VoidCallback? onBack;
   final VoidCallback? onLocate;
@@ -932,6 +948,7 @@ class HomeLineDetails extends StatelessWidget {
   Widget build(BuildContext context) {
     final target = line.target;
     final endpoint = targetEndpoint(target);
+    final evidence = homeSelectionEvidence(context, line);
     final owner = appOwner;
     final package = owner?.packageName;
     final rerouted =
@@ -1057,7 +1074,17 @@ class HomeLineDetails extends StatelessWidget {
                         ],
                       ),
                     TargetDiagnosisCard(
-                      routeEvidence: homeSelectionEvidence(context, line),
+                      routeEvidence: evidence == null
+                          ? null
+                          : HomeRouteEvidence(
+                              key: ValueKey((
+                                line.id,
+                                line.target,
+                                flow.createdAt,
+                                flow.provenance?.producerGeneration
+                              )),
+                              line: line,
+                              description: evidence),
                       outcome:
                           _withTraffic((traffic) => Text(outcome(traffic))),
                       exitPath: homeNetworkPath(context, line),
@@ -1150,6 +1177,7 @@ class HomeLineDetails extends StatelessWidget {
                     Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (routeTrail != null) routeTrail!,
                           _LineRouteCard(
                               line: line,
                               rerouted: rerouted,

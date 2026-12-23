@@ -98,6 +98,9 @@ func (e *runtimeEnhancementTargetLearningEntry) groupComparisonDue(now int64) bo
 // Only an authenticated receipt counts as participation. Keep unsupported
 // transports out of the handshake slot without removing their serial path.
 func (e *runtimeEnhancementTargetLearningEntry) tlsChallengers(q RuntimeEnhancementTargetQuery, captures map[string]runtimeScopedNativeChainCapture, now int64, group []string) []string {
+	return e.eligibleChallengers(q, captures, now, group, false)
+}
+func (e *runtimeEnhancementTargetLearningEntry) eligibleChallengers(q RuntimeEnhancementTargetQuery, captures map[string]runtimeScopedNativeChainCapture, now int64, group []string, headroom bool) []string {
 	if len(q.Candidates) > len(e.tlsComparedAt) || !canRaceBackup(captures[q.OriginalCandidateIdentity]) {
 		return nil
 	}
@@ -105,7 +108,7 @@ func (e *runtimeEnhancementTargetLearningEntry) tlsChallengers(q RuntimeEnhancem
 	within := q.OriginalAdapter != "DIRECT"
 	window := int64(shortSlowRetryMS)
 	if within {
-		if len(group) < 2 || !known || !e.groupComparisonDue(now) || !scopedComparisonWriteCurrent(*e) || scopedTransferChainWithdrawn(*e) {
+		if len(group) < 2 || !known || !headroom && !e.groupComparisonDue(now) || !scopedComparisonWriteCurrent(*e) || scopedTransferChainWithdrawn(*e) {
 			return nil
 		}
 		// A member already compared in this five-minute window must not
@@ -148,7 +151,11 @@ func (e *runtimeEnhancementTargetLearningEntry) tlsChallengers(q RuntimeEnhancem
 		ids = append(ids, c.Identity)
 	}
 	if confirm != "" {
-		ids = append(ids, confirm)
+		if headroom {
+			ids = append([]string{confirm}, ids...)
+		} else {
+			ids = append(ids, confirm)
+		}
 	}
 	return ids
 }
@@ -188,53 +195,58 @@ type RuntimeEnhancementTargetSelectionTicket struct {
 }
 
 type runtimeScopedSelectionTicket struct {
-	pacingCost      bool
-	historyHold     string
-	phase           string
-	quicWait        time.Duration
-	recentDelivery  *firstDelivery
-	paced           bool
-	review          selectionReview
-	opening         *tcpOpeningBatch
-	openingPeer     *tcpOpeningBatch // published only to witness a concurrent original dial
-	openingSignal   <-chan struct{}
-	openingTrial    bool
-	openingReview   string              // optional source of an accelerated, still single-use comparison
-	openingWait     *scopedQuietHistory // Only the exact earlier unanswered fetch, never a lease.
-	epoch           uint64
-	slot            int
-	preparing       atomic.Bool
-	shortOffer      *runtimeShortExplorationOffer
-	quicTurn        *quicComparisonTurn
-	quicOrigin      *quicResponseOrigin
-	quicPaired      bool
-	observation     responseMeasurement
-	refreshReply    bool
-	raceLearning    scopedTLSRaceLearning
-	raceCandidates  atomic.Uint32 // Length of the immutable ranked prefix claimed by Native, zero until claimed.
-	speedView       *speedPriorView
-	speedKeys       []speedPriorKey
-	interaction     *interactionRow
-	revisit         bool
-	relatedHint     *relatedInteractionHint
-	siblingTiming   *siblingTimingProposal
-	learner         *runtimeEnhancementTargetLearner
-	store           *runtimeScopedSelectionStore
-	admission       RuntimeEnhancementTargetSelectionAdmissionWitness
-	lease           *RuntimeEnhancementExecutionLease
-	key             runtimeEnhancementLearningKey
-	facts           RuntimeEnhancementTargetSelectionAdmissionFacts
-	captures        map[string]runtimeScopedNativeChainCapture
-	ranked          routing.ScopedNativeRankResult
-	health          RuntimeEnhancementTargetHealth
-	healthReadStage string // Detached observation of the original Read, not authority.
-	issued          int64
-	until           int64
-	consumed        atomic.Bool
-	retired         atomic.Bool
-	observationOnly atomic.Bool // committed TCP stream awaiting optional late adoption
-	comparisonFence *runtimeScopedComparisonWriteFence
-	comparisonEpoch uint64
+	pacingCost        bool
+	historyHold       string
+	phase             string
+	arrivalLead       bool
+	challenges        []string
+	quicWait          time.Duration
+	recentDelivery    *firstDelivery
+	confirmation      *networkAgreement
+	paced             bool
+	review            selectionReview
+	opening           *tcpOpeningBatch
+	openingPeer       *tcpOpeningBatch // published only to witness a concurrent original dial
+	openingSignal     <-chan struct{}
+	openingTrial      bool
+	openingReview     string              // optional source of an accelerated, still single-use comparison
+	openingWait       *scopedQuietHistory // Only the exact earlier unanswered fetch, never a lease.
+	epoch             uint64
+	slot              int
+	preparing         atomic.Bool
+	shortOffer        *runtimeShortExplorationOffer
+	quicTurn          *quicComparisonTurn
+	quicOrigin        *quicResponseOrigin
+	quicPaired        bool
+	observation       responseMeasurement
+	refreshReply      bool
+	raceLearning      scopedTLSRaceLearning
+	raceCandidates    atomic.Uint32 // Length of the immutable ranked prefix claimed by Native, zero until claimed.
+	speedView         *speedPriorView
+	speedKeys         []speedPriorKey
+	interaction       *interactionRow
+	revisit           bool
+	relatedHint       *relatedInteractionHint
+	servicePrediction *siblingTimingProposal
+	endpoint          *endpointPrediction
+	siblingTiming     *siblingTimingProposal
+	learner           *runtimeEnhancementTargetLearner
+	store             *runtimeScopedSelectionStore
+	admission         RuntimeEnhancementTargetSelectionAdmissionWitness
+	lease             *RuntimeEnhancementExecutionLease
+	key               runtimeEnhancementLearningKey
+	facts             RuntimeEnhancementTargetSelectionAdmissionFacts
+	captures          map[string]runtimeScopedNativeChainCapture
+	ranked            routing.ScopedNativeRankResult
+	health            RuntimeEnhancementTargetHealth
+	healthReadStage   string // Detached observation of the original Read, not authority.
+	issued            int64
+	until             int64
+	consumed          atomic.Bool
+	retired           atomic.Bool
+	observationOnly   atomic.Bool // committed TCP stream awaiting optional late adoption
+	comparisonFence   *runtimeScopedComparisonWriteFence
+	comparisonEpoch   uint64
 }
 
 type runtimeScopedSelectionPrior struct {
@@ -905,6 +917,14 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 					break
 				}
 			}
+			if input.QUICOpening && source.unseen && len(input.BackupChallengers) == 1 && len(facts.Query.Candidates) > 2 &&
+				p.collection.private.planning.Behavior.PrefersInteraction() && p.collection.private.catalog.shortExplorationAllowed(lease, facts.Query) {
+				view := p.cache.view.Load()
+				if id, until := view.quicStandby(key, facts, captures, input.BackupChallengers[0], now, through); id != "" {
+					input.BackupChallengers[0] = id
+					input.ValidUntilUnixMS = min(input.ValidUntilUnixMS, until)
+				}
+			}
 		}
 	}
 	store := p.selectionStore()
@@ -947,8 +967,19 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	speed := seal.transferHistory(&input, health, source)
 	input.SpeedPriors = speed.pairs
 	ranked, measurement, err := seal.rankWithMeasurements(checkCtx, ranker, input, health, source)
+	if len(input.ArrivalCosts) > 0 && !ranked.ArrivalApplied() {
+		seal.phase = ""
+	}
+	if ranked.ArrivalApplied() && len(ranked.OrderedCandidateIdentities) >= 2 && ranked.Plan.Secondary != nil {
+		ids := ranked.OrderedCandidateIdentities
+		first, second := input.ArrivalCosts[ids[0]], input.ArrivalCosts[ids[1]]
+		seal.arrivalLead = first > 0 && second > 0 && usefulConfirmation(first, second)
+	}
 	if ranked.Plan.ReasonCode != routing.RoutePlanReasonInteractionHistory {
 		seal.interaction = nil
+		if seal.endpoint != nil {
+			seal.endpoint, seal.relatedHint = nil, nil
+		}
 	}
 	// Own any reserved visit before the remaining publication checks.
 	seal.quicTurn = measurement.quicTurn
@@ -1128,7 +1159,14 @@ func (t *runtimeScopedSelectionTicket) rankWithMeasurements(ctx context.Context,
 		if source.unseen || source.empty || source.restored {
 			t.applyInteraction(&in, source.through)
 		}
-		if (source.unseen || source.empty || source.restored) && in.ProfileFallbackProtocol == routing.TargetTCP && in.ColdOriginalIdentity != "" {
+		// A DIRECT connect may reach the worker before its first byte.
+		// Retain all health inputs while considering the same live request.
+		cold := (source.unseen || source.empty || source.restored) && in.ColdOriginalIdentity != ""
+		connected := t.facts.Query.OriginalAdapter == "DIRECT" && in.ColdOriginalIdentity == "" && len(in.Health) == 1 &&
+			in.Health[0].Identity == t.facts.Query.OriginalCandidateIdentity && in.Health[0].Health.State == routing.PathHealthHealthy &&
+			len(e.responseStarts) == 0 && len(e.adoptions) > 0 && e.shortOffer == nil && e.quiet == nil && e.transfer == nil &&
+			in.TransferCollectionPreference == nil && len(in.SpeedPriors) == 0
+		if in.ProfileFallbackProtocol == routing.TargetTCP && (connected || cold) {
 			r, err := t.rankOpening(ctx, ranker, in, source.through)
 			return r, measurement, err
 		}
@@ -1193,11 +1231,16 @@ func (t *runtimeScopedSelectionTicket) rankWithMeasurements(ctx context.Context,
 		}
 	}
 	if !bulk && !canOffer && !backup {
-		if warm && !source.restored && e.tlsRepeatLoss != 0 && in.ProfileFallbackProtocol == routing.TargetTCP &&
+		if warm && !source.restored && (e.tlsRepeatLoss != 0 || e.lastTLSHelloRace != nil) && in.ProfileFallbackProtocol == routing.TargetTCP &&
 			q.OriginalAdapter != "DIRECT" && p.collection.private.planning.Behavior.PrefersInteraction() &&
 			t.lease.private.binding.allowsTLSHelloRace(p.collection.private.planning.Behavior) &&
 			t.lease.private.binding.allowsShortDirection("proxy") && p.collection.private.catalog.shortExplorationAllowed(t.lease, q) {
-			in.BackupChallengers = t.orderChallengers(source.view, &e, e.tlsChallengers(q, t.captures, now, in.OriginalGroup), now)
+			headroom := len(in.SpeedPriors) == 0 && len(in.ArrivalCosts) == 0 && e.roomForDiscovery(q, now)
+			in.BackupChallengers = t.orderChallengers(source.view, &e, e.eligibleChallengers(q, t.captures, now, in.OriginalGroup, headroom), now)
+			if headroom && len(in.BackupChallengers) > 0 {
+				t.challenges = in.BackupChallengers
+				in.CompareGroupAfterCrossover = true
+			}
 		}
 		return ordinary()
 	}
@@ -1313,7 +1356,7 @@ func (t *RuntimeEnhancementTargetSelectionTicket) ClaimTLSHelloRaceWithReason(ct
 		return 0, nil, "transfer_active"
 	}
 	if p.health.ObservedAtUnixMS <= now && now < p.health.ValidUntilUnixMS &&
-		p.ranked.InitialTLSRaceHasMeasuredLead(p.health.Health) {
+		(p.arrivalLead || p.ranked.InitialTLSRaceHasMeasuredLead(p.health.Health)) {
 		return 0, nil, "measured_lead"
 	}
 	check := func(ctx context.Context) (bool, string) {
@@ -1335,6 +1378,10 @@ func (t *RuntimeEnhancementTargetSelectionTicket) ClaimTLSHelloRaceWithReason(ct
 	}
 	if ok, reason := check(ctx); !ok || !p.raceCandidates.CompareAndSwap(0, uint32(len(candidates))) {
 		return 0, nil, reason
+	}
+	if slices.Contains(p.challenges, order[1]) && !p.claimComparison(now) {
+		p.raceCandidates.Store(0)
+		return 0, nil, "serial_plan"
 	}
 	current := func(ctx context.Context) bool {
 		ok, _ := check(ctx)
@@ -1469,14 +1516,42 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 }
 
 func (t *runtimeScopedSelectionTicket) historyCurrent() bool {
+	if prediction := t.endpoint; prediction != nil {
+		now := t.learner.clock().UnixMilli()
+		if now < t.issued || now >= prediction.until ||
+			!prediction.current(t, t.learner.cache.view.Load(), now) {
+			return false
+		}
+	}
 	if d := t.recentDelivery; d != nil {
 		v := t.learner.cache.view.Load()
 		if v == nil {
 			return false
 		}
 		e := v.entries[t.key]
+		if confirmation := t.confirmation; confirmation != nil {
+			now := t.learner.clock().UnixMilli()
+			i := e.candidateIndex(d.against)
+			if i < 0 || now < t.issued || now >= confirmation.until {
+				return false
+			}
+			current, ok := t.networkAgreement(v, e.candidates[i], d, now, now)
+			if !ok || current.proofs != confirmation.proofs {
+				return false
+			}
+		}
 		return e.recentDelivery == d && e.nativeAuthenticated && scopedComparisonWriteCurrent(e) && !scopedTransferChainWithdrawn(e) &&
 			scopedTransferControlEnabled(t.learner.collection.private.store, t.key.Scope.ProfileID, t.key.Target)
+	}
+	if prediction := t.servicePrediction; prediction != nil {
+		live := t.learner.cache.view.Load()
+		now := t.learner.clock().UnixMilli()
+		if now < t.issued || now >= prediction.until || !t.serviceCostAgrees(live, prediction, now) {
+			return false
+		}
+		if _, _, ok := t.siblingSignals(live, prediction.proof.keys, prediction.original, prediction.winner, now, now); !ok {
+			return false
+		}
 	}
 	if h := t.relatedHint; h != nil {
 		return h.current(t.learner.core.interactions.Load()) &&

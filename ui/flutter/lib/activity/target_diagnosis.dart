@@ -29,7 +29,8 @@ class TargetDiagnosisCard extends StatelessWidget {
   });
 
   final Widget outcome;
-  final String? exitPath, throughput, scopeLabel, routeEvidence;
+  final String? exitPath, throughput, scopeLabel;
+  final Widget? routeEvidence;
   final int? latencyMs;
   final bool verified, enabled;
   final VoidCallback? checkScope,
@@ -93,17 +94,7 @@ class TargetDiagnosisCard extends StatelessWidget {
           spacing: 6,
           children: [
             if (routeEvidence case final evidence?)
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Icon(Icons.alt_route_rounded,
-                    size: 19, color: Theme.of(context).colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: Text(evidence,
-                        key: const Key('target-route-evidence'),
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: Theme.of(context).colorScheme.primary,
-                            height: 1.38))),
-              ])
+              evidence
             else
               Text(text('诊断结论与建议下一步', 'Diagnosis & next step'),
                   style: Theme.of(context).textTheme.titleSmall),

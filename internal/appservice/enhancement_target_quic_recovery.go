@@ -73,7 +73,19 @@ func (w *quicResponseWindow) recoveryCandidate(t *runtimeScopedSelectionTicket, 
 		return "", 0
 	}
 	until := w.through
-	for _, r := range h.rounds {
+	rounds := h.rounds[:]
+	// Pull one comparison forward only on an unchanged wire address
+	// with an already measured standby. Neither unresolved Initials nor
+	// an earlier visit to a different CDN peer can shorten the series.
+	warm := rounds[len(rounds)-1].at == 0
+	if warm {
+		if h.alternative != "" || w.previous != nil || w.mapped || w.peer == "" || w.peer != w.requested ||
+			rounds[0].at != w.latest || rounds[1].at >= rounds[0].at {
+			return "", 0
+		}
+		rounds = rounds[:len(rounds)-1]
+	}
+	for _, r := range rounds {
 		if !r.stillWaiting(in.NowUnixMS) || r.until <= through {
 			return "", 0
 		}
@@ -101,6 +113,21 @@ func (w *quicResponseWindow) recoveryCandidate(t *runtimeScopedSelectionTicket, 
 				return h.Identity == id && shortPathFailed(h.Health, in.NowUnixMS)
 			}) {
 			continue
+		}
+		if warm {
+			// Require three actual downstream deliveries, with the last
+			// one preceding both blocked attempts. The ordinary budget,
+			// eligibility and single-use claim are still mandatory.
+			path := w.paths[id]
+			prior := path.stats(in.NowUnixMS, through)
+			if prior.count != shortExplorationSamples || prior.incomplete || prior.upperBound() > promptExchangeMS ||
+				path.last[0].at >= rounds[1].at-int64(rounds[1].reply) ||
+				!slices.ContainsFunc(in.Health, func(h routing.ScopedNativeRankHealth) bool {
+					return h.Identity == id && h.Health.State == routing.PathHealthHealthy && h.Health.EvidenceCount >= shortExplorationSamples
+				}) {
+				continue
+			}
+			until = min(until, prior.until)
 		}
 		return id, until
 	}

@@ -317,6 +317,46 @@ func TestHysteria2UnderlaySwitchPreservesOnlyFreshTCPAndUDP(t *testing.T) {
 	}
 }
 
+func TestHysteria2DetachedCloseCannotRetireRestartedTun(t *testing.T) {
+	first := statistic.AdvanceUnderlayGeneration()
+	h, _ := newLoopbackHysteria2(t)
+	proxy := NewAutoCloseProxyAdapter(h)
+	defer proxy.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dial := func() C.Conn {
+		conn, err := proxy.DialContext(ctx, stageMetadata())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	dial()
+	cutoff := statistic.AdvanceUnderlayGeneration()
+	stop := proxy.(interface{ DetachUnderlay(uint64, uint64) func() })
+	if stop.DetachUnderlay(cutoff, cutoff+1) != nil {
+		t.Fatal("foreign TUN detached an earlier session")
+	}
+	release := stop.DetachUnderlay(first, cutoff)
+	if release == nil || h.session != nil || stop.DetachUnderlay(first, cutoff) != nil {
+		t.Fatal("stop must detach the matching session exactly once")
+	}
+	fresh := dial()
+	release()
+	if stop.DetachUnderlay(first, cutoff) != nil {
+		t.Fatal("stale stop detached a fresh session")
+	}
+	_ = fresh.SetDeadline(time.Now().Add(time.Second))
+	if _, err := fresh.Write([]byte{43}); err != nil {
+		t.Fatal(err)
+	}
+	var response [1]byte
+	if _, err := io.ReadFull(fresh, response[:]); err != nil || response[0] != 43 {
+		t.Fatalf("fresh session lost after late old release: %v %v", response, err)
+	}
+}
+
 type hysteriaWaitContext struct {
 	context.Context
 	waiting chan struct{}

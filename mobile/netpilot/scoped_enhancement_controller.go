@@ -3,7 +3,6 @@ package netpilot
 import (
 	"context"
 	"reflect"
-	"slices"
 	"sync"
 	"time"
 
@@ -24,6 +23,7 @@ const scopedLearningRetry = 50 * time.Millisecond
 // protobuf envelope. Tests can exercise replacement orchestration without
 // manufacturing Core consent or pretending to be an actual native owner.
 type scopedEnhancementControllerPorts struct {
+	writerRelease      func(*appservice.Service) <-chan struct{}
 	scheduleChanges    <-chan struct{}
 	coalesceWindow     time.Duration
 	renewalSource      func(*native.ScopedEnhancementExecutionCollection, context.Context) (native.ScopedExecutionRenewalReference, error)
@@ -61,11 +61,13 @@ type scopedEnhancementController struct {
 	batch          *appservice.LearningBatch
 	pendingBatch   uint64 // Scheduling identity only; never observation authority.
 	retryLimit     int    // Nonzero only after an original source recheck failed.
+	priorityUsed   bool   // At most one deadline-driven partition per drained batch.
 	workerOnce     sync.Once
 	ports          scopedEnhancementControllerPorts
 }
 
 var productionScopedEnhancements = scopedEnhancementController{ports: scopedEnhancementControllerPorts{
+	writerRelease:  (*appservice.Service).LearningWriterRelease,
 	coalesceWindow: scopedLearningWindow,
 	renewalSource:  (*native.ScopedEnhancementExecutionCollection).ReadContextForRenewal,
 	prepareCore: func(ctx context.Context, service *appservice.Service, req appservice.RuntimeEnhancementExecutionCollectionRequest) (*appservice.RuntimeEnhancementExecutionCollection, error) {
@@ -294,18 +296,7 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		}
 		// Each private terminal keeps its original Close-anchored fence, even when
 		// first dequeue happened near that boundary. Never rebase it to now.
-		c.filterPending(func(_ int, w pendingOutcome) appservice.LearningDisposition {
-			if tcp, ok := w.(*native.ScopedEnhancementTCPOutcome); ok {
-				if tcp.RetireFinishedTerminal() {
-					return appservice.LearningUnconfirmed
-				}
-			} else if deadline, ok := w.(interface{ TerminalObservationRetryUntilUnixMS() int64 }); ok {
-				if until := deadline.TerminalObservationRetryUntilUnixMS(); until != 0 && time.Now().UnixMilli() >= until {
-					return appservice.LearningExpired
-				}
-			}
-			return appservice.LearningPending
-		})
+		c.retireFinishedReceipts()
 		outcomes = c.pending
 		if len(outcomes) == 0 {
 			c.clearPending()
@@ -377,6 +368,20 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		}
 		if err := c.ports.ingest(c.batch.Submit(ctx, mask), batchLearner, outcomes); err != nil {
 			if err == appservice.ErrRuntimeEnhancementObservationPending {
+				// A definite expiry already reduced the failed batch. Keep
+				// the remaining rows together before resorting to bisection.
+				// Never merge a previously isolated prefix with its suffix.
+				if end == len(c.pending) {
+					c.retireFinishedReceipts()
+					if len(c.pending) < end {
+						c.retryLimit = len(c.pending)
+						if c.retryLimit == 0 {
+							c.clearPending()
+							return finish()
+						}
+						return err
+					}
+				}
 				if end > 1 {
 					c.batch.Split()
 					c.retryLimit = (end + 1) / 2
@@ -422,55 +427,6 @@ func (c *scopedEnhancementController) flushOutcomesLocked(parent context.Context
 		}
 	}
 	return finish()
-}
-
-// Only after isolating a single unconfirmed receipt, try independent
-// targets in this very same batch. Keep all occurrences of its target in
-// order, including earlier windows of an established stream. Do not drain
-// another batch, change owners, retry I/O, or renew any delivery deadline.
-// Storage errors and controller contention never take this path.
-func (c *scopedEnhancementController) deferPendingTarget() {
-	if len(c.pending) < 2 || c.pending[0] == nil {
-		return
-	}
-	held := c.pending[0].Facts()
-	target := held.Query.Target.Identity
-	if target.Value == "" {
-		return
-	}
-	// Partition the order, not the original witness or its retry identity.
-	var order [64]int
-	front, back := 0, len(c.pending)
-	for i, w := range c.pending {
-		if w == nil {
-			return
-		}
-		row := w.Facts()
-		if row.Query.Target.Identity.Value == "" {
-			return
-		}
-		if row.Query.Target.Identity == target || held.Flow != nil && row.Flow == held.Flow || held.AttemptID != "" && row.AttemptID == held.AttemptID {
-			back--
-			order[back] = i
-		} else {
-			order[front] = i
-			front++
-		}
-	}
-	if front == 0 || front == len(c.pending) {
-		return
-	}
-	// Held indices were collected in reverse. Preserve each target's order.
-	slices.Reverse(order[back:len(c.pending)])
-	var rows [64]pendingOutcome
-	positions := c.positions
-	for i, idx := range order[:len(c.pending)] {
-		rows[i] = c.pending[idx]
-		c.positions[i] = positions[idx]
-	}
-	copy(c.pending, rows[:])
-	c.retryLimit = front
-	c.batch.Rotate()
 }
 
 // Pure finite scheduling metadata from already retained opaque carriers. A new
@@ -540,6 +496,7 @@ func (c *scopedEnhancementController) clearPending() {
 	c.batch = nil
 	c.pending, c.pendingLearner = nil, nil
 	c.retryLimit = 0
+	c.priorityUsed = false
 	c.pendingUntil = time.Time{}
 }
 
@@ -595,6 +552,7 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 	defer stopScopedWorkerTimer(timer)
 	defer stopScopedWorkerTimer(renewalTimer)
 	var retry <-chan time.Time
+	var writer scopedWriterTurn
 	var queuedWake bool
 	changes := c.ports.scheduleChanges
 	armReceipts := func(delay time.Duration) {
@@ -729,8 +687,13 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 				(scheduled == nil || now().Add(c.ports.coalesceWindow+scopedLeaseRenewalLead).Before(time.UnixMilli(scheduled.deadline))) {
 				window = c.ports.coalesceWindow
 			}
+		case <-writer.ready:
+			// A release can shorten a timed retry once. Keep the timer as a
+			// fallback until then. Pending receipts still re-enter normal fencing.
+			stopScopedWorkerTimer(timer)
+			retry, writer.ready = nil, nil
 		case <-retry:
-			retry = nil
+			retry, writer.ready = nil, nil
 		case <-renewal:
 			work := scheduled
 			if work == nil {
@@ -782,7 +745,13 @@ func (c *scopedEnhancementController) runWorker(wake <-chan struct{}) {
 		// original schedule. Only fresh worker turns can share idle time.
 		share := deferred == nil && handoffWork == nil &&
 			(scheduled == nil || now().Add(scopedLearningRetry+scopedLeaseRenewalLead).Before(time.UnixMilli(scheduled.deadline)))
-		delay, fresh, err := c.flushTurn(window, share)
+		var hint *scopedWriterTurn
+		if share {
+			hint = &writer
+		} else {
+			writer = scopedWriterTurn{}
+		}
+		delay, fresh, err := c.flushTurn(window, hint)
 		if fresh {
 			queuedWake = false
 		}
@@ -802,11 +771,26 @@ func (c *scopedEnhancementController) flushOwned() error {
 // Decide coalescing under the same admission as the flush. A pending batch
 // already waited and must get its turn without delaying its original deadline.
 func (c *scopedEnhancementController) flushScheduled(window time.Duration) (delay time.Duration, fresh bool, err error) {
-	return c.flushTurn(window, false)
+	return c.flushTurn(window, nil)
 }
 
-func (c *scopedEnhancementController) flushTurn(window time.Duration, share bool) (delay time.Duration, fresh bool, err error) {
+// Owned by the single worker. Never park an admitted or retained batch.
+// We trade a bounded portion of a possible retry for coalescing while a
+// known state mutation is still running. Neither mutex is held while parked.
+type scopedWriterTurn struct {
+	ready  <-chan struct{}
+	parked time.Time
+}
+
+const scopedWriterPark = scopedLearningRetry/2 - scopedLearningWindow
+
+func (c *scopedEnhancementController) flushTurn(window time.Duration, hint *scopedWriterTurn) (delay time.Duration, fresh bool, err error) {
 	delay = scopedLearningRetry
+	var parked time.Time
+	if hint != nil {
+		parked = hint.parked
+		*hint = scopedWriterTurn{}
+	}
 	defer func() {
 		if recover() != nil {
 			err = native.ErrScopedEnhancementUnavailable
@@ -826,7 +810,13 @@ func (c *scopedEnhancementController) flushTurn(window time.Duration, share bool
 	prior, before, batch := c.retryLimit, len(c.pending), c.pendingBatch
 	ctx := context.Background()
 	var spent func() time.Duration
-	if share && fresh {
+	if hint != nil && fresh {
+		if parked.IsZero() && c.learner != nil && c.service != nil && c.ports.writerRelease != nil {
+			if ready := c.ports.writerRelease(c.service); ready != nil {
+				hint.ready, hint.parked = ready, time.Now()
+				return scopedWriterPark, false, nil
+			}
+		}
 		ctx, spent = appservice.ShareLearningWriterBackoff(ctx, delay)
 	}
 	err = c.flushLocked(ctx, c.service)
@@ -835,16 +825,22 @@ func (c *scopedEnhancementController) flushTurn(window time.Duration, share bool
 	}
 	if spent != nil {
 		delay -= spent()
+		if !parked.IsZero() {
+			delay -= min(time.Since(parked), scopedWriterPark)
+		}
+		if err == context.DeadlineExceeded && c.batch != nil && len(c.pending) > 0 {
+			hint.ready = c.batch.WriterReady()
+		}
 	}
-	// One 64-row batch can halve at most six times. Spend a short
-	// coalescing window on an actual reduction, keeping ordinary backoff
+	// The next prefix can shrink through either expiry or bisection.
+	// Spend a short coalescing window on an actual reduction, keeping ordinary backoff
 	// for a fixed prefix, an isolated row, a busy writer or any disk error.
 	// A narrowed prefix that actually drained also frees the untouched
 	// suffix. Give it a turn without imposing another full retry delay.
 	// No accelerated loop when even one row of that prefix remains.
-	narrowed := c.retryLimit > 0 && (prior == 0 || c.retryLimit < prior) && c.retryLimit < len(c.pending)
+	narrowed := c.retryLimit > 0 && (fresh || c.retryLimit < before) && (prior == 0 || c.retryLimit < prior)
 	advanced := prior > 0 && prior < before && batch == c.pendingBatch && len(c.pending) == before-prior && c.retryLimit == 0
-	if err == appservice.ErrRuntimeEnhancementObservationPending && (narrowed || advanced) {
+	if err == appservice.ErrRuntimeEnhancementObservationPending && (c.prioritizeClosingReceipts(time.Now()) || narrowed || advanced) {
 		delay = scopedLearningWindow
 	}
 	return delay, fresh, err

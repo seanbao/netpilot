@@ -66,8 +66,10 @@ internal object CapturedFixtureReplay {
     // 3677 to d71f adds OP123 batch and display-only route evidence. Stripping
     // these fields, message and enum recovers the previous descriptor exactly.
     // c938 to f9c3 adds only the direct address-family explanation.
+    // ca80 to 224c adds only RuntimeSelectionDetail.TCP_CONNECT_RACE (29).
+    // 224c to cff2 adds only Android host VPN continuity diagnostics.
     // No captured request, response or operation closure is rewritten.
-    private const val TARGET_FINGERPRINT = "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
+    private const val TARGET_FINGERPRINT = "sha256:cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25"
     private const val MAX_BYTES = 4 * 1024 * 1024
     private data class Binding(val provenanceSHA256: String, val operations: Set<Int>)
     // These exact R16 resource families declare and hash the original capture bytes.

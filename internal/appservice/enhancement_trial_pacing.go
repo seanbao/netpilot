@@ -26,6 +26,7 @@ const (
 	trialUnknown trialCadence = iota
 	trialCostly
 	trialPromising
+	trialSustained
 	trialIndependent
 )
 
@@ -39,8 +40,42 @@ const trialSpanMS = 750
 // put it in a completed range or in the cross-target index. In particular
 // it cannot make another member look costly, fast or healthy.
 type trialDemand struct {
-	completed trialRange
-	openingMS uint32
+	completed     trialRange
+	openingMS     uint32
+	discovery     bool // One unmeasured challenger of the exact original, never a burst or recheck.
+	firstExchange bool // An authenticated, completed short exchange. Not a handshake.
+}
+
+// Spending an actual request is different from racing a handshake. Compute
+// headroom BEFORE reserving a seat. A cohort may veto a weak speculative
+// measurement; it cannot assert that the alternative would fail. Use the
+// fastest observed first byte against the full cost of the proposed path.
+// With no peer price, a prompt group buys one more local observation first.
+// A single slow outlier must not erase a group of prompt exchanges forever.
+func (d trialDemand) deferDiscovery(source, alternative trialRange) bool {
+	own := d.completed
+	if !d.firstExchange || own.count == 0 || own.low == 0 || own.high < own.low ||
+		own.high > promptExchangeMS || d.openingMS != 0 {
+		return false
+	}
+	if alternative.count >= 2 {
+		// Bound jitter with the actually observed spread. Repeated local
+		// demand can still earn a test when the paths are too close to call.
+		price := uint64(alternative.high)*2 - uint64(alternative.low)
+		if price <= uint64(own.low) && meaningfulReplyLead(uint32(price), own.low) {
+			return false
+		}
+		if meaningfulReplyLead(own.high, alternative.low) {
+			return true
+		}
+	}
+	if source.count < shortExplorationSamples-1 || source.high > promptExchangeMS {
+		return false
+	}
+	// One responsive exchange is insufficient to move a whole request.
+	// Do not pay on a return to prompt service either. Two independent,
+	// consistently slower completions re-enter the normal rotation.
+	return own.count == 1 || !meaningfulReplyLead(promptFirstResponseMS, own.low)
 }
 
 func (d trialDemand) pace(source, alternative trialRange) trialCadence {
@@ -56,11 +91,27 @@ func (d trialDemand) pace(source, alternative trialRange) trialCadence {
 	if own.count > 0 && own.low >= 3*promptExchangeMS || own.count == 0 && d.openingMS >= 3*promptExchangeMS {
 		return trialIndependent
 	}
-	if own.count > 0 && source.count < 2 {
-		// No broad burst: two unrelated sites keep their original chances.
-		return trialPromising
-	}
 	if alternative.count == 0 {
+		// A single target's first byte can pay for its own discovery.
+		// Widen only when at least two *other* targets on the same
+		// captured path have also finished slow exchanges. A faster
+		// receipt on any of them vetoes the extra exposure. The seats
+		// never assert that an unseen challenger will be faster.
+		floor := own.low
+		if floor == 0 || d.openingMS != 0 && d.openingMS < floor {
+			floor = d.openingMS
+		}
+		if d.discovery && floor >= 2*promptExchangeMS && source.count >= shortExplorationSamples-1 && source.low >= 2*promptExchangeMS {
+			return trialSustained
+		}
+		if own.count > 0 && source.count < 2 {
+			// Keep a second chance for isolated targets, unless both
+			// already completed promptly. In that case pay only once.
+			if source.count == 1 && source.high <= promptExchangeMS && own.high <= promptExchangeMS {
+				return trialUnknown
+			}
+			return trialPromising
+		}
 		return trialUnknown
 	}
 	// Even a slow peer's earliest first byte lags the original's complete
@@ -68,6 +119,9 @@ func (d trialDemand) pace(source, alternative trialRange) trialCadence {
 	if own.count > 0 && meaningfulReplyLead(own.high, alternative.low) ||
 		own.count == 0 && source.count >= 2 && meaningfulReplyLead(source.high, alternative.low) {
 		return trialCostly
+	}
+	if own.count > 0 && source.count < 2 {
+		return trialPromising
 	}
 	// A narrow cross-site lead can relax pacing but cannot select a winner.
 	// Include all jitter and never extrapolate past a faster local reply.
@@ -107,7 +161,7 @@ func (s *trialSet) find(group uint64, tick int64) (int, *trialWindow) {
 			free = i
 			continue
 		}
-		if w.ends <= tick && (free < 0 || s[free] != nil && s[free].ends > w.ends) {
+		if w.ends <= tick && !w.cooling(tick) && (free < 0 || s[free] != nil && s[free].ends > w.ends) {
 			free = i
 		}
 	}
@@ -115,11 +169,19 @@ func (s *trialSet) find(group uint64, tick int64) (int, *trialWindow) {
 }
 
 type trialWindow struct {
-	group                       uint64
-	ends                        int64
-	users                       [2]*trialSeat
+	group uint64
+	ends  int64
+	users [shortExplorationSamples]*trialSeat
+	// The longer cooldown follows only an actual costly seat.
+	// It can survive a window rollover but never a lost claim.
+	costly                      *trialSeat
+	costUntil                   int64
 	priority, waiting           uint64
 	priorityUntil, waitingSince int64
+}
+
+func (w *trialWindow) cooling(tick int64) bool {
+	return w.costly != nil && tick < w.costUntil && w.costly.state.Load() != trialRefunded
 }
 
 // A provisional grant has exactly one terminal transition. Refunding a
@@ -148,14 +210,13 @@ func (p *trialPacer) reserve(group, owner uint64, tick, debt int64, pace trialCa
 	if pace == trialIndependent {
 		return pass, true
 	}
-	if pace == trialPromising {
+	switch pace {
+	case trialSustained:
+		width = shortExplorationSamples
+	case trialPromising:
 		width = 2
 	}
-	span := int64(trialSpanMS)
-	if pace == trialCostly {
-		span *= 6
-	}
-	if debt == 0 {
+	if debt <= 0 || debt > tick {
 		debt = tick
 	}
 	slot := &p[group%uint64(len(p))]
@@ -167,17 +228,29 @@ func (p *trialPacer) reserve(group, owner uint64, tick, debt int64, pace trialCa
 			// immediately continues on its existing route.
 			return pass, false
 		}
-		var next trialWindow
-		if old == nil || old.ends <= tick {
-			next = trialWindow{group: group, ends: tick + span}
-			if old != nil && tick-old.ends < trialSpanMS && old.waiting != 0 {
-				next.priority, next.priorityUntil = old.waiting, old.ends+trialSpanMS/4
+		// The same admission clock and capacity apply in every window.
+		// Expensive comparisons spend both an ordinary seat and a cooldown
+		// for expensive trials. A previous owner's cost cannot prevent
+		// a cheaper discovery after the ordinary window expires.
+		next := trialWindow{group: group, ends: tick + trialSpanMS}
+		if old != nil {
+			if tick < old.ends-trialSpanMS {
+				return pass, false // Another claimant already opened a newer window.
 			}
-		} else {
-			next = *old
+			if tick < old.ends {
+				next = *old
+			} else {
+				if tick-old.ends < trialSpanMS/4 && old.waiting != 0 {
+					next.priority, next.priorityUntil = old.waiting, old.ends+trialSpanMS/4
+				}
+				if old.cooling(tick) {
+					next.costly, next.costUntil = old.costly, old.costUntil
+				}
+			}
 		}
-		// Keep the original per-target caps as the only limit when a
-		// single site makes progress through its approved members.
+		// Returning owners may use their own approved members, but a
+		// cheap seat cannot pay for a newly expensive comparison.
+		returning := false
 		for i, seat := range next.users {
 			if seat == nil {
 				continue
@@ -186,21 +259,39 @@ func (p *trialPacer) reserve(group, owner uint64, tick, debt int64, pace trialCa
 			if state == trialRefunded {
 				next.users[i] = nil
 			} else if seat.owner == owner {
-				return pass, state == trialUsed
+				if state != trialUsed {
+					return pass, false
+				}
+				returning = true
 			}
 		}
+		if pace == trialCostly && next.cooling(tick) {
+			return pass, next.costly.owner == owner && next.costly.state.Load() == trialUsed
+		}
+		if returning {
+			return pass, pace != trialCostly
+		}
+		// Reserve exactly one seat for the oldest deferral. A late
+		// arrival keeps first refusal without freezing a wider window.
+		start := 0
+		if next.priority != owner && next.priority != 0 && tick < next.priorityUntil {
+			start = 1
+		}
 		index := -1
-		if next.priority == owner || next.priority == 0 || tick >= next.priorityUntil {
-			for i := 0; i < width; i++ {
-				if next.users[i] == nil {
-					index = i
-					break
-				}
+		for i := start; i < width; i++ {
+			if next.users[i] == nil {
+				index = i
+				break
 			}
 		}
 		if index >= 0 {
 			next.users[index] = &trialSeat{owner: owner}
-			next.priority = 0
+			if pace == trialCostly {
+				next.costly, next.costUntil = next.users[index], tick+6*trialSpanMS
+			}
+			if start == 0 {
+				next.priority = 0
+			}
 			if next.waiting == owner {
 				next.waiting, next.waitingSince = 0, 0
 			}
@@ -213,7 +304,11 @@ func (p *trialPacer) reserve(group, owner uint64, tick, debt int64, pace trialCa
 		if oldSet != nil {
 			*nextSet = *oldSet
 		}
-		nextSet[way] = &next
+		// Publish a copy only on a change. Refusals and repeated
+		// owners can inspect a stack window without allocating it.
+		published := new(trialWindow)
+		*published = next
+		nextSet[way] = published
 		if slot.CompareAndSwap(oldSet, nextSet) {
 			if index < 0 {
 				return pass, false
@@ -250,9 +345,15 @@ func (t *runtimeScopedSelectionTicket) trialTurn(v *runtimeEnhancementTargetLear
 		return consume()
 	}
 	scope := trialScopeFor(t.key, q)
-	slow := v.bounds(trialPath{scope, a}, t.key.Target.Value, now, t.captures[source].metadata)
-	other := v.bounds(trialPath{scope, b}, t.key.Target.Value, now, t.captures[peer].metadata)
+	configured, candidate := t.openingProfiles(v, a, b, now)
+	slow, other := configured.trialRange, candidate.trialRange
 	pace := demand.pace(slow, other)
+	// A favourable but aging price can still fund a comparison. It
+	// cannot release the entire first wave at once. Keep the ordinary
+	// path for stalls, first bytes in flight, and genuine failures.
+	if demand.firstExchange && demand.completed.low < 3*promptExchangeMS && pace == trialIndependent && candidate.advantageOver(configured) < evidenceUnit/2 {
+		pace = trialSustained
+	}
 	group := maphash.Comparable(openingSeed, trialDirection{scope, a, b.Direction})
 	owner := maphash.Comparable(openingSeed, t.key) | 1
 	tick := trialTick()
@@ -260,14 +361,22 @@ func (t *runtimeScopedSelectionTicket) trialTurn(v *runtimeEnhancementTargetLear
 	if debt != nil {
 		since = debt.Load()
 	}
-	permit, allow := t.store.pacer.reserve(group, owner, tick, since, pace, trialWidth)
+	// An economic deferral is not a lost seat and creates no queue
+	// priority. Re-evaluate against the next immutable view, even if a
+	// new receipt was published after this offer was staged.
+	hold := demand.deferDiscovery(slow, other)
+	var permit trialPermit
+	var allow bool
+	if !hold {
+		permit, allow = t.store.pacer.reserve(group, owner, tick, since, pace, trialWidth)
+	}
 	if !allow {
 		if !trialShadow {
-			if debt != nil {
+			if debt != nil && !hold {
 				debt.CompareAndSwap(0, tick)
 			}
 			t.paced = true
-			t.pacingCost = pace == trialCostly
+			t.pacingCost = hold || pace == trialCostly
 			learningCounts.pacedDeferred.Add(1)
 			return false
 		}
@@ -296,13 +405,13 @@ func (t *runtimeScopedSelectionTicket) trialTurn(v *runtimeEnhancementTargetLear
 func (t *runtimeScopedSelectionTicket) claimShort(ctx context.Context, v *runtimeEnhancementTargetLearningView, e *runtimeEnhancementTargetLearningEntry, now int64) bool {
 	o := e.shortOffer
 	if o.coverage.ordinal == 0 || o.recheck != nil || o.quiet != nil || o.postHello || o.confirmAttempt != "" ||
-		o.measure.dataBoundary() || o.serial != nil && (o.serial.timeoutAt > 0 || o.serial.baseline != 0) {
+		o.measure.dataBoundary() && !o.measure.isBurst() || o.serial != nil && (o.serial.timeoutAt > 0 || o.serial.baseline != 0) {
 		return o.claim(ctx, now)
 	}
 	source := o.coverage.source
 	var own, peer trialRange
 	var fastest uint32
-	var opening bool
+	var opening, completedTrigger, closedTrigger bool
 	for i := range e.responseStarts {
 		s := &e.responseStarts[i]
 		if s.StartedAtUnixMS < e.responseCut(s.CandidateIdentity) || s.ValidUntilUnixMS <= now || s.ObservedAtUnixMS > now ||
@@ -311,13 +420,32 @@ func (t *runtimeScopedSelectionTicket) claimShort(ctx context.Context, v *runtim
 			!sameScopedSelectionChainMetadata(s.chain.metadata, t.captures[s.CandidateIdentity].metadata) {
 			continue
 		}
+		if o.measure.isBurst() {
+			if d := o.measure.waiting(*s); d > 0 {
+				if s.CandidateIdentity == source && !s.explored {
+					own.include(d, d)
+					fastest = own.low
+				}
+				if s.CandidateIdentity == o.candidate {
+					peer.include(d, d)
+				}
+			}
+			continue
+		}
 		// A still-open or remotely finished original can bound its own
 		// first reply, never a whole delivery or another target's cost.
 		// A paid confirmation against that bound must not take the first
 		// discovery slot away from the next destination.
 		if s.CandidateIdentity == source && !s.explored && s.interactionStart(t.facts.Query, now) {
+			if s.AttemptID == o.coverage.attempt && s.completedInteraction(t.facts.Query, now) {
+				closedTrigger = true
+			}
 			if fastest == 0 || s.ElapsedMS < fastest {
 				fastest = s.ElapsedMS
+			}
+			if s.AttemptID == o.coverage.attempt && s.ObservedAtUnixMS <= o.issued &&
+				s.interactionEnd >= s.ObservedAtUnixMS && s.interactionEnd <= now {
+				completedTrigger = true
 			}
 			// The original reservation was already issued for this
 			// exact reply. Do not penalize an open keep-alive merely
@@ -344,7 +472,15 @@ func (t *runtimeScopedSelectionTicket) claimShort(ctx context.Context, v *runtim
 		o.coverage.ordinal > 1 && usefulConfirmation(peer.high, fastest)) {
 		return o.claim(ctx, now)
 	}
-	demand := trialDemand{completed: own}
+	demand := trialDemand{
+		completed: own,
+		firstExchange: closedTrigger && o.firstMeasurement && o.coverage.ordinal == 1 &&
+			source == t.facts.Query.OriginalCandidateIdentity && peer.count == 0 &&
+			v != nil && v.observedAt <= now && e.currentTrialEvidence(),
+		discovery: (completedTrigger || opening) && fastest >= 2*promptExchangeMS &&
+			o.coverage.ordinal == 1 && source == t.facts.Query.OriginalCandidateIdentity &&
+			peer.count == 0 && v != nil && v.observedAt <= now,
+	}
 	if opening {
 		demand.openingMS = fastest
 	}

@@ -147,8 +147,8 @@ class _GrantPresetBar extends StatelessWidget {
                     'Compare DIRECT with the current node in $backup.')
         : s('自动比较直连（DIRECT）与授权节点。', 'Compare DIRECT with authorized nodes.');
     final race = allowsRace
-        ? s('冷启动 TLS 握手可在最多两条合适的线路上竞速。',
-            'A cold-start TLS handshake can race on up to two eligible paths.')
+        ? s('允许 TLS 竞速，符合条件的 MATCH 连接也可并行建连。',
+            'Allow TLS racing and, for eligible MATCH connections, parallel TCP setup.')
         : '';
     final options = [
       (
@@ -176,8 +176,8 @@ class _GrantPresetBar extends StatelessWidget {
         const Key('grant-preset-custom'),
         Icons.tune_rounded,
         s('自定义边界', 'Custom boundaries'),
-        s('分别设置跨组、后台比较和握手竞速。',
-            'Choose groups, background comparisons and handshake racing separately.'),
+        s('分别设置跨组、后台比较和并发尝试。',
+            'Set group switching, background checks and parallel attempts separately.'),
       ),
     ];
     return Column(
@@ -444,8 +444,8 @@ class _GrantReviewSummary extends StatelessWidget {
               key: const Key('grant-reviewed-candidates'),
               style: theme.textTheme.titleSmall),
           if (matchBackup != null)
-            Text(s('按目标逐步比较，保留组内默认选择。参与握手的代理可见连接目标。',
-                'Paths are compared over time for each destination. The group default stays unchanged. A proxy can see the destination during a handshake.')),
+            Text(s('按目标逐步比较，保留组内默认选择。',
+                'Compare paths for each destination over time. The group default stays unchanged.')),
           if (hasOriginalGroup && exits.isNotEmpty)
             Text(s('另有 ${exits.length} 个候选出口 · ${exits.join('、')}',
                 'Additional candidate exits · ${exits.length} (${exits.join(', ')})')),
@@ -505,10 +505,10 @@ class _GrantReviewSummary extends StatelessWidget {
                     color: cross ? colors.primary : colors.onSurface)),
             Text(
                 permissions.hedge
-                    ? s('允许冷启动 TLS 握手在最多两条授权线路上竞速。仅胜出线路传输应用数据。',
-                        'A cold-start TLS handshake may race on up to two authorized paths. Only the winner carries application data.')
-                    : s('冷启动 TLS 握手竞速关闭。',
-                        'Cold-start TLS handshake racing is off.'),
+                    ? s('最多两条授权线路可竞速 TLS 握手。命中 MATCH 的普通 TCP 连接在符合条件时可并行建连。备选代理可见目标，应用请求只发一次。',
+                        'TLS handshakes may race on up to two authorized paths. Eligible MATCH connections can also try parallel TCP setup. The backup proxy can see the destination. Only the winner carries application data.')
+                    : s('并行建连和 TLS 竞速关闭。',
+                        'Parallel TCP setup and TLS racing are off.'),
                 key: const Key('grant-reviewed-hedge')),
             ranking,
           ]),

@@ -11,6 +11,38 @@ import org.junit.Test
 
 class AndroidVpnPhysicalUnderlayRuntimeTest {
     @Test
+    fun onlyTheCommittedTunsOwnWakeReceiverCanRequestReobservation() {
+        val scheduler = AndroidUnderlayRetryScheduler { _, _ -> AndroidUnderlayRetryCancellation {} }
+        fun receiver() = AndroidPowerWakeSelfHealCoordinator(
+            { 0L }, { 0L }, { false }, scheduler, { null }, { true }, {},
+        )
+        val f = Fixture(createRecovery = {
+            AndroidUnderlaySelfHealCoordinator(
+                scheduler, { 0L }, { null }, { true }, {}, powerWake = receiver(),
+            )
+        })
+        f.startReadyAndOpen()
+        val originalTun = f.tun.snapshot
+        val current = checkNotNull(f.runtime.powerWakeCoordinator())
+        f.runtime.requestWakeRecovery(current)
+        assertEquals(0, f.registration.reobservations)
+        f.invalidate(AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+        f.runtime.requestWakeRecovery(receiver())
+        assertEquals(0, f.registration.reobservations)
+        f.runtime.requestWakeRecovery(current)
+        assertEquals(1, f.registration.reobservations)
+        assertTrue(f.runtime.snapshot().retainsTunDuringHandoff(originalTun))
+        assertFalse(f.runtime.protectSocket(7))
+        f.ready(3, 101, "wifi")
+        assertTrue(f.runtime.snapshot().readyForTun(originalTun))
+        assertTrue(f.runtime.protectSocket(8))
+        assertEquals(1, f.tun.establishEvents.size)
+        f.runtime.stop()
+        f.runtime.requestWakeRecovery(current)
+        assertEquals(1, f.registration.reobservations)
+    }
+
+    @Test
     fun aCommittedTunRetainsOnlyItsOwnerDuringLossAndRebinding() {
         for (reason in listOf(
             AndroidPhysicalNetworkInvalidationReason.LOST,
@@ -843,6 +875,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
         allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAllocator()::next,
         routingContextSink: AndroidRoutingNetworkContextPublisher? = null,
         underlayEffects: AndroidUnderlayEffects<String>? = null,
+        createRecovery: () -> AndroidUnderlaySelfHealCoordinator? = { null },
     ) {
         val registration = FakeRegistration()
         val effects = RecordingEffects()
@@ -863,6 +896,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
                 registration
             },
             effects = underlayEffects ?: effects,
+            createSelfHeal = createRecovery,
             retryScheduler = AndroidUnderlayRetryScheduler { _, _ ->
                 AndroidUnderlayRetryCancellation {}
             },
@@ -949,6 +983,14 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
         var unregisterCount = 0
         var registerCount = 0
         var registerFailure: Throwable? = null
+        var reobservations = 0
+
+        override fun reobserveOnWake(admit: () -> Boolean, complete: (Boolean) -> Unit): Boolean {
+            val accepted = admit()
+            if (accepted) reobservations++
+            complete(accepted)
+            return true
+        }
 
         override fun register() {
             registerCount += 1

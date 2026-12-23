@@ -18,7 +18,6 @@ class AndroidTunPlanApplierTest {
                 "address:172.19.0.1/30",
                 "address:fdfe:dcba:9876::1/126",
                 "dns:172.19.0.2",
-                "dns:fdfe:dcba:9876::2",
                 "route:0.0.0.0/0",
                 "route:::/0",
             ),

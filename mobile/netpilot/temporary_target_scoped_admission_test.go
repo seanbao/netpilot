@@ -123,7 +123,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		defer cancel()
 		deadline, _ := ctx.Deadline()
 		calls := 0
-		core, err := prepareTemporaryTargetScopedStateCollection(ctx, request, func(got context.Context, req appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+		core, err := prepareTemporaryTargetScopedStateCollection(ctx, request, f.service.LearningWriterRelease, func(got context.Context, req appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 			calls++
 			gotDeadline, bounded := got.Deadline()
 			if got != ctx || !bounded || gotDeadline != deadline || !reflect.DeepEqual(req, request) {
@@ -144,7 +144,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 			appservice.ErrRuntimeTemporaryTargetRouteSource, appservice.ErrRuntimeTemporaryTargetRouteConflict, errors.New(busy.Error())} {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			calls := 0
-			core, err := prepareTemporaryTargetScopedStateCollection(ctx, request, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+			core, err := prepareTemporaryTargetScopedStateCollection(ctx, request, f.service.LearningWriterRelease, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 				calls++
 				return nil, original
 			})
@@ -158,7 +158,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		calls := 0
-		_, err := prepareTemporaryTargetScopedStateCollection(ctx, request, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+		_, err := prepareTemporaryTargetScopedStateCollection(ctx, request, f.service.LearningWriterRelease, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 			calls++
 			cancel()
 			return nil, busy
@@ -173,7 +173,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		deadline, _ := ctx.Deadline()
 		calls := 0
 		wasEmpty := native.TemporaryTargetScopedExecutionRegistryEmpty()
-		_, err := prepareTemporaryTargetScopedStateCollection(ctx, request, func(got context.Context, req appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+		_, err := prepareTemporaryTargetScopedStateCollection(ctx, request, f.service.LearningWriterRelease, func(got context.Context, req appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 			calls++
 			gotDeadline, _ := got.Deadline()
 			if got != ctx || gotDeadline != deadline || !reflect.DeepEqual(req, request) {
@@ -186,6 +186,45 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 			t.Fatal("continuous busy escaped its deadline or changed Native membership", err, calls)
 		}
 	})
+	t.Run("occupied-writer-parks-until-release-or-deadline", func(t *testing.T) {
+		for _, finish := range []string{"release", "cancel", "deadline"} {
+			t.Run(finish, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+				defer cancel()
+				ready := make(chan struct{})
+				calls, registrations := 0, 0
+				_, err := prepareTemporaryTargetScopedStateCollection(ctx, request, func() <-chan struct{} {
+					registrations++
+					switch finish {
+					case "release":
+						close(ready)
+					case "cancel":
+						cancel()
+					}
+					return ready
+				}, func(got context.Context, req appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+					calls++
+					if got != ctx || !reflect.DeepEqual(req, request) {
+						t.Fatal("replaced request")
+					}
+					if calls == 1 {
+						return nil, busy
+					}
+					return nil, appservice.ErrRuntimeTemporaryTargetRouteConflict
+				})
+				if registrations != 1 {
+					t.Fatal("unexpected writer registrations", registrations)
+				}
+				if finish == "release" {
+					if calls != 2 || err != appservice.ErrRuntimeTemporaryTargetRouteConflict {
+						t.Fatal("lost conflict", calls, err)
+					}
+				} else if calls != 1 || err == nil || err != ctx.Err() {
+					t.Fatal("polled occupied writer or lost cancellation", calls, err)
+				}
+			})
+		}
+	})
 	t.Run("finite-input-boundaries", func(t *testing.T) {
 		calls := 0
 		prepare := func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
@@ -195,17 +234,17 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		bounded, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		for _, ctx := range []context.Context{nil, context.Background()} {
-			if _, err := prepareTemporaryTargetScopedStateCollection(ctx, request, prepare); !errors.Is(err, appservice.ErrRuntimeTemporaryTargetRouteSource) {
+			if _, err := prepareTemporaryTargetScopedStateCollection(ctx, request, f.service.LearningWriterRelease, prepare); !errors.Is(err, appservice.ErrRuntimeTemporaryTargetRouteSource) {
 				t.Fatal("unbounded or nil context entered admission", err)
 			}
 		}
-		if _, err := prepareTemporaryTargetScopedStateCollection(bounded, request, nil); !errors.Is(err, appservice.ErrRuntimeTemporaryTargetRouteSource) || calls != 0 {
+		if _, err := prepareTemporaryTargetScopedStateCollection(bounded, request, f.service.LearningWriterRelease, nil); !errors.Is(err, appservice.ErrRuntimeTemporaryTargetRouteSource) || calls != 0 {
 			t.Fatal("invalid finite inputs called prepare", err, calls)
 		}
 		if actual == nil {
 			t.Fatal("actual earlier Core collection unavailable for contradictory-result boundary")
 		}
-		_, err := prepareTemporaryTargetScopedStateCollection(bounded, request, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+		_, err := prepareTemporaryTargetScopedStateCollection(bounded, request, f.service.LearningWriterRelease, func(context.Context, appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 			calls++
 			return actual, busy
 		})
@@ -214,7 +253,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		}
 		expired, expireCancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
 		defer expireCancel()
-		_, err = prepareTemporaryTargetScopedStateCollection(expired, request, prepare)
+		_, err = prepareTemporaryTargetScopedStateCollection(expired, request, f.service.LearningWriterRelease, prepare)
 		if !errors.Is(err, context.DeadlineExceeded) || calls != 1 {
 			t.Fatal("expired original context entered prepare", err, calls)
 		}
@@ -225,7 +264,7 @@ func TestNativeCompositionTemporaryAdmissionRetriesOnlyRealStoreBusy(t *testing.
 		for _, req := range []appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest{badEpoch, request} {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			calls := 0
-			_, err := prepareTemporaryTargetScopedStateCollection(ctx, req, func(got context.Context, frozen appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
+			_, err := prepareTemporaryTargetScopedStateCollection(ctx, req, f.service.LearningWriterRelease, func(got context.Context, frozen appservice.RuntimeTemporaryTargetScopedExecutionCollectionRequest) (*appservice.RuntimeTemporaryTargetScopedStateCollection, error) {
 				calls++
 				if !reflect.DeepEqual(frozen, req) {
 					t.Fatal("busy rebased the original conflicting request")

@@ -108,6 +108,7 @@ type stateStore struct {
 	runtimeCatalogAccepted             *runtimeCatalogAccepted
 	runtimeCatalogIssued               []runtimeCatalogIssued
 	runtimeDNSClockUnixMS              int64
+	dnsOffer                           atomic.Pointer[dnsCommitOffer]
 	runtimeTargetIssued                []runtimeTargetIssuedSnapshot
 	runtimeTargetClockUnixMS           int64
 	// Native stream custody is process-local and bounded independently of the
@@ -428,6 +429,13 @@ func (s *stateStore) saveLocked() error {
 }
 
 func (s *stateStore) saveLockedFrom(before *stateFile, updates ...interactionRow) error {
+	return s.installFromLocked(before, s.writeLockedFrom, updates)
+}
+
+// Evidence and control use the same predecessor, generation and failure
+// boundary. Never flush buffered telemetry in a separate transaction ahead
+// of a receipt, or the receipt could roll it back to the wrong generation.
+func (s *stateStore) installFromLocked(before *stateFile, write func(*stateFile, ...interactionRow) error, updates []interactionRow) error {
 	// An immediate business/scoped write also commits any deferred runtime
 	// batch. Its RAM predecessor already contains that batch, whereas SQLite
 	// (and the history delta) still starts at the original durable baseline.
@@ -439,7 +447,7 @@ func (s *stateStore) saveLockedFrom(before *stateFile, updates ...interactionRow
 		}
 		before = s.runtimeSaveBaseline
 	}
-	err := s.writeLockedFrom(before, updates...)
+	err := write(before, updates...)
 	if err != nil && !persistenceWasInstalled(err) {
 		return err
 	}

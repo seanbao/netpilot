@@ -26,18 +26,62 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 		events[i] = entry.Event
 	}
 	store := s.stateStore()
+	// A report is historical. Only this telemetry caller may wait to share a
+	// commit. Neither the resolver nor the learning worker waits for a peer.
+	var reserved *dnsCommitOffer
+	if len(events) > 0 {
+		if head, ok := readRuntimeEnhancementAuthority(store); ok && head.committedCount > 0 &&
+			!head.durabilityUncertain && head.catalogProfileID == req.ReportScope.ProfileID {
+			offer := &dnsCommitOffer{ctx: ctx, req: req, events: events, done: make(chan struct{}), urgent: make(chan struct{}, 1), settled: make(chan struct{})}
+			if store.dnsOffer.CompareAndSwap(nil, offer) {
+				reserved = offer
+				defer offer.release(store)
+				if offer.await(dnsJoinWindow) {
+					return offer.result, offer.err
+				}
+			}
+		}
+	}
+	if reserved == nil {
+		if err := store.expediteDNS(ctx); err != nil {
+			return RuntimeDNSReportResult{}, err
+		}
+	}
 	if err := store.mu.lockContext(ctx); err != nil {
 		return RuntimeDNSReportResult{}, err
 	}
 	defer store.mu.Unlock()
+	store.mu.label(writerDNS)
+	result, next, err := store.prepareRuntimeDNSLocked(ctx, req, events)
+	if err != nil || next == nil {
+		return result, err
+	}
+	learningCounts.dnsSeparate.Add(1)
+	evidence := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
+	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidence)
+	before := store.state
+	store.state.RuntimeDNSEvidence = next
+	if err := store.commitRuntimeEvidenceLocked(before); err != nil {
+		return RuntimeDNSReportResult{}, err
+	}
+	result.SourceStateVersion = store.versionLocked()
+	return result, nil
+}
+
+// Both standalone and grouped reports use exactly the same application,
+// replay checks, clock and per-event receipts. A nil partition has no delta.
+func (store *stateStore) prepareRuntimeDNSLocked(ctx context.Context, req RuntimeDNSReportRequest, events []dnsevidence.Event) (RuntimeDNSReportResult, *runtimeDNSEvidenceState, error) {
+	if err := ctx.Err(); err != nil {
+		return RuntimeDNSReportResult{}, nil, err
+	}
 	if req.NowUnixMS < store.runtimeDNSClockUnixMS {
-		return RuntimeDNSReportResult{}, dnsevidence.ErrClock
+		return RuntimeDNSReportResult{}, nil, dnsevidence.ErrClock
 	}
 	// This is a historical report. Its receipt needs the committed revision,
 	// not an assembled copy of every live connection, metric and route.
 	_, config, err := committedConfigBaseLocked(store, req.ReportScope.ProfileID)
 	if err != nil {
-		return RuntimeDNSReportResult{}, err
+		return RuntimeDNSReportResult{}, nil, err
 	}
 	var previous runtimeDNSEvidenceState
 	if committed := runtimeDNSCommittedState(store); committed != nil {
@@ -46,7 +90,7 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 	bufferIndex := -1
 	for i, buffer := range previous.Buffers {
 		if buffer.RetainedAtUnixMS > req.NowUnixMS {
-			return RuntimeDNSReportResult{}, dnsevidence.ErrClock
+			return RuntimeDNSReportResult{}, nil, dnsevidence.ErrClock
 		}
 		if buffer.Snapshot.BufferEpoch == req.BufferSnapshot.BufferEpoch {
 			bufferIndex = i
@@ -54,7 +98,7 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 	}
 	applied, err := dnsevidence.Apply(previous.Snapshot, req.ReportScope, events, req.NowUnixMS)
 	if err != nil {
-		return RuntimeDNSReportResult{}, err
+		return RuntimeDNSReportResult{}, nil, err
 	}
 	store.runtimeDNSClockUnixMS = req.NowUnixMS
 	result := RuntimeDNSReportResult{SourceStateVersion: store.versionLocked(), ConfigurationRevision: config.configurationRevision, AcceptedCount: applied.Accepted, DuplicateCount: applied.Duplicate, IgnoredCount: applied.Ignored, RejectedCount: applied.Rejected, Receipts: make([]RuntimeDNSEventReceipt, 0, len(req.Entries))}
@@ -67,7 +111,7 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 	bufferChanged := bufferIndex < 0 || (previous.Buffers[bufferIndex].Snapshot != req.BufferSnapshot &&
 		runtimeDNSBufferNotOlder(req.BufferSnapshot, previous.Buffers[bufferIndex].Snapshot))
 	if !applied.Changed && !bufferChanged {
-		return result, nil
+		return result, nil, nil
 	}
 	if applied.Changed {
 		sourceByID := make(map[string]RuntimeDNSRecordSource, len(previous.Sources)+int(applied.Accepted))
@@ -108,24 +152,16 @@ func (s *Service) ReportRuntimeDNSEvidence(ctx context.Context, req RuntimeDNSRe
 	// the rollback image without cloning profiles or reconciling unrelated
 	// grants. Keep the same synchronous SQLite boundary for every receipt.
 	if err := ctx.Err(); err != nil {
-		return RuntimeDNSReportResult{}, err
+		return RuntimeDNSReportResult{}, nil, err
 	}
 	if err := store.ensureWritableLocked(); err != nil {
-		return RuntimeDNSReportResult{}, err
+		return RuntimeDNSReportResult{}, nil, err
 	}
 	if store.coreState == nil {
 		validation := stateFile{Profiles: store.state.Profiles, RuntimeDNSEvidence: &previous}
 		if err := validateRuntimeDNSEvidenceState(&validation); err != nil {
-			return RuntimeDNSReportResult{}, err
+			return RuntimeDNSReportResult{}, nil, err
 		}
 	}
-	evidence := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
-	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidence)
-	before := store.state
-	store.state.RuntimeDNSEvidence = &previous
-	if err := store.commitRuntimeEvidenceLocked(before); err != nil {
-		return RuntimeDNSReportResult{}, err
-	}
-	result.SourceStateVersion = store.versionLocked()
-	return result, nil
+	return result, &previous, nil
 }

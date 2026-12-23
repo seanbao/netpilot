@@ -323,3 +323,46 @@ func TestProgressingDeliveryRetiresOnlyOutstandingOriginalTrigger(t *testing.T) 
 		})
 	}
 }
+
+func TestSegmentOverlapBeyondFirstBlock(t *testing.T) {
+	for _, mode := range []string{"sequential", "overlap", "older tail", "later block"} {
+		t.Run(mode, func(t *testing.T) {
+			q := RuntimeEnhancementTargetQuery{OriginalCandidateIdentity: "base"}
+			stream := shortChangeSamples(t, "base", 80000, 10, 10, 10, 10, 10, 10)
+			for i := range stream {
+				r := &stream[i]
+				r.interactionOriginal = "base"
+				if i < 3 {
+					r.ShortExchangeMS = 40
+					r.shortObserved = r.StartedAtUnixMS + 44
+					continue
+				}
+				r.InitialDataMS = 90
+				r.PayloadMS = 220
+				r.tail = deliveryTail{closedMS: 410, bytes: 990 << 10}
+			}
+			switch mode {
+			case "overlap":
+				stream[3].tail.closedMS = 650
+			case "older tail":
+				stream[2].ShortExchangeMS = 0
+				stream[2].shortObserved = 0
+				stream[2].InitialDataMS = 100
+				stream[2].PayloadMS = 200
+				stream[2].tail = deliveryTail{closedMS: 800, bytes: 1 << 20}
+			case "later block":
+				stream[3].PayloadMS = 600
+				stream[3].tail = deliveryTail{}
+			}
+			e := runtimeEnhancementTargetLearningEntry{nativeAuthenticated: true, responseStarts: stream, completedPassive: &runtimeCompletedPassiveHealth{responseStarts: stream}}
+			if got := e.deliveryRun(q, 84000); (got.until > 84000) != (mode == "sequential") {
+				t.Fatal("wrong workload evidence", got)
+			}
+			for _, phase := range []responseMeasurement{measureInitialData, measurePayload} {
+				if phase.independent(stream[3:]) != (phase == measureInitialData || mode == "sequential" || mode == "older tail") {
+					t.Fatal("wrong independent delivery count", phase)
+				}
+			}
+		})
+	}
+}

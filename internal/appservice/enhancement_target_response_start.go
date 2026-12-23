@@ -13,6 +13,9 @@ import (
 // TLS/HTTP/application success or permission. Only the trusted native facade
 // supplies it, with the original actor/attempt/flow and chain custody.
 type RuntimeEnhancementResponseStartTiming struct {
+	mappedAddress                                                     string
+	mappedName                                                        bool
+	burst                                                             deliveryBurst
 	tail                                                              deliveryTail
 	interactionEnd, delayedClose                                      int64
 	explored                                                          bool
@@ -21,6 +24,7 @@ type RuntimeEnhancementResponseStartTiming struct {
 	Elapsed, ShortExchangeElapsed, InitialDataElapsed, PayloadElapsed time.Duration
 	shortObserved, postHelloClosed                                    int64
 	postHelloCancel                                                   <-chan struct{}
+	postHelloBlocked                                                  time.Duration
 	chain                                                             runtimeScopedNativeChainCapture
 }
 
@@ -39,7 +43,10 @@ type RuntimeEnhancementResponseStartPrior struct {
 const maxResponseStartsPerCandidate = 16
 
 type runtimeScopedResponseStart struct {
-	tail deliveryTail
+	mappedAddress string
+	mappedName    bool
+	burst         deliveryBurst
+	tail          deliveryTail
 	// Clean terminal of the same small, two-way stream. This bounds
 	// delivery from above even for opaque non-TLS protocols. Never use
 	// a first byte, close timeout or idle period as an exchange measurement.
@@ -56,8 +63,9 @@ type runtimeScopedResponseStart struct {
 	shortObserved, postHelloClosed                           int64
 	// Set only for a local FIN without a terminal. Detached cancellation
 	// state cannot retain the socket, create success or renew the offer.
-	postHelloCancel <-chan struct{}
-	chain           runtimeScopedNativeChainCapture
+	postHelloCancel  <-chan struct{}
+	postHelloBlocked time.Duration
+	chain            runtimeScopedNativeChainCapture
 }
 
 // originalEnd bounds overlap for a comparison against a slow original.
@@ -132,22 +140,33 @@ func scopedResponseStartTiming(w RuntimeEnhancementTargetOutcomeWitness, facts R
 	} else {
 		value.shortObserved = facts.ObservedAtUnixMS
 	}
-	value.postHelloClosed, value.postHelloCancel = 0, nil
-	if !facts.CloseFailed && value.ShortExchangeElapsed == 0 && facts.ObservedAtUnixMS-value.FinishedAtUnixMS >= 4000 &&
+	value.burst = receiptBurst(w, facts, value)
+	value.postHelloClosed, value.postHelloCancel, value.postHelloBlocked = 0, nil, 0
+	if !facts.CloseFailed && value.ShortExchangeElapsed == 0 && facts.ObservedAtUnixMS-value.FinishedAtUnixMS >= postHelloWatchMin.Milliseconds() &&
 		facts.UploadBytes <= 4096 && facts.DownloadBytes <= 16<<10 {
-		if d, retract := postHelloInterval(w, facts, flow); d >= 4*time.Second && d <= 15*time.Second &&
+		if d, retract := postHelloInterval(w, facts, flow); d >= postHelloWatchMin && d <= postHelloWaitMax && (d >= postHelloWaitMin || retract != nil) &&
 			d.Milliseconds() <= facts.ObservedAtUnixMS-value.FinishedAtUnixMS+1 {
-			value.postHelloClosed, value.postHelloCancel = facts.ObservedAtUnixMS, retract
+			value.postHelloClosed, value.postHelloCancel, value.postHelloBlocked = facts.ObservedAtUnixMS, retract, d
 		}
 	}
 	s := facts.Selection
+	value.mappedAddress, value.mappedName = "", false
 	value.interactionEnd, value.delayedClose = 0, 0
-	if s != nil && (s.ActualAttemptLane == "rank_selected" || s.ActualAttemptLane == "tls_hello_race") &&
+	if s != nil && (s.ActualAttemptLane == "rank_selected" || s.ActualAttemptLane == "tls_hello_race" || s.ActualAttemptLane == "tcp_connect_race") &&
 		facts.Trial == nil && s.TrialIdentitySHA256 == "" && s.ComparisonIdentitySHA256 == "" &&
 		facts.UploadBytes < 64<<10 && facts.DownloadBytes < 64<<10 &&
 		responseMeasurementAllowed(facts) && qualifiesShortResponse(value.StartedAtUnixMS, value.FinishedAtUnixMS, facts) {
 		if facts.ObservedAtUnixMS-value.FinishedAtUnixMS <= promptExchangeMS {
 			value.interactionEnd = facts.ObservedAtUnixMS
+			if s.ActualAttemptLane == "rank_selected" && facts.DestinationIsFakeIP && facts.OriginAddress == "" &&
+				s.SelectedCandidateIdentity == value.CandidateIdentity && currentMappedName(facts.Query) {
+				// Preserve only the type of evidence. A synthetic address is
+				// never the origin or a source for a later connection.
+				value.mappedName = true
+			} else if s.ActualAttemptLane == "rank_selected" && !facts.DestinationIsFakeIP &&
+				facts.RequestedAddress == facts.Query.SpeedDestination.OriginAddress {
+				value.mappedAddress = mappedInteractionAddress(facts.Query, facts.ObservedAtUnixMS)
+			}
 		} else if s.ActualAttemptLane == "rank_selected" && s.SelectedCandidateIdentity == value.CandidateIdentity &&
 			value.CandidateIdentity == facts.Query.OriginalCandidateIdentity && s.RankBasis != string(routing.RoutePlanReasonShortExploration) {
 			value.delayedClose = facts.ObservedAtUnixMS
@@ -169,7 +188,12 @@ func (e *runtimeEnhancementTargetLearningEntry) retainResponseStart(value Runtim
 	// the measured alternative, invalidates only this transient preference.
 	if o := e.shortOffer; o != nil && o.postHello && value.StartedAtUnixMS >= o.issued &&
 		(value.CandidateIdentity == o.source || value.CandidateIdentity == o.candidate && value.postHelloClosed != 0) {
-		e.shortOffer = nil
+		// A late arrival cannot claim the expired first-retry opportunity.
+		// Keep its debit reference solely to let a second independent wait
+		// supersede it. A consumed or withdrawn allowance stays consumed.
+		if !o.retryOnly || o.claimedAt.Load() != 0 || value.CandidateIdentity != o.source || value.StartedAtUnixMS-o.issued <= observationFreshnessMS {
+			e.shortOffer = nil
+		}
 	}
 	exchangeMS := uint32(value.ShortExchangeElapsed.Milliseconds())
 	dataMS := uint32(value.InitialDataElapsed.Milliseconds())
@@ -194,15 +218,20 @@ func (e *runtimeEnhancementTargetLearningEntry) retainResponseStart(value Runtim
 		enrichWait := value.postHelloClosed > 0 && sample.postHelloClosed == 0 && sample.ShortExchangeMS == 0
 		enrichTerminal := (value.interactionEnd > 0 || value.delayedClose > 0) && sample.interactionEnd == 0 && sample.delayedClose == 0
 		enrichTail := value.tail.closedMS > 0 && sample.tail.closedMS == 0
-		if !enrichBlock && !enrichPayload && !enrichExchange && !enrichWait && !enrichTerminal && !enrichTail {
+		enrichBurst := value.burst.ms != 0 && sample.burst.ms == 0
+		if !enrichBurst && !enrichBlock && !enrichPayload && !enrichExchange && !enrichWait && !enrichTerminal && !enrichTail {
 			return measureNone
 		}
 		next := slices.Clone(e.responseStarts)
+		if enrichBurst {
+			next[i].burst = value.burst
+		}
 		if enrichTerminal {
 			next[i].interactionEnd, next[i].delayedClose = value.interactionEnd, value.delayedClose
+			next[i].mappedAddress, next[i].mappedName = value.mappedAddress, value.mappedName
 		}
 		if enrichWait {
-			next[i].postHelloClosed, next[i].postHelloCancel = value.postHelloClosed, value.postHelloCancel
+			next[i].postHelloClosed, next[i].postHelloCancel, next[i].postHelloBlocked = value.postHelloClosed, value.postHelloCancel, value.postHelloBlocked
 		}
 		if enrichExchange {
 			next[i].ShortExchangeMS = exchangeMS
@@ -234,16 +263,18 @@ func (e *runtimeEnhancementTargetLearningEntry) retainResponseStart(value Runtim
 		}
 	}
 	next = append(next, runtimeScopedResponseStart{
-		tail: value.tail, interactionEnd: value.interactionEnd, delayedClose: value.delayedClose, interactionDNSUntil: query.Target.DNSValidUntilUnixMS, interactionOriginal: query.OriginalCandidateIdentity, interactionFamily: query.SpeedDestination.Family, interactionAlias: query.SpeedDestination.TerminalCNAME,
+		mappedAddress: value.mappedAddress, mappedName: value.mappedName,
+		burst: value.burst, tail: value.tail, interactionEnd: value.interactionEnd, delayedClose: value.delayedClose, interactionDNSUntil: query.Target.DNSValidUntilUnixMS, interactionOriginal: query.OriginalCandidateIdentity, interactionFamily: query.SpeedDestination.Family, interactionAlias: query.SpeedDestination.TerminalCNAME,
 		AttemptID: value.AttemptID, CandidateIdentity: value.CandidateIdentity,
 		StartedAtUnixMS: value.StartedAtUnixMS, ObservedAtUnixMS: value.FinishedAtUnixMS, ValidUntilUnixMS: until,
 		explored:  value.explored,
-		ElapsedMS: elapsedMS, InitialDataMS: dataMS, PayloadMS: payloadMS, ShortExchangeMS: exchangeMS, shortObserved: value.shortObserved, postHelloClosed: value.postHelloClosed, postHelloCancel: value.postHelloCancel, chain: value.chain})
+		ElapsedMS: elapsedMS, InitialDataMS: dataMS, PayloadMS: payloadMS, ShortExchangeMS: exchangeMS, shortObserved: value.shortObserved, postHelloClosed: value.postHelloClosed, postHelloCancel: value.postHelloCancel, postHelloBlocked: value.postHelloBlocked, chain: value.chain})
 	count := 0
 	for i := len(next) - 1; i >= 0; i-- {
 		if next[i].CandidateIdentity == value.CandidateIdentity {
 			count++
 			if count > maxResponseStartsPerCandidate {
+				e.retainDeliveryAnchor(next[i], now)
 				e.displaceReply(&next[i], now)
 				next = slices.Delete(next, i, i+1)
 			}

@@ -325,7 +325,9 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 val opened = coordinator.useBootstrapLease(bootstrap) { candidate ->
                     checkActive()
                     establishInvoked = true
-                    establishTun(lease.reservation, candidate.network).also { establishReturned = true }
+                    AndroidDnsHandoffTimings.process.measure(AndroidDnsHandoffTimings.Stage.Establish) {
+                        establishTun(lease.reservation, candidate.network).also { establishReturned = true }
+                    }
                 }
                 if (opened is AndroidPhysicalUnderlayBootstrapUse.Accepted) {
                     fd = opened.value
@@ -352,7 +354,9 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
             check(isCurrentOpening(lease)) {
                 "physical underlay runtime was replaced during TUN establish"
             }
-            lease.coordinator.attachEstablishedVpn(lease.routeOwner, bootstrap)
+            AndroidDnsHandoffTimings.process.measure(AndroidDnsHandoffTimings.Stage.Commit) {
+                lease.coordinator.attachEstablishedVpn(lease.routeOwner, bootstrap)
+            }
             val committed = snapshotActive(lease, admitOpeningReady = true)
             check(committed.readyForTun(tunSnapshot())) {
                 "physical underlay route was not atomically ready after TUN establish"
@@ -434,6 +438,13 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
     }
 
     fun powerWakeCoordinator() = synchronized(lifecycleLock) { active?.powerWake }
+
+    fun requestWakeRecovery(wake: AndroidPowerWakeSelfHealCoordinator) {
+        val coordinator = synchronized(lifecycleLock) {
+            active?.takeIf { it.tunOpenPhase == TunOpenPhase.COMMITTED && it.powerWake === wake }?.coordinator
+        }
+        coordinator?.requestWakeRecovery()
+    }
 
     fun snapshot(): AndroidVpnPhysicalUnderlayRuntimeSnapshot {
         val (lease, cleanup) = synchronized(lifecycleLock) {

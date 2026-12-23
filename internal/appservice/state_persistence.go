@@ -1140,7 +1140,7 @@ func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRo
 	// anchor boundary has completed; this adds no persistence operation.
 	defer publishRuntimeEnhancementAuthorityLocked(s)
 	if s.coreState != nil {
-		return s.writeCoreStateLockedFrom(before, updates)
+		return s.writeCoreStateLockedFrom(before, updates...)
 	}
 	if s.backend == nil {
 		return nil
@@ -1324,8 +1324,9 @@ func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRo
 	return errors.Join(commitErr, promoteErr)
 }
 
-func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates []interactionRow) error {
-	defer publishRuntimeEnhancementAuthorityLocked(s)
+// Storage only. The caller owns publication, after the installed generation
+// or rollback and any accompanying learning state have been settled.
+func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates ...interactionRow) error {
 	if s.coreState == nil {
 		return errors.New("state: Core SQLite store is missing")
 	}
@@ -1341,9 +1342,8 @@ func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates []inter
 	if err := validateProfileSourceNameAuthorityState(&s.state); err != nil {
 		return err
 	}
-	if err := validateProfileContentReferenceState(&s.state, true); err != nil {
-		return err
-	}
+	// ensureProfileContentBlobsLocked already validated the exact references
+	// under this writer, before checking the referenced content.
 	if err := validateRuntimeHistoryReference(s.runtimeHistoryRef); err != nil {
 		return err
 	}

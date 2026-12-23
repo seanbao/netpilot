@@ -422,6 +422,31 @@ void main() {
     }
   });
 
+  test('wire setup comparison carries neither a TLS time nor a past gap', () {
+    final raw = _wireTransfer()
+      ..routeSource = wire.RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
+      ..routeDecision = wire.RuntimeRouteDecision(
+          originalAdapter: 'Original',
+          selectionBasis: wire
+              .RuntimeRouteSelectionBasis.RUNTIME_ROUTE_SELECTION_BASIS_RANKED,
+          candidateCount: 3,
+          directCandidate: true,
+          selectionDetail: wire
+              .RuntimeSelectionDetail.RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE,
+          tlsRaceSkip: wire.RuntimeTLSRaceSkip.RUNTIME_TLS_RACE_SKIP_NON_TLS);
+    RuntimeRouteReview? read() => controlV1RuntimeObservationView(
+            wire.RuntimeObservation.fromBuffer(raw.writeToBuffer()))
+        .routeDecision
+        ?.review;
+    final parsed = read()!;
+    expect(parsed.detail, RuntimeSelectionDetail.tcpConnectRace);
+    expect(
+        (parsed.serverHelloUs, parsed.priorDeliveryGapMs, parsed.directRaced),
+        (0, 0, false));
+    raw.routeDecision.clearTlsRaceSkip();
+    expect(read()?.detail, isNull);
+  });
+
   test('only a serial TCP record may explain a skipped handshake', () {
     final raw = _wireTransfer()
       ..routeSource = wire.RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
@@ -545,6 +570,137 @@ void main() {
     expect(hints.value, LiveStallHint.recordedFallback);
     await tester.pumpWidget(const SizedBox.shrink());
     hints.dispose();
+  });
+
+  test('a retry on a different route clears the hint, not the failed path', () {
+    final hints = LiveStallHintController();
+    addTearDown(hints.dispose);
+    final failures = [
+      _wait('first', 1002),
+      _wait('repeated', 1012, reason: _fallback),
+    ];
+    void observe(List<RuntimeObservationView> rows, int at) {
+      hints.observe(_scene(rows, at), '$_producer:1', at * 1000);
+    }
+
+    observe(failures, 1012);
+    expect(hints.value, LiveStallHint.recordedFallback);
+    observe([
+      ...failures,
+      _connection('other', host: 'other.test', created: 1012, at: 1013),
+      _connection('port',
+          destination: '192.0.2.10:80', created: 1012, at: 1013),
+      _connection('unrelated', producerGeneration: 2, created: 1012, at: 1013),
+    ], 1013);
+    expect(hints.value, LiveStallHint.recordedFallback);
+    final rows = [
+      ...failures,
+      _connection('retry',
+          outbound: 'DIRECT', chain: ['DIRECT'], created: 1012, at: 1013),
+    ];
+    expect(_scene(rows, 1013).unresolvedSuspects, hasLength(1));
+    observe(rows, 1013);
+    expect(hints.value, isNull);
+  });
+
+  test('same-second recovery, resumed history and suppressed bursts stay quiet',
+      () {
+    final hints = LiveStallHintController();
+    addTearDown(hints.dispose);
+    List<RuntimeObservationView> attempts(String host, int at) => [
+          _wait('a$host', at - 10, host: host),
+          _wait('b$host', at, host: host, reason: _fallback),
+        ];
+    void observe(List<RuntimeObservationView> rows, int now) =>
+        hints.observe(_scene(rows, now), '$_producer:1', now * 1000);
+    observe([
+      ...attempts('example.test', 1004),
+      _connection('ok',
+          created: 1003, at: 1004, outbound: 'DIRECT', chain: ['DIRECT'])
+    ], 1004);
+    expect(hints.value, isNull);
+    hints.resume(1006001);
+    observe(attempts('prior.test', 1006), 1007);
+    expect(hints.value, isNull);
+    observe(attempts('show.test', 1008), 1008);
+    expect(hints.value, LiveStallHint.recordedFallback);
+    hints.hide();
+    observe(attempts('muted.test', 1016), 1016);
+    observe(attempts('muted.test', 1016), 1019);
+    expect(hints.value, isNull);
+    observe(attempts('fresh.test', 1020), 1020);
+    expect(hints.value, LiveStallHint.recordedFallback);
+    hints.observe(
+        _scene(attempts('fresh.test', 1020), 1020), '$_producer:2', 1020000);
+    expect(hints.value, isNull);
+  });
+
+  test(
+      'only an unresolved timeout with an actual backup record reaches the hint',
+      () {
+    final hints = LiveStallHintController();
+    addTearDown(hints.dispose);
+    for (final reason in [
+      'http 403',
+      'timeout',
+      'connection refused',
+      'canceled',
+      'pre-connect candidate failed before winner',
+      'tcp_response_timeout',
+      'quic_initial_timeout',
+      'unsupported_hello',
+      _sustained
+    ]) {
+      hints.observe(
+          _scene([_wait('a', 1004), _wait('b', 1014, reason: reason)], 1014),
+          '$_producer:1',
+          1014000);
+      expect(hints.value, isNull, reason: reason);
+    }
+  });
+
+  testWidgets('the hint respects text size, keyboard, height and dark colors',
+      (tester) async {
+    final hints = LiveStallHintController();
+    addTearDown(hints.dispose);
+    hints.observe(
+        _scene([_wait('a', 1004), _wait('b', 1014, reason: _fallback)], 1014),
+        '$_producer:1',
+        1014000);
+    final message = LiveStallHint.recordedFallback.message(true);
+    Future<void> show(Size size, {double keyboard = 0}) async {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: MediaQuery(
+              data: MediaQueryData(
+                  size: size,
+                  textScaler: const TextScaler.linear(2),
+                  viewInsets: EdgeInsets.only(bottom: keyboard)),
+              child:
+                  LiveStallHintOverlay(hints: hints, child: const Scaffold()),
+            )),
+      ));
+      await tester.pump();
+    }
+
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await show(const Size(320, 620));
+    expect(find.text(message), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await show(const Size(320, 620), keyboard: 240);
+    expect(find.text(message), findsNothing);
+    await show(const Size(650, 240));
+    expect(find.text(message), findsNothing);
+    await show(const Size(850, 560));
+    expect(find.text(message), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 4));
+    expect(hints.value, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   test('only the latest owned transfer window can supply a fresh packet', () {

@@ -130,6 +130,15 @@ class RuntimeConnectionMonitorReliabilityTest {
         assertEquals(2, reads.get())
         monitor.writeConnectionSnapshots(listOf(snapshot(state = "new", upload = 1L)))
         assertEquals(3, reads.get())
+        // Each tick still checks the native signal. Unchanged rings need no
+        // telemetry task, decoder or capture revalidation for byte progress.
+        repeat(60) { tick ->
+            monitor.writeConnectionSnapshots(listOf(snapshot("active", 1L, tick + 1L)))
+        }
+        assertEquals(3, reads.get())
+        pendingNative.set(true)
+        monitor.writeConnectionSnapshots(listOf(snapshot("active", 1L, 62L)))
+        assertEquals(4, reads.get())
         assertEquals(1, deadlines.pendingCount)
         monitor.stop()
         assertEquals(0, deadlines.pendingCount)
@@ -213,6 +222,110 @@ class RuntimeConnectionMonitorReliabilityTest {
         }
     }
 
+    @Test
+    fun `hidden progress combines one tick without delaying first replies trials or final bytes`() {
+        var visible = false
+        val evidence = RecordingRuntimeEvidencePort()
+        val monitor = monitor(evidence, ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE),
+            liveViewVisible = { visible })
+        monitor.start()
+        monitor.connected()
+        fun emit(download: Long, trial: Boolean = false) {
+            val row = snapshot("active", 1L, download)
+            monitor.writeConnectionSnapshots(listOf(if (trial) row.copy(routeTransferTrialIdentitySHA256 = "trial") else row))
+        }
+        monitor.writeConnectionSnapshots(listOf(snapshot("new", 1L)))
+        emit(0L) // single direction and stall checks
+        emit(1L) // first reply
+        assertEquals(3, evidence.attempts.size)
+        for (i in 2L..61L) emit(i)
+        assertEquals(33, evidence.attempts.size)
+        assertEquals(61L, evidence.attempts.last().single().downloadBytes)
+        emit(62L)
+        assertTrue(monitor.hasPendingConnectionRetry())
+        monitor.writeConnectionSnapshots(emptyList())
+        assertEquals(62L, evidence.attempts.last().single().downloadBytes)
+        emit(63L, trial = true)
+        assertEquals(63L, evidence.attempts.last().single().downloadBytes)
+        visible = true
+        for (i in 64L..123L) emit(i)
+        assertEquals(95, evidence.attempts.size)
+        visible = false
+        emit(124L)
+        monitor.stop()
+        assertEquals(96, evidence.attempts.size)
+        assertEquals("closed", evidence.attempts.last().single().state)
+        assertEquals(124L, evidence.attempts.last().single().downloadBytes)
+    }
+
+    @Test
+    fun `progress cannot defer a failed receipt or merge a different route`() {
+        val evidence = RecordingRuntimeEvidencePort(failingCalls = setOf(1))
+        val monitor = monitor(evidence, ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE),
+            liveViewVisible = { false })
+        monitor.start()
+        monitor.connected()
+        val first = snapshot("active", 2L, 1L)
+        monitor.writeConnectionSnapshots(listOf(first))
+        monitor.writeConnectionSnapshots(listOf(first.copy(download = 2)))
+        assertEquals(2, evidence.attempts.size)
+        assertEquals(1L, monitor.statusSnapshot().observationsReported)
+        assertTrue(!monitor.hasPendingConnectionRetry())
+        for (unsafe in listOf(
+            first.copy(download = 3, outbound = "other"),
+            first.copy(download = 3, routePlanGeneration = 2L),
+            first.copy(download = 3, transferWindowIssue = "invalid"),
+            first.copy(download = 3, closed = true),
+            first.copy(download = 3, stallFallbackRecorded = true),
+        )) assertTrue(!unsafe.canCoalesceProgress(first))
+        monitor.stop()
+    }
+
+    @Test
+    fun `one-way datagrams require no host measurement but all 128 closures reach Core`() {
+        val evidence = RecordingRuntimeEvidencePort()
+        val plans = AtomicInteger()
+        val monitor = monitor(
+            evidence, ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE),
+            liveViewVisible = { false },
+            snapshotProvider = AndroidRuntimeSnapshotProvider {
+                AndroidRuntimeSnapshot(
+                    RELIABILITY_PROFILE, testCoreStateVersion(128L),
+                    AndroidRuntimePolicySnapshot(true, emptyList(), "balanced", "error", 60L, 2L, 5000L, "auto", 0L),
+                    emptyList(), emptyList(), emptyList(),
+                )
+            },
+            planner = AndroidRuntimePathPlanningPort { _, _ ->
+                plans.incrementAndGet()
+                error("one-way UDP has no host-dependent post-close work")
+            },
+        )
+        monitor.start()
+        monitor.connected()
+        val closed = snapshot("closed", 164L).copy(network = "udp", closed = true, closedAt = 2_000L)
+        assertTrue(closed.isPassiveUdpUpload())
+        for (unsafe in listOf(
+            closed.copy(network = "tcp"),
+            closed.copy(download = 1L),
+            closed.copy(routePlanFailedAdapters = listOf("failed")),
+            closed.copy(stallFallbackRecorded = true),
+            closed.copy(routeSelectionBasis = "exploration"),
+            closed.copy(routeChangeReason = "fallback"),
+            closed.copy(routeTransferTrialIdentitySHA256 = "active"),
+        )) assertTrue(!unsafe.isPassiveUdpUpload())
+        monitor.writeConnectionSnapshots((0..127).map { closed.copy(id = "udp-$it") })
+        assertEquals(8, evidence.attempts.size)
+        assertEquals(0, plans.get())
+        assertEquals(0L, monitor.statusSnapshot().reportFailures)
+        assertTrue(evidence.attempts.all { it.size == 16 })
+        val rows = evidence.attempts.flatten()
+        assertEquals(128, rows.map { it.id }.distinct().size)
+        assertTrue(rows.all { it.state == "closed" && it.network == "udp" && !it.suspect && it.uploadBytes == 164L })
+        monitor.writeConnectionSnapshots(emptyList())
+        monitor.stop()
+        assertEquals(8, evidence.attempts.size)
+    }
+
     private fun monitor(
         evidence: AndroidRuntimeEvidencePort,
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
@@ -221,6 +334,9 @@ class RuntimeConnectionMonitorReliabilityTest {
         nativeRouteAttempts: AndroidNativeRouteAttemptPort = AndroidNativeRouteAttempts,
         routePlanNetworkContextProvider: () -> AndroidRoutingNetworkContext? = { null },
         routePlanDeadlines: AndroidRuntimeMonitorTelemetryDeadlinePort = TestRoutePlanSnapshotDeadlines(),
+        liveViewVisible: () -> Boolean = { true },
+        snapshotProvider: AndroidRuntimeSnapshotProvider = AndroidRuntimeSnapshotProvider { error("runtime snapshot is not used") },
+        planner: AndroidRuntimePathPlanningPort = AndroidProductionRuntimeCorePorts,
     ): RuntimeConnectionMonitor {
         val owner = exactRuntimeTestOwner()
         return RuntimeConnectionMonitor(
@@ -231,11 +347,13 @@ class RuntimeConnectionMonitorReliabilityTest {
             commandClientFactory = RuntimeCommandClientFactory { error("connection client is not used") },
             connectionOwner = NoopRuntimeMonitorConnectionOwner,
             telemetryOwner = telemetry,
-            runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider { error("runtime snapshot is not used") },
+            runtimeSnapshotProvider = snapshotProvider,
+            runtimePathPlanner = planner,
             targetEvidenceCore = targetEvidenceCore,
             nativeRouteAttempts = nativeRouteAttempts,
             routePlanNetworkContextProvider = routePlanNetworkContextProvider,
             routePlanDeadlines = routePlanDeadlines,
+            liveViewVisible = liveViewVisible,
             nowMs = nowMs,
             logWarning = {},
             logError = { _, _ -> },

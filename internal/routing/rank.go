@@ -90,7 +90,7 @@ func rank(input RankInput, receipt *speedPriorDecision, opts scopedRankOptions) 
 // If the filters removed nothing, start with the validated preference
 // order. Skip sorting only if those actual scores still agree with it.
 // Previous-plan penalties and all later decisions use the complete set.
-func (validated rankValidation) scoreCandidates(input *RankInput, eligible []BoundPathRef, candidates []rankCandidate, tie *scopedShortPath) (speedPriorDecision, bool) {
+func (validated rankValidation) scoreCandidates(input *RankInput, eligible []BoundPathRef, candidates []rankCandidate, opts scopedRankOptions) (speedPriorDecision, bool) {
 	prepared := validated.prepared
 	policy := &prepared.policy
 	if len(validated.healthByPath) == 0 && len(input.SpeedPriors) == 0 && len(eligible) == len(policy.PreferenceOrder) {
@@ -106,19 +106,24 @@ func (validated rankValidation) scoreCandidates(input *RankInput, eligible []Bou
 		}
 		return speedPriorDecision{}, ordered
 	}
-	features := normalizeRankFeatures(eligible, validated.healthByPath, input.Network.Metered)
+	features := normalizeWithArrival(eligible, validated.healthByPath, input.Network.Metered, opts)
+	tie := opts.tie
 	if tie != nil && tie.against != nil {
 		validated.neutralizeUnpairedSetup(eligible, features, tie)
 	}
 	speed := applySpeedPriorFeatures(*input, validated, eligible, features)
 
+	weights := policy.Weights
+	if opts.protocol == TargetTCP && opts.assessment != nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil && input.TransferComparison == nil && len(input.SpeedPriors) == 0 {
+		weights = opts.assessment.weights(weights)
+	}
 	var health PathHealth
 	for index, path := range eligible {
 		identity := pathIdentityOf(path)
 		if len(validated.healthByPath) != 0 {
 			health = validated.healthByPath.get(identity)
 		}
-		raw := weightedFeatureScore(policy.Weights, features[index])
+		raw := weightedFeatureScore(weights, features[index])
 		candidates[index] = rankCandidate{
 			availability:   health.AvailabilityConfidenceBPS,
 			effectiveScore: raw,
@@ -169,7 +174,7 @@ func (validated rankValidation) decide(input RankInput, receipt *speedPriorDecis
 	} else {
 		candidates = make([]rankCandidate, len(eligible))
 	}
-	speed, orderedByPreference := validated.scoreCandidates(&input, eligible, candidates, opts.tie)
+	speed, orderedByPreference := validated.scoreCandidates(&input, eligible, candidates, opts)
 	previousIndex := -1
 	if input.PreviousRoutePlan != nil && previousPlanApplies(input, *prepared, *input.PreviousRoutePlan) {
 		for index := range candidates {
@@ -354,7 +359,7 @@ func (validated rankValidation) decide(input RankInput, receipt *speedPriorDecis
 				// a sibling is invited to the second handshake. A measured
 				// DIRECT or a new primary uses the ordinary order.
 				if slices.Contains(opts.originalGroup, challengers[0]) {
-					exploreDirection = includeUntriedDirect(candidates, 1)
+					exploreDirection = opts.crossGroup && candidates[0].path.Type == PathTypeDirect || includeUntriedDirect(candidates, 1)
 					if !exploreDirection {
 						break
 					}

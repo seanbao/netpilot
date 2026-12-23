@@ -62,6 +62,8 @@ func (t *runtimeScopedSelectionTicket) describeSelection(in routing.ScopedNative
 		return v
 	}
 	switch {
+	case reason == routing.RoutePlanReasonInteractionHistory && t.relatedHint != nil:
+		v.detail = "history"
 	case reason == routing.RoutePlanReasonInteractionHistory && t.recentDelivery != nil:
 		v.detail = "short_pair"
 		v.gapMS = t.recentDelivery.lower - t.recentDelivery.upper

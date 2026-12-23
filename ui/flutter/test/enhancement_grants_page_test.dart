@@ -1409,7 +1409,7 @@ void main() {
         await t.scrollUntilVisible(details, 160,
             scrollable: find.byType(Scrollable).first);
         expect(find.text(zh ? '原组内' : 'Within original group'), findsOneWidget);
-        expect(find.text(zh ? '并发回退' : 'Hedging'), findsNothing);
+        expect(find.text(zh ? '并发尝试' : 'Parallel attempts'), findsNothing);
         await t.tap(details);
         await t.pumpAndSettle();
         for (final (label, allowed) in [
@@ -1418,7 +1418,7 @@ void main() {
           (zh ? '直连→代理' : 'Direct → proxy', false),
           (zh ? '代理→直连' : 'Proxy → direct', false),
           (zh ? '后台比较线路' : 'Background comparison', false),
-          (zh ? '并发回退' : 'Hedging', false),
+          (zh ? '并发尝试' : 'Parallel attempts', false),
         ]) {
           final value =
               allowed ? (zh ? '允许' : 'Allowed') : (zh ? '不允许' : 'Not allowed');

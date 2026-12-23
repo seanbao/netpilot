@@ -413,6 +413,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   localOperationInProgress,
                               compact: compact)),
               operation: state.operation,
+              onDismissOperationError: _controller.dismissOperationError,
               tunnelAuthorityState: state.tunnelAuthorityState,
               stopAwaitingConfirmation: state.tunnelAuthorityReady &&
                   tunnelStopAwaitingReconciliation(state.tunnelStatus,

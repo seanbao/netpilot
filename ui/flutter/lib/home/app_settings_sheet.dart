@@ -670,7 +670,9 @@ class _NotificationPreferenceTileState
       title: title,
       secondary: icon,
       subtitle: widget.stallHints
-          ? Text(zh ? '超时回退时发送后台通知。' : 'On fallback only.')
+          ? Text(zh
+              ? '后台连接超时且有备用线路时，静默提醒 4 秒。'
+              : 'Show a silent 4-second notification if a connection times out and a backup is available.')
           : null,
       value: enabled,
       onChanged: _confirm,

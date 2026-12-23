@@ -122,7 +122,7 @@ class SmartRoutingStatusBanner extends StatelessWidget {
       if (showBoundaryPills && (active?.any(permitsOtherGroups) ?? false))
         s('跨组', 'Across groups'),
       if (showBoundaryPills && crosses) s('跨直连代理', 'DIRECT / proxy'),
-      if (races) s('握手竞速', 'Handshake racing'),
+      if (races) s('并发尝试', 'Parallel attempts'),
     ];
     return ExperienceAnimatedSize(
         child: RoutingSummaryCard(

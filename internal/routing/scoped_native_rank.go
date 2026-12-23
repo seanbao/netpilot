@@ -62,6 +62,8 @@ type scopedShortPath struct {
 // Per-decision hints on already admitted paths. None of these may change
 // the shared policy, the candidate set or the applicable authorization.
 type scopedRankOptions struct {
+	arrival       map[BoundPathRef]uint32
+	assessment    *deliveryAssessment
 	fastOpening   bool
 	quicOpening   bool
 	interaction   *scopedShortPath
@@ -70,12 +72,15 @@ type scopedRankOptions struct {
 	tie           *scopedShortPath // UDP original, or the pair from a completed first TCP trial.
 	short         *scopedShortPath
 	challengers   []BoundPathRef
+	crossGroup    bool
 }
 
 type ScopedNativeRankInput struct {
 	// Reserved by the bounded, target-local opening batch. This may only
 	// shorten an existing authorized MATCH TCP handshake, never add one.
 	FastOpening bool
+	// Transient comparable elapsed times, never health or persistent history.
+	ArrivalCosts map[string]uint32
 	// An independently qualified, exact-target comparison with the current
 	// original. A sibling hint can only reorder BackupChallengers.
 	InteractionWinner        string
@@ -86,17 +91,18 @@ type ScopedNativeRankInput struct {
 	ShortExplorationIdentity string
 	// A live MATCH,DIRECT comparison can put the waiting paths last if
 	// its selected standby fails before sending any application data.
-	QuietFallbackLast      []string
-	ShortExplorationSource string   // Optional restriction on a live TCP measurement.
-	ShortTimeoutAtUnixMS   int64    // Exact dial-timeout receipt for a single authorized review.
-	BackupChallengers      []string // Authorized MATCH siblings or backups for TLS comparison, or a cold UDP tie.
-	SpeedPriors            []SpeedPriorPair
-	NowUnixMS              int64
-	ValidUntilUnixMS       int64 // Fixed admitted scope/branch deadline, never renewed here.
-	Network                NetworkContext
-	MatchKey               RouteMatchKey
-	ColdOriginalIdentity   string
-	OriginalGroup          []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
+	QuietFallbackLast          []string
+	ShortExplorationSource     string // Optional restriction on a live TCP measurement.
+	ShortTimeoutAtUnixMS       int64  // Exact dial-timeout receipt for a single authorized review.
+	CompareGroupAfterCrossover bool
+	BackupChallengers          []string // Authorized MATCH siblings or backups for TLS comparison, or a cold UDP tie.
+	SpeedPriors                []SpeedPriorPair
+	NowUnixMS                  int64
+	ValidUntilUnixMS           int64 // Fixed admitted scope/branch deadline, never renewed here.
+	Network                    NetworkContext
+	MatchKey                   RouteMatchKey
+	ColdOriginalIdentity       string
+	OriginalGroup              []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
 	// Set only for an actual MATCH occurrence with consent to compare directions.
 	ProfileFallbackProtocol TargetProtocol
 	// The native parser identified an Initial, before any packet is sent.
@@ -116,7 +122,10 @@ type ScopedNativeRankInput struct {
 	PreviousRoutePlan *RoutePlan
 }
 
+func (r ScopedNativeRankResult) ArrivalApplied() bool { return r.arrivalApplied }
+
 type ScopedNativeRankResult struct {
+	arrivalApplied                    bool
 	SpeedPriorPairs                   []int `json:"-"`
 	strongExactFrom, strongExactUntil int64
 	Plan                              RoutePlan
@@ -325,7 +334,8 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		}
 		challengers = append(challengers, path)
 	}
-	opts := scopedRankOptions{originalGroup: members, protocol: input.ProfileFallbackProtocol, short: short, challengers: challengers,
+	var assessment deliveryAssessment
+	opts := scopedRankOptions{assessment: &assessment, crossGroup: input.CompareGroupAfterCrossover && input.ProfileFallbackProtocol == TargetTCP && cold == nil && len(input.Health) > 0 && r.prepared.policy.PrefersInteraction(), originalGroup: members, protocol: input.ProfileFallbackProtocol, short: short, challengers: challengers,
 		fastOpening: input.FastOpening && r.prepared.policy.PrefersInteraction(),
 		quicOpening: input.QUICOpening && cold != nil && input.ProfileFallbackProtocol == TargetUDP && r.prepared.policy.PrefersInteraction()}
 	if id := input.InteractionWinner; id != "" {
@@ -362,13 +372,23 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		}
 		opts.tie = &scopedShortPath{path: path}
 	}
+	if len(input.ArrivalCosts) >= 2 && opts.protocol == TargetTCP && cold == nil && len(input.SpeedPriors) == 0 && input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil {
+		opts.arrival = make(map[BoundPathRef]uint32, len(input.ArrivalCosts))
+		for id, ms := range input.ArrivalCosts {
+			path, ok := r.paths[id]
+			if !ok || ms == 0 || ms > 3000 {
+				return ScopedNativeRankResult{}, ErrRankFence
+			}
+			opts.arrival[path] = ms
+		}
+	}
 	plan, err := rank(RankInput{SpeedPriors: input.SpeedPriors, Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
 		NowUnixMS: input.NowUnixMS, PlanGeneration: r.generation, TransferComparison: input.TransferComparison,
 		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, opts)
 	if err != nil {
 		return ScopedNativeRankResult{}, err
 	}
-	result := ScopedNativeRankResult{Plan: plan, OrderedCandidateIdentities: make([]string, 0, len(plan.OrderedCandidates))}
+	result := ScopedNativeRankResult{arrivalApplied: assessment.burst || assessment.partialBurst && opts.arrival[plan.Primary] > 0, Plan: plan, OrderedCandidateIdentities: make([]string, 0, len(plan.OrderedCandidates))}
 	result.SpeedPriorPairs = speed.pairs
 	if plan.ReasonCode == RoutePlanReasonTargetTransfer || speed.decisiveLiveBaseline {
 		result.strongExactFrom = input.NowUnixMS

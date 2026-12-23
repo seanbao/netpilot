@@ -904,6 +904,7 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		dialMetadata = metadata.Pure()
 	}
 	nextScopedAttempt := 0
+	var plain *scopedTLSHandoff
 	var tlsRaceSkip string
 	var handoff scopedTCPHandoffRelease
 	if scoped, ok := proxy.(*routeScopedProxy); ok && dialMetadata.RouteScopedExecution == scoped {
@@ -921,6 +922,16 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 			if why == "non_tls" {
 				if ticket, ok := scoped.selectionTicket.(interface{ NoteNonTLSOpening() }); ok {
 					ticket.NoteNonTLSOpening()
+				}
+				if dial, release := race.plainOpening(); dial != nil {
+					var finishAttempts context.CancelFunc
+					ctx, finishAttempts = context.WithTimeout(ctx, RouteScopedTCPOverallBudget)
+					defer finishAttempts()
+					plain, nextScopedAttempt = dial.run(ctx, dialMetadata, nil, nil)
+					release()
+					if plain == nil && (nextScopedAttempt == 0 || nextScopedAttempt > len(scoped.fallbacks)) {
+						return
+					}
 				}
 			}
 			if hello != nil {
@@ -960,7 +971,9 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	var remoteConn C.Conn
 	var winningMetadata *C.Metadata
 	var winningProxy C.Proxy
-	if nextScopedAttempt > 0 {
+	if plain != nil {
+		remoteConn, winningMetadata, winningProxy = plain.conn, plain.metadata, plain.actor
+	} else if nextScopedAttempt > 0 {
 		remoteConn, winningMetadata, winningProxy, err = dialRouteScopedTCP(ctx, proxy, dialMetadata, nextScopedAttempt)
 	} else {
 		remoteConn, winningMetadata, winningProxy, err = dialTCPRoutePlan(ctx, proxy, dialMetadata, func(candidate C.Proxy, err error) {

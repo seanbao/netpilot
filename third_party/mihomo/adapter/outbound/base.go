@@ -467,6 +467,13 @@ func (p *autoCloseProxyAdapter) RetireUnderlayBefore(cutoff uint64) {
 	}
 }
 
+func (p *autoCloseProxyAdapter) DetachUnderlay(first, cutoff uint64) func() {
+	if pool, ok := p.poolOwner().(interface{ DetachUnderlay(uint64, uint64) func() }); ok {
+		return pool.DetachUnderlay(first, cutoff)
+	}
+	return nil
+}
+
 func (p *autoCloseProxyAdapter) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
 	c, err := p.ProxyAdapter.DialContext(ctx, metadata)
 	if err != nil {

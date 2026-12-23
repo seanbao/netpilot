@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import app.netpilot.android.AndroidDnsHandoffTimings.Stage
 import io.nekohasekai.mihomo.Mihomo
 
 /** One exact embedded-engine instance owned by a VpnService generation. */
@@ -87,15 +88,18 @@ internal class AndroidMihomoEngineRuntimeHandle(
             var nativeApplyAttempted = false
             try {
                 reportStage(AndroidMihomoNativeStartStage.WaitingForUnderlay)
-                withBootstrapPlatform(platformOwner, ::checkStartActive) {
-                    reportStage(AndroidMihomoNativeStartStage.ValidatingConfig)
-                    val candidate = synchronized(preparationLock) {
-                        checkStartActive()
-                        // A handoff may retry after DNS cleanup or preparation failed.
-                        preparation?.cancelConfigPreparation()
-                        beginPreparation().also { preparation = it }
+                val timings = AndroidDnsHandoffTimings.process
+                timings.measure(Stage.Bootstrap) {
+                    withBootstrapPlatform(platformOwner, ::checkStartActive) {
+                        reportStage(AndroidMihomoNativeStartStage.ValidatingConfig)
+                        val candidate = synchronized(preparationLock) {
+                            checkStartActive()
+                            // A handoff may retry after DNS cleanup or preparation failed.
+                            preparation?.cancelConfigPreparation()
+                            beginPreparation().also { preparation = it }
+                        }
+                        candidate.prepareCandidateConfig(config)
                     }
-                    candidate.prepareCandidateConfig(config)
                 }
                 checkStartActive()
                 val candidate = checkNotNull(preparation)
@@ -104,15 +108,22 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 tunOpened = true
                 checkStartActive()
                 platformAttachAttempted = true
-                attachPlatform(platformOwner)
+                timings.measure(Stage.Attach) { attachPlatform(platformOwner) }
+                checkStartActive()
                 nativeApplyAttempted = true
                 reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
-                candidate.loadConfig(config)
-                if (profileID != null) selectorControlState = selectorControl.replay(profileID)
+                timings.measure(Stage.Load) { candidate.loadConfig(config) }
+                checkStartActive()
+                if (profileID != null) {
+                    selectorControlState = timings.measure(Stage.Select) { selectorControl.replay(profileID) }
+                }
                 reportStage(AndroidMihomoNativeStartStage.StartingTun)
-                if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
-                    "source-aware TUN start port unavailable"
-                }(fd, context)
+                checkStartActive()
+                timings.measure(Stage.Listen) {
+                    if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
+                        "source-aware TUN start port unavailable"
+                    }(fd, context)
+                }
                 lanProxySessionID = readLanProxySessionID()
                 started = true
                 reportStage(AndroidMihomoNativeStartStage.Completed)

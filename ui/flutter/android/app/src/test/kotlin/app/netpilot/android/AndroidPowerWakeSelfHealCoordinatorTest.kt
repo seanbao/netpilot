@@ -46,6 +46,20 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         }
     }
 
+    @Test fun recheckOnlyOnActualDozeExitEvenWhenPoolRefreshIsCoolingDown() {
+        val f = Fixture()
+        assertFalse(f.wake.onDeviceIdleModeChanged(false))
+        assertFalse(f.wake.onDeviceIdleModeChanged(true))
+        assertTrue(f.wake.onDeviceIdleModeChanged(false))
+        assertFalse(f.wake.onDeviceIdleModeChanged(false))
+        assertFalse(f.wake.onDeviceIdleModeChanged(true))
+        assertTrue(f.wake.onDeviceIdleModeChanged(false))
+        assertEquals(1, f.captures)
+        f.wake.onDeviceIdleModeChanged(true)
+        f.wake.retire()
+        assertFalse(f.wake.onDeviceIdleModeChanged(false))
+    }
+
     @Test fun overnightDozeExitScreenOnAndUnlockRecoverOnlyOnceInEitherOrder() {
         for (dozeFirst in listOf(true, false)) {
             val f = Fixture()

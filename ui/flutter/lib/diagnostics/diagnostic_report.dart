@@ -716,6 +716,10 @@ List<String> _androidLines(
     ),
     ..._androidMainLooperLines(android.mainLooper, evidenceLevel),
     ..._androidVpnDataPlaneLines(android.vpnDataPlane, evidenceLevel),
+    if (android.vpnContinuity?.current case final sample?)
+      ..._vpnContinuityLines('android_vpn_continuity_current', sample),
+    if (android.vpnContinuity?.previous case final sample?)
+      ..._vpnContinuityLines('android_vpn_continuity_previous', sample),
     'android_process_exit_count=${android.recentApplicationExits.length}',
     for (var index = 0; index < android.recentApplicationExits.length; index++)
       ..._androidProcessExitLines(
@@ -725,6 +729,35 @@ List<String> _androidLines(
       ),
   ];
 }
+
+// Both export levels use this explicit list. Never serialize a platform
+// message into the report or infer a missing current sample from history.
+List<String> _vpnContinuityLines(
+  String prefix,
+  AndroidVpnContinuitySampleView sample,
+) =>
+    [
+      '${prefix}_sampled_unix_ms=${sample.sampledUnixMs}',
+      '${prefix}_started_unix_ms=${sample.startedUnixMs}',
+      '${prefix}_reader_supported=${sample.readerSupported}',
+      '${prefix}_reader_exited=${sample.readerExited}',
+      '${prefix}_tcp_accept_exited=${sample.tcpAcceptExited}',
+      '${prefix}_read_failures=${sample.readFailures}',
+      '${prefix}_tcp_accept_failures=${sample.tcpAcceptFailures}',
+      '${prefix}_read_batches=${sample.readBatches}',
+      '${prefix}_awaiting_underlay=${sample.awaitingUnderlay}',
+      '${prefix}_awaiting_plan=${sample.awaitingPlan}',
+      '${prefix}_underlay_changes=${sample.underlayChanges}',
+      '${prefix}_handoff_expired=${sample.handoffExpired}',
+      '${prefix}_handoff_resumed=${sample.handoffResumed}',
+      '${prefix}_wake_refreshes=${sample.wakeRefreshes}',
+      '${prefix}_dns_udp_received=${sample.dnsUdpReceived}',
+      '${prefix}_dns_udp_written=${sample.dnsUdpWritten}',
+      '${prefix}_dns_udp_deadlines=${sample.dnsUdpDeadlines}',
+      '${prefix}_dns_udp_write_errors=${sample.dnsUdpWriteErrors}',
+      '${prefix}_dns_udp_handoff_failed=${sample.dnsUdpHandoffFailed}',
+      '${prefix}_dns_udp_server_failure=${sample.dnsUdpServerFailure}',
+    ];
 
 List<String> _androidVpnDataPlaneLines(
   AndroidVpnDataPlaneDiagnosticsView? dataPlane,

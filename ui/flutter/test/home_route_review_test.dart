@@ -190,6 +190,14 @@ void main() {
     expect((stats.direct, stats.proxy, stats.trials, stats.fallbacks),
         (2, 1, 2, 1));
     expect(stats.total, 8);
+    expect((stats.adopted, stats.adoptedDirect, stats.adoptedProxy), (2, 2, 0));
+    expect((stats.adoptedSamples, stats.adoptedGapMs), (1, 838));
+    final twice = HomeRouteReviewStats([...lines, ...lines]);
+    expect((twice.adopted, twice.adoptedSamples), (2, 1));
+    final observed = HomeRouteReviewStats(lines.where(
+        (line) => line.observation.routeSource == RuntimeRouteSource.yaml));
+    expect(observed.adopted, 0);
+    expect(observed.adoptedGapMs, isNull);
     expect(stats.histories, 2);
     expect(stats.handshakeMs, 35.9);
     expect(stats.gapMs, 630);
@@ -324,7 +332,13 @@ void main() {
       await tester.pumpAndSettle();
       final panel = find.byKey(const Key('route-review-summary'));
       expect(find.text(zh ? '直连先响应 2' : 'Direct first 2'), findsOneWidget);
-      expect(find.textContaining('838 ms'), findsOneWidget);
+      expect(find.byKey(const Key('route-adopted-evidence')), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('route-adopted')),
+              matching: find.text(zh ? '改走直连 2' : 'To direct 2')),
+          findsOneWidget);
+      expect(find.textContaining('838 ms'), findsNWidgets(2));
       await tester.tap(panel);
       await tester.pumpAndSettle();
       expect(find.text('630 ms'), findsOneWidget);

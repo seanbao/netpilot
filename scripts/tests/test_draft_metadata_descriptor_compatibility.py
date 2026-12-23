@@ -17,7 +17,8 @@ PRE_TRUSTED_LAN = "75b9ca5963a314ad12416f48c52862297124a6f98df285278aa9a0efee5de
 PRE_STARTUP_CHECK = "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7"
 PRE_CONTEXT = "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45"
 PRE_PACING = "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7"
-CURRENT = "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
+PRE_VPN_CONTINUITY = "224c0ef5a8b8f271c2c866a50e0a3ac3bcc96df60e4b1c8ecae42a833cdef9be"
+CURRENT = "cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25"
 PRE_HANDSHAKE = "f83f5627be16af3370ce0ed2bf334be48f34e94f88efd889c9ced521aabc8cb2"
 PRE_RACE_SKIP = "f9c3949d336be8deb2d21ef15a0b98f35e6e92fa81a30dd97945e05151646afe"
 PRE_DIRECT_FAMILY = "c9388e9c5f3ed71c148764d26f72e803ad0288cee05f65ed82f8b5c0f0c41041"
@@ -51,6 +52,8 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
     def setUpClass(cls):
         cls.current_bytes = (ROOT / "contracts/netpilot/v1/schema.pb").read_bytes()
         snapshots = ROOT / "scripts/targetlab/descriptor_snapshots"
+        cls.pre_continuity_bytes = (snapshots / "pre-vpn-continuity-224c.schema.pb").read_bytes()
+        cls.pre_tcp_connect_bytes = (snapshots / "pre-tcp-connect-ca80.schema.pb").read_bytes()
         cls.pre_pacing_bytes = (snapshots / "pre-trial-pacing-5d3f.schema.pb").read_bytes()
         cls.pre_context_bytes = (snapshots / "pre-selection-context-0f26.schema.pb").read_bytes()
         cls.pre_startup_bytes = (snapshots / "pre-startup-check-08f7.schema.pb").read_bytes()
@@ -69,6 +72,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         cls.pre_address_bytes = (snapshots / "pre-address-lookup-5adc.schema.pb").read_bytes()
         cls.old_bytes = (snapshots / "pre-draft-metadata-acec.schema.pb").read_bytes()
         cls.current = V.Protocol(cls.current_bytes)
+        cls.pre_continuity = V.HistoricalPreVPNContinuityProtocol(cls.pre_continuity_bytes)
         cls.pre_selector = V.HistoricalPreSelectorOverridesProtocol(cls.pre_selector_bytes)
         cls.pre_route_source = V.HistoricalPreRouteSourceProtocol(cls.pre_route_source_bytes)
         cls.pre_lan = V.HistoricalPreTrustedLANSubscriptionProtocol(cls.pre_lan_bytes)
@@ -79,6 +83,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
 
     def test_only_exact_named_descriptors_and_envelope_versions_are_selected(self):
         self.assertEqual(V.sha(self.current_bytes), CURRENT)
+        self.assertEqual(V.sha(self.pre_continuity_bytes), PRE_VPN_CONTINUITY)
         self.assertEqual(V.sha(self.pre_live_bytes), PRE_LIVE_SELECTORS)
         self.assertEqual(V.sha(self.pre_selector_bytes), PRE_SELECTOR_OVERRIDES)
         self.assertEqual(V.sha(self.pre_route_source_bytes), PRE_ROUTE_SOURCE)
@@ -95,6 +100,8 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
         self.assertEqual(self.old.fingerprint, "sha256:" + OLD)
         versions = [
             (V.Protocol, self.current_bytes),
+            (V.HistoricalPreVPNContinuityProtocol, self.pre_continuity_bytes),
+            (V.HistoricalPreTCPConnectProtocol, self.pre_tcp_connect_bytes),
             (V.HistoricalPrePacingProtocol, self.pre_pacing_bytes),
             (V.HistoricalPreContextProtocol, self.pre_context_bytes),
             (V.HistoricalPreStartupCheckProtocol, self.pre_startup_bytes),
@@ -119,7 +126,76 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                     with self.assertRaises(V.Rejected): reader(other)
             with self.assertRaises(V.Rejected): reader(own + b"\x00")
 
+    def test_vpn_continuity_extends_only_android_host_diagnostics(self):
+        sample = "AndroidVpnContinuitySample"
+        diagnostics = "AndroidVpnContinuityDiagnostics"
+        removed = []
+
+        def fields(message):
+            return [(n, f["name"], f["label"], f["type"], f["target"])
+                    for n, f in self.current.messages["netpilot.v1." + message].items()]
+
+        sample_fields = [
+            ("sampled_unix_ms", 3), ("started_unix_ms", 3), ("reader_supported", 8),
+            ("reader_exited", 8), ("tcp_accept_exited", 8), ("read_failures", 13),
+            ("tcp_accept_failures", 13), ("read_batches", 4), ("awaiting_underlay", 8),
+            ("awaiting_plan", 8), ("underlay_changes", 3), ("handoff_expired", 3),
+            ("handoff_resumed", 3), ("wake_refreshes", 3), ("dns_udp_received", 3),
+            ("dns_udp_written", 3), ("dns_udp_deadlines", 3), ("dns_udp_write_errors", 3),
+            ("dns_udp_handoff_failed", 3), ("dns_udp_server_failure", 3),
+        ]
+        self.assertEqual(fields(sample), [(i, name, 1, kind, "")
+                                          for i, (name, kind) in enumerate(sample_fields, 1)])
+        self.assertEqual(fields(diagnostics), [(1, "current", 1, 11, "netpilot.v1." + sample),
+                                               (2, "previous", 1, 11, "netpilot.v1." + sample)])
+        self.assertEqual(fields("AndroidHostDiagnostics")[-1],
+                         (9, "vpn_continuity", 1, 11, "netpilot.v1." + diagnostics))
+
+        def strip_file(body):
+            out = bytearray()
+            for n, k, value in V.wire(body):
+                if n == 4:
+                    name = V.descriptor_text(V.numbered(value), 1)
+                    if name in (sample, diagnostics):
+                        removed.append(name)
+                        continue
+                    if name == "AndroidHostDiagnostics":
+                        kept = bytearray()
+                        for tag, kind, data in V.wire(value):
+                            if tag == 2 and V.numbered(data)[3][0] == 9:
+                                removed.append("vpn_continuity")
+                                continue
+                            kept.extend(field(tag, kind, data))
+                        value = bytes(kept)
+                out.extend(field(n, k, value))
+            return bytes(out)
+
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
+        self.assertCountEqual(removed, [sample, diagnostics, "vpn_continuity"])
+        self.assertEqual(stripped, self.pre_continuity_bytes)
+
+    def test_continuity_absent_on_8377_and_distinct_across_listener_lifetimes(self):
+        name = "AndroidHostDiagnostics"
+        previous_host = field(8, 2, b"")
+        self.assertEqual(self.current.decode(name, previous_host), self.pre_continuity.decode(name, previous_host))
+        self.assertNotIn("vpn_continuity", self.current.decode(name, previous_host))
+        report = previous_host + field(9, 2, field(1, 2, field(8, 0, 17)) + field(2, 2, field(4, 0, 1)))
+        self.assertEqual(self.current.decode(name, report)["vpn_continuity"],
+                         {"current": {"read_batches": 17}, "previous": {"reader_exited": True}})
+        with self.assertRaisesRegex(V.Rejected, "protobuf_unknown_current_field"):
+            self.pre_continuity.decode(name, report)
+
+    def test_tcp_connect_extends_only_the_selection_detail_enum(self):
+        self.assert_selection_details(self.pre_continuity_bytes, self.pre_tcp_connect_bytes,
+                                      29, ["TCP_CONNECT_RACE"])
+
     def test_pacing_extends_only_the_selection_detail_enum(self):
+        self.assert_selection_details(self.pre_tcp_connect_bytes, self.pre_pacing_bytes,
+                                      21, ["BATCH_WAIT", "COST_GUARD", "SHORT_PAIR", "INTERACTIVE",
+                                           "SEGMENTS", "HISTORY_PAUSED", "HISTORY_EXPIRED", "HISTORY_CONTEXT"])
+        self.assertEqual(V.sha(self.pre_pacing_bytes), PRE_PACING)
+
+    def assert_selection_details(self, current, previous, first, names):
         added = []
 
         def strip_file(body):
@@ -128,7 +204,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 if n == 5 and V.descriptor_text(V.numbered(value), 1) == "RuntimeSelectionDetail":
                     kept = bytearray()
                     for tag, wire, data in V.wire(value):
-                        if tag == 2 and V.numbered(data)[2][0] >= 21:
+                        if tag == 2 and V.numbered(data)[2][0] >= first:
                             item = V.numbered(data)
                             added.append((item[2][0], V.descriptor_text(item, 1)))
                             continue
@@ -137,12 +213,9 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                 out.extend(field(n, k, value))
             return bytes(out)
 
-        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(self.current_bytes))
-        names = ["BATCH_WAIT", "COST_GUARD", "SHORT_PAIR", "INTERACTIVE", "SEGMENTS",
-                 "HISTORY_PAUSED", "HISTORY_EXPIRED", "HISTORY_CONTEXT"]
-        self.assertEqual(added, [(i, "RUNTIME_SELECTION_DETAIL_" + s) for i, s in enumerate(names, 21)])
-        self.assertEqual(V.sha(stripped), PRE_PACING)
-        self.assertEqual(stripped, self.pre_pacing_bytes)
+        stripped = b"".join(field(n, k, strip_file(v) if n == 1 else v) for n, k, v in V.wire(current))
+        self.assertEqual(added, [(i, "RUNTIME_SELECTION_DETAIL_" + s) for i, s in enumerate(names, first)])
+        self.assertEqual(stripped, previous)
 
     def test_selection_context_extends_only_the_observed_decision(self):
         removed = []
@@ -890,6 +963,7 @@ class DraftMetadataDescriptorCompatibility(unittest.TestCase):
                     self.assertEqual(before_subscription, before)
                     self.assertEqual(before_lan, before)
                     self.assertEqual(before_selector, before)
+                    self.assertEqual(self.pre_continuity.decode(message, data), before)
                     self.assertEqual(after, before)
                     self.assertEqual(after["schema_fingerprint"], "sha256:ccf9eb9e94212d571dabc615f59f701bb143c59f073ffca820f4e6f87f2e5a46")
                     pair.append(after)

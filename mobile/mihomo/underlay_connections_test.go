@@ -463,6 +463,48 @@ type wakeSharedSession struct {
 	cutoffs []uint64
 }
 
+type tunStopPool struct {
+	outbound.ProxyAdapter
+	ranges  [][2]uint64
+	release chan struct{}
+	closed  chan struct{}
+}
+
+func (p *tunStopPool) DetachUnderlay(first, cutoff uint64) func() {
+	p.ranges = append(p.ranges, [2]uint64{first, cutoff})
+	return func() { <-p.release; close(p.closed) }
+}
+
+func TestUnderlayStopOnlyDetachesOutgoingTun(t *testing.T) {
+	setUnderlayTestTun(t, 1)
+	first := statistic.UnderlayGeneration()
+	statistic.AdvanceUnderlayGeneration()
+	p := &tunStopPool{ProxyAdapter: outbound.NewDirect(), release: make(chan struct{}), closed: make(chan struct{})}
+	wrapped := adapter.NewProxy(outbound.NewAutoCloseProxyAdapter(p))
+	defer wrapped.Close()
+	prev, providers := tunnel.Proxies(), tunnel.Providers()
+	tunnel.UpdateProxies(map[string]C.Proxy{"shared": wrapped, "alias": wrapped}, nil)
+	defer tunnel.UpdateProxies(prev, providers)
+	done := make(chan struct{})
+	go func() { StopTun(); StopTun(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		close(p.release)
+		<-done
+		t.Fatal("blocked transport close stalled the lifecycle")
+	}
+	close(p.release)
+	if len(p.ranges) != 1 || p.ranges[0] != ([2]uint64{first, statistic.UnderlayGeneration()}) {
+		t.Fatalf("unexpected stop scope %v", p.ranges)
+	}
+	select {
+	case <-p.closed:
+	case <-time.After(time.Second):
+		t.Fatal("detached transport not closed")
+	}
+}
+
 func (s *wakeSharedSession) RetireUnderlayBefore(generation uint64) {
 	s.cutoffs = append(s.cutoffs, generation)
 }

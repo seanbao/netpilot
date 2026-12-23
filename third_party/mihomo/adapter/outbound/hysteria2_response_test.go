@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/metacubex/quic-go"
 	"github.com/metacubex/quic-go/quicvarint"
@@ -101,5 +103,112 @@ func TestScopedHysteria2BodyPreserved(t *testing.T) {
 		if err != io.EOF || n != len(p) || !bytes.Equal(p, payload) || s.reads != 1 || frame[0] == 0 && s.peeks != 1 {
 			t.Fatalf("application read changed, n=%d err=%v peeks=%d", n, err, s.peeks)
 		}
+	}
+}
+
+type openingHysteriaStream struct {
+	refusalTestStream
+	writeCount, outgoing int
+	deadline             time.Time
+	block                bool
+	interrupt            chan struct{}
+	mu                   sync.Mutex
+}
+
+func (s *openingHysteriaStream) Context() context.Context { return context.Background() }
+func (s *openingHysteriaStream) NeedHandshake() bool      { return s.writeCount == 0 }
+func (s *openingHysteriaStream) Write(p []byte) (int, error) {
+	s.writeCount++
+	s.outgoing += len(p)
+	return len(p), nil
+}
+func (s *openingHysteriaStream) SetDeadline(t time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deadline = t
+	if s.interrupt != nil && !t.IsZero() && !time.Now().Before(t) {
+		select {
+		case <-s.interrupt:
+		default:
+			close(s.interrupt)
+		}
+	}
+	return nil
+}
+func (s *openingHysteriaStream) Peek(p []byte) (int, error) {
+	if s.block {
+		<-s.interrupt
+		return 0, context.Canceled
+	}
+	return s.refusalTestStream.Peek(p)
+}
+
+func TestScopedHysteria2OnlyAcceptsFreshAffirmativeConnect(t *testing.T) {
+	for _, mode := range []string{"ordinary", "bound", "negative", "reserved", "missing message", "partial padding", "large message", "large padding", "cancelled", "unbounded", "already written", "withdrawn", "retired after peek", "expires"} {
+		t.Run(mode, func(t *testing.T) {
+			s := &openingHysteriaStream{}
+			s.frame = refusalFrame(88, 176)
+			s.frame[0] = 0
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			calls := 0
+			current := func() bool { calls++; return mode != "withdrawn" && (mode != "retired after peek" || calls < 3) }
+			switch mode {
+			case "bound":
+				s.frame = refusalFrame(2048, 4096)
+				s.frame[0] = 0
+			case "negative":
+				s.frame[0] = 1
+			case "reserved":
+				s.frame[0] = 7
+			case "missing message":
+				s.frame = s.frame[:9]
+			case "partial padding":
+				s.frame = s.frame[:len(s.frame)-1]
+			case "large message":
+				s.frame = refusalFrame(2049, 0)
+				s.frame[0] = 0
+			case "large padding":
+				s.frame = refusalFrame(0, 4097)
+				s.frame[0] = 0
+			case "cancelled":
+				cancel()
+			case "unbounded":
+				ctx = context.Background()
+			case "already written":
+				s.writeCount = 1
+			case "expires":
+				s.block = true
+				s.interrupt = make(chan struct{})
+				var finish context.CancelFunc
+				ctx, finish = context.WithTimeout(t.Context(), 25*time.Millisecond)
+				defer finish()
+			}
+			c := &scopedHysteria2Conn{hysteria2ResponseStream: s}
+			ok := mode == "ordinary" || mode == "bound"
+			if err := c.prepareConnect(ctx, current); (err == nil) != ok || s.outgoing != 0 || s.reads != 0 || s.writeCount > 1 {
+				t.Fatal("incorrect acceptance or unexpected data", err, s.reads, s.outgoing, s.writeCount)
+			}
+			if mode == "cancelled" || mode == "unbounded" || mode == "withdrawn" {
+				if s.writeCount != 0 {
+					t.Fatal("unauthorized write")
+				}
+			}
+			if ok {
+				if s.writeCount != 1 || !s.deadline.IsZero() {
+					t.Fatal("not one control request or retained deadline")
+				}
+				if c.prepareConnect(ctx, current) == nil || s.writeCount != 1 {
+					t.Fatal("reused active stream")
+				}
+				s.readBody = []byte("payload")
+				old := s.peeks
+				p := make([]byte, 12)
+				n, err := c.Read(p)
+				if err != nil || string(p[:n]) != "payload" || s.peeks != old {
+					t.Fatal("body consumed by preparation")
+				}
+			}
+		})
 	}
 }

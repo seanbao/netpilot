@@ -69,6 +69,7 @@ type runtimeShortExplorationBudget struct {
 }
 
 type runtimeShortExplorationOffer struct {
+	endpointUsed        atomic.Bool  // One cold sibling may use this trial after a full independent quorum.
 	waitSince           atomic.Int64 // Monotonic, never serialized or used as evidence.
 	coverage            shortCoverageReservation
 	backgroundStarted   atomic.Bool
@@ -81,6 +82,7 @@ type runtimeShortExplorationOffer struct {
 	issued, until       int64
 	firstMeasurement    bool
 	postHello           bool
+	retryOnly           bool // One natural retry after a long live wait, never a continuing preference.
 	waits               postHelloPair
 	measure             responseMeasurement
 	sourceWindow        int64
@@ -267,6 +269,15 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 		}
 		return e
 	}
+	// A measured later burst can contradict a successful handshake. It
+	// competes in the same data-boundary budget, never the cold dial budget.
+	if sample.burst.ms > 0 && e.bulkActivity != nil && now < e.bulkActivity.until {
+		return e
+	}
+	if completed && sample.burst.ms > 0 && binding.permitsFallbackComparison(q) &&
+		p.collection.private.catalog.matchedProfileFallback(q) && !earlyBurst(samples, sample) {
+		completed = false
+	}
 	if backupGroup {
 		// A verified TLS race can compare another member on the next
 		// handshake. Do not spend a whole request sampling its loser.
@@ -327,7 +338,7 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 	// Issuing a new unknown-member reservation here would displace the
 	// original receipt before the next Rank. A stall, a different phase or
 	// a slower reply still enters normal review and can retract the lead.
-	if d := e.recentDelivery; d != nil && f.shortRetry == nil && d.until > now && d.winner == facts.CandidateIdentity &&
+	if d := e.recentDelivery; d != nil && !d.quorumOnly && f.shortRetry == nil && d.until > now && d.winner == facts.CandidateIdentity &&
 		sample.ElapsedMS > 0 && sample.ElapsedMS <= promptFirstResponseMS && sample.InitialDataMS == 0 && sample.PayloadMS == 0 &&
 		(!completed || prompt) {
 		return e
@@ -389,7 +400,12 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 			return e
 		}
 		measure = measureFirstReply
-		if sample.PayloadMS > 0 {
+		if sample.burst.ms > 0 {
+			if !burstDemand(samples, sample, now) {
+				return e
+			}
+			measure = sample.burst.phase
+		} else if sample.PayloadMS > 0 {
 			// A larger byte count by itself must not turn two prompt
 			// phases into a new demand for a whole application request.
 			if sample.InitialDataMS <= promptFirstResponseMS && sample.PayloadMS <= sample.InitialDataMS+promptFirstResponseMS {
@@ -598,6 +614,9 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 	} else if measure != measureNone {
 		until = min(until, sample.ObservedAtUnixMS+responseComparisonTTLMS)
 	}
+	if measure.isBurst() {
+		until = min(until, e.burstDeadline(facts.CandidateIdentity, facts.AttemptID, measure, now))
+	}
 	if until <= now {
 		return e
 	}
@@ -756,7 +775,7 @@ func (c *runtimeCatalogAccepted) shortExplorationAllowed(lease *RuntimeEnhanceme
 }
 
 func (o *runtimeShortExplorationOffer) eligible(health RuntimeEnhancementTargetHealth, now int64) bool {
-	if o.claimedAt.Load() != 0 || now < o.issued || now >= o.until {
+	if o.claimedAt.Load() != 0 || now < o.issued || now >= o.until || o.retryOnly && now-o.issued > observationFreshnessMS {
 		return false
 	}
 	if d := o.serial; d != nil && d.timeoutAt > 0 {
@@ -800,6 +819,10 @@ func (t *runtimeScopedSelectionTicket) availableComparison(ctx context.Context, 
 	if !p.collection.private.catalog.shortExplorationAllowed(lease, q) ||
 		!sameEnhancementLearningCandidates(q.Candidates, e.candidates) ||
 		!scopedTransferControlEnabled(p.collection.private.store, p.profile.ID, key.Target) {
+		return nil
+	}
+	if offer.measure.isBurst() && offer.recheck == nil && e.burstDeadline(offer.coverage.source, offer.coverage.attempt, offer.measure, now) < offer.until {
+		offer.claimedAt.CompareAndSwap(0, -1)
 		return nil
 	}
 	if (offer.postHello || offer.serial != nil && (offer.serial.cadence != measureNone || offer.serial.openings != 0)) &&
@@ -1064,7 +1087,7 @@ func (e *runtimeEnhancementTargetLearningEntry) awaitingShortResult(now int64) b
 		return false
 	}
 	if claimed == 0 {
-		return true
+		return !o.retryOnly || now-o.issued <= observationFreshnessMS
 	}
 	if a := e.shortAttempt; a.offer == o {
 		if o.measure != measureNone && slices.ContainsFunc(e.responseStarts, func(s runtimeScopedResponseStart) bool {

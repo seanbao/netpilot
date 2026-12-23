@@ -79,10 +79,10 @@ Tap **Smart routes 0 → Review route choices**. With **All** selected on the ma
 
 - **Kept after testing** means NetPilot compared routes and kept the original exit.
 - **Kept original** can reflect earlier measurements. If the details say **incl. direct**, direct was eligible. Look for a race result to see if it actually competed.
-- **Deferred** means other connections are trying a route first, or recent replies on the alternative were slow. Open the record to see why.
+- **Deferred** means other connections are trying a route first or the evidence does not justify risking a responsive path. Open the record to see why.
 - **No evidence** means the exit alone cannot tell you which path was faster.
 
-The **Direct vs proxy · TLS** breakdown counts handshakes where both paths competed. Trials and fallbacks have separate reply counts. A gap measured on earlier visits tells you how those paths performed at the time. It cannot tell you how much time this request saved.
+The overview separates actual reroutes to direct or proxy from one-off trials and fallback. The TLS breakdown counts handshakes where both paths competed. Trials and fallbacks have separate reply counts. A gap measured on earlier visits tells you how those paths performed at the time. It cannot tell you how much time this request saved.
 
 ### If I pick a node, will NetPilot still switch?
 
@@ -91,6 +91,16 @@ It can, within the permissions you granted. Picking a node changes the group's d
 ### Will local sites always go direct?
 
 No. NetPilot doesn't use built-in domain lists, app vendors or regions to rank routes. Direct has to be allowed, and the measurements matter. Look up the connection under **Access** to see whether direct took part in the comparison.
+
+### Can a first visit benefit from recent comparisons?
+
+Yes. If recent comparisons across at least four distinct registrable domains consistently favor the same path on this network, a new destination can try it first. This requires an authorized `MATCH` rule, a current Fake-IP mapping and TCP port 80. NetPilot normally limits these trials to one per 30 seconds. A second is possible only after the first delivers a prompt, complete response and a new independent comparison supports the same path. Network changes, permission changes or conflicting results invalidate the evidence.
+
+Even without prior measurements, some connections can [try two TCP paths in parallel](docs/plain-tcp-opening.md) if you allow it and the alternate path can confirm connection setup. Only the selected path carries the application request.
+
+### Did switching routes help?
+
+Open a connection to see which paths competed and which exit carried recent traffic to that destination. The target history compares timings only when both paths have enough samples for the same stage. A quick handshake can still lead to a slow page. Two-way traffic alone cannot tell you whether an app completed a login or started playing a video.
 
 ### Why did a proxy carry a request after a direct trial?
 

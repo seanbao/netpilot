@@ -16,7 +16,8 @@ import (
 
 const (
 	tlsHelloInspectionBudget = 250 * time.Millisecond
-	maxClientHelloRecord     = 4096
+	maxClientHelloRecord     = 4096 // Total wire budget, including all record headers.
+	maxClientHelloRecords    = 4
 	maxServerHelloFlight     = 32 << 10
 	maxServerHelloRecords    = 4
 )
@@ -39,7 +40,9 @@ type tlsHelloOffer struct {
 	protocols                         map[string]bool
 	settingsProtocols                 map[string]bool
 	recordSizeLimit                   uint16
-	excludedExtension                 uint16 // Set only on a rejected offer, never a wire value from an arbitrary extension.
+	fragmentLimit                     byte
+	rejection                         tlsHelloRejection // Closed category only, no arbitrary wire identifiers.
+	extendedSuites                    bool
 	psks                              int
 	pskModes                          []byte
 }
@@ -75,7 +78,11 @@ func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time
 		// A TLS-looking record in an unsupported form must not be used as a
 		// positive indication that another connection can skip the handshake.
 		if header[0] >= 20 && header[0] <= 26 {
-			reviews.tcpHelloUnsupported.Add(1)
+			if header[0] != 22 {
+				reviews.declinedClientHello(rejectHelloRecord)
+			} else {
+				reviews.declinedClientHello(rejectHelloRecordVersion)
+			}
 			return nil, "unsupported_hello"
 		}
 		reviews.tcpHelloNonTLS.Add(1)
@@ -83,8 +90,7 @@ func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time
 	}
 	size := 5 + int(binary.BigEndian.Uint16(header[3:]))
 	if size > maxClientHelloRecord || size >= c.Reader().Size() {
-		reviews.tcpHelloUnsupported.Add(1)
-		reviews.tcpHelloOversize.Add(1)
+		reviews.declinedClientHello(rejectHelloOversize)
 		return nil, "unsupported_hello" // A full reader cannot establish the absence of buffered trailing bytes.
 	}
 	record := peekBytes(size)
@@ -92,17 +98,59 @@ func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time
 		reviews.tcpHelloIncomplete.Add(1)
 		return nil, "incomplete"
 	}
+	message := record[5:]
 	if c.Buffered() != size {
-		reviews.tcpHelloTrailing.Add(1)
-		return nil, "trailing_data"
+		// A continuation must already be in the same peek buffer. Never wait for
+		// another record or consume a partial flight while deciding eligibility.
+		record = peekBytes(c.Buffered())
+		message = bufferedClientHelloMessage(record, size, c.Reader().Size())
+		if message == nil {
+			reviews.tcpHelloTrailing.Add(1)
+			return nil, "trailing_data"
+		}
 	}
-	offer, ok := parseScopedClientHello(record[5:])
+	offer, ok := parseScopedClientHello(message)
 	if !ok {
-		reviews.declinedClientHello(offer.excludedExtension)
+		reviews.declinedClientHello(offer.rejection)
 		return nil, "unsupported_hello"
 	}
-	reviews.tcpHelloReady.Add(1)
+	reviews.acceptedClientHello(&offer, len(record) != size)
 	return &sealedClientHello{wire: string(record), offer: offer}, ""
+}
+
+// The original record boundaries stay intact in the sealed wire. Only a
+// separate scratch copy of one fragmented handshake is used for parsing.
+// A complete first handshake followed by any extra record is never eligible.
+func bufferedClientHelloMessage(wire []byte, first, capacity int) []byte {
+	if first < 6 || len(wire)-first < 6 || len(wire) > maxClientHelloRecord || len(wire) >= capacity || wire[5] != 1 {
+		return nil
+	}
+	// Reject trailing data on the ordinary single-record path before allocating.
+	if first >= 9 && clientHelloLength(wire[5:]) <= first-5 {
+		return nil
+	}
+	msg := make([]byte, 0, len(wire)-10)
+	msg = append(msg, wire[5:first]...)
+	tail := wire[first:]
+	for n := 1; len(tail) != 0; n++ {
+		if n >= maxClientHelloRecords || len(tail) < 6 || !bytes.Equal(tail[:3], wire[:3]) {
+			return nil
+		}
+		size := int(binary.BigEndian.Uint16(tail[3:5]))
+		if size == 0 || size > len(tail)-5 {
+			return nil
+		}
+		msg = append(msg, tail[5:5+size]...)
+		tail = tail[5+size:]
+	}
+	if len(msg) < 4 || clientHelloLength(msg) != len(msg) {
+		return nil
+	}
+	return msg
+}
+
+func clientHelloLength(msg []byte) int {
+	return 4 + (int(msg[1])<<16 | int(msg[2])<<8 | int(msg[3]))
 }
 
 type tlsBytes = cryptobyte.String
@@ -138,10 +186,35 @@ func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
 
 func parseScopedClientHelloForName(msg tlsBytes, observedName string) (o tlsHelloOffer, ok bool) {
 	var body, id, ciphers, compression, exts tlsBytes
-	var kind uint8
+	if len(msg) == 0 {
+		return o, false
+	}
+	if msg[0] != 1 {
+		o.rejection = rejectHelloRecord
+		return o, false
+	}
+	msg = msg[1:]
+	var length uint32
+	if !msg.ReadUint24(&length) {
+		return o, false
+	}
+	if int(length) > len(msg) {
+		o.rejection = rejectHelloFragment
+		return o, false
+	}
+	if int(length) != len(msg) {
+		return o, false
+	}
+	body = msg
 	var version uint16
-	if !msg.ReadUint8(&kind) || kind != 1 || !msg.ReadUint24LengthPrefixed(&body) || !msg.Empty() ||
-		!body.ReadUint16(&version) || version != tls.VersionTLS12 || !body.Skip(32) ||
+	if !body.ReadUint16(&version) {
+		return o, false
+	}
+	if version != tls.VersionTLS12 {
+		o.rejection = rejectHelloLegacyVersion
+		return o, false
+	}
+	if !body.Skip(32) ||
 		!body.ReadUint8LengthPrefixed(&id) || len(id) > 32 || !body.ReadUint16LengthPrefixed(&ciphers) ||
 		!body.ReadUint8LengthPrefixed(&compression) || !bytes.Equal(compression, []byte{0}) {
 		return o, false
@@ -168,13 +241,24 @@ func parseScopedClientHelloForName(msg tlsBytes, observedName string) (o tlsHell
 		}
 		switch typ {
 		case 0x002a:
-			o.excludedExtension = typ // Count early data first when both are present.
+			o.rejection = rejectHelloEarlyData // Count early data first when both are present.
 			return o, false
 		case 0xfe0d, 0xfd00:
-			o.excludedExtension = typ
+			o.rejection = rejectHelloPrivate
 			rejected = true
 		}
-		if rejected || o.extensions[typ] || typ == 41 && !exts.Empty() || !o.clientExtension(typ, data) {
+		if rejected {
+			continue
+		}
+		if o.extensions[typ] || typ == 41 && !exts.Empty() {
+			o.rejection = rejectHelloConflict
+			rejected = true
+			continue
+		}
+		if !o.clientExtension(typ, data) {
+			if o.rejection == 0 {
+				o.rejection = rejectHelloExtensionFormat
+			}
 			rejected = true
 			continue
 		}
@@ -190,29 +274,42 @@ func parseScopedClientHelloForName(msg tlsBytes, observedName string) (o tlsHell
 	}
 	for group := range o.shares {
 		if !o.groups[group] {
+			o.rejection = rejectHelloKeyShare
 			return o, false
 		}
 	}
 	for protocol := range o.settingsProtocols {
 		if !o.protocols[protocol] || !o.versions[tls.VersionTLS13] {
+			o.rejection = rejectHelloConflict
 			return o, false
 		}
 	}
 	if !o.versions[tls.VersionTLS13] && (o.recordSizeLimit > 16384 || o.extensions[34]) {
+		o.rejection = rejectHelloConflict
 		return o, false
 	}
 	if o.psks > 0 && (!o.versions[tls.VersionTLS13] || len(o.pskModes) == 0) {
+		o.rejection = rejectHelloConflict
 		return o, false
 	}
 	// An unrecognized negotiated suite must still work through ordinary relay.
 	// Admit the offer only when every selectable suite can be validated here.
 	for cipher := range o.ciphers {
+		if extendedTLS12Suite(cipher) {
+			o.extendedSuites = true
+			continue
+		}
 		if !scopedTLS12Ciphers[cipher] && !(cipher >= 0x1301 && cipher <= 0x1305) &&
 			cipher != 0x00ff && cipher != 0x5600 && !tlsGrease(cipher) {
+			o.rejection = rejectHelloSuite
 			return o, false
 		}
 	}
-	return o, o.versions[tls.VersionTLS12] || o.versions[tls.VersionTLS13]
+	if !o.versions[tls.VersionTLS12] && !o.versions[tls.VersionTLS13] {
+		o.rejection = rejectHelloOfferedVersion
+		return o, false
+	}
+	return o, true
 }
 
 func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
@@ -221,6 +318,22 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 	case 0: // The only supported SNI name type is host_name, at most once.
 		return b.ReadUint16LengthPrefixed(&list) && b.Empty() && tlsZeroByte(&list) &&
 			list.ReadUint16LengthPrefixed(&value) && list.Empty() && tlsServerName(value)
+	case 1: // RFC 6066 §4. TLS 1.2 must echo exactly the offered value.
+		return b.ReadUint8(&o.fragmentLimit) && b.Empty() && o.fragmentLimit >= 1 && o.fragmentLimit <= 4
+	case 17: // RFC 6961 §2.2. Only empty OCSP and OCSP-multi requests.
+		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() || list.Empty() {
+			return false
+		}
+		var seen [3]bool
+		for !list.Empty() {
+			var kind byte
+			if !list.ReadUint8(&kind) || kind < 1 || kind > 2 || seen[kind] ||
+				!list.ReadUint16LengthPrefixed(&value) || !bytes.Equal(value, []byte{0, 0, 0, 0}) {
+				return false
+			}
+			seen[kind] = true
+		}
+		return true
 	case 5: // OCSP with empty responder and request-extension lists.
 		return bytes.Equal(b, []byte{1, 0, 0, 0, 0})
 	case 10, 13, 34, 50: // delegated_credential also carries a SignatureSchemeList (RFC 9345)
@@ -301,6 +414,7 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 		for !list.Empty() {
 			var g uint16
 			if !list.ReadUint16(&g) || o.shares[g] || !list.ReadUint16LengthPrefixed(&value) || !tlsKeyShare(g, value, false) {
+				o.rejection = rejectHelloKeyShare
 				return false
 			}
 			o.shares[g] = true
@@ -309,7 +423,14 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 	case 0xff01: // Empty renegotiated_connection on an initial hello.
 		return bytes.Equal(b, []byte{0})
 	default:
-		return tlsGrease(typ)
+		if tlsGrease(typ) {
+			return true
+		}
+		o.rejection = rejectHelloExtensionHigh
+		if typ < 256 {
+			o.rejection = rejectHelloExtensionLow
+		}
+		return false
 	}
 }
 
@@ -478,7 +599,7 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 		}
 		return retry, o.server13Extensions(exts, retry)
 	}
-	if retry || !o.versions[tls.VersionTLS12] || !scopedTLS12Ciphers[cipher] ||
+	if retry || !o.versions[tls.VersionTLS12] || (!scopedTLS12Ciphers[cipher] && !extendedTLS12Suite(cipher)) ||
 		o.versions[tls.VersionTLS13] && (bytes.Equal(random[24:], []byte("DOWNGRD\x01")) || bytes.Equal(random[24:], []byte("DOWNGRD\x00"))) {
 		return false, false
 	}
@@ -486,6 +607,15 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 	for typ, data := range exts {
 		var list, value tlsBytes
 		switch typ {
+		case 1:
+			// RFC 8449 §5 disallows selecting both record limits.
+			if _, both := exts[28]; both || len(data) != 1 || data[0] != o.fragmentLimit {
+				return false, false
+			}
+		case 17:
+			if _, both := exts[5]; both || !data.Empty() {
+				return false, false
+			}
 		case 0, 5, 22, 23, 35:
 			if !data.Empty() {
 				return false, false
@@ -521,6 +651,20 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 		}
 	}
 	return false, true
+}
+
+// Independent of Go's local TLS endpoint support. These additional standard
+// TLS 1.2 suites in OpenSSL's default offer use the same ServerHello fields.
+// NetPilot never negotiates a suite. The server must still select a suite
+// from this client's offer, and only the endpoints perform authentication.
+func extendedTLS12Suite(id uint16) bool {
+	switch id {
+	case 0x0033, 0x0039, 0x0067, 0x006b, 0xccaa: // DHE_RSA AES-CBC or ChaCha20-Poly1305
+		return true
+	case 0xc024, 0xc028, 0x003d: // ECDHE_ECDSA, ECDHE_RSA or RSA AES-256-CBC
+		return true
+	}
+	return false
 }
 
 // The Go TLS endpoint does not implement finite-field DHE. Its two

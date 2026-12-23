@@ -124,6 +124,46 @@ func TestInteractionMissingOriginalBudgetAndClaim(t *testing.T) {
 			if got := seal.availableComparison(t.Context(), &in, RuntimeEnhancementTargetHealth{}, false, &result); got != o {
 				t.Fatal("legitimate claim rejected")
 			}
+			t.Run("return confirmation", func(t *testing.T) {
+				peerChain, valid := scopedNativeChainCapture(scopedChainCustodyForTest(q.OriginalCandidateIdentity, 1))
+				if !valid {
+					t.Fatal("no original chain")
+				}
+				paid := func(id string, start int64, first, end uint32) runtimeScopedResponseStart {
+					return runtimeScopedResponseStart{
+						CandidateIdentity: q.OriginalCandidateIdentity, AttemptID: id, explored: true, chain: peerChain,
+						StartedAtUnixMS: start, ObservedAtUnixMS: start + int64(first), ElapsedMS: first, ValidUntilUnixMS: now + 10_000,
+						interactionOriginal: q.OriginalCandidateIdentity, interactionFamily: q.SpeedDestination.Family, interactionEnd: start + int64(end),
+					}
+				}
+				first := paid("paid1", now-2300, 230, 235)
+				next := paid("paid2", now-1800, 50, 55)
+				for _, tc := range []struct {
+					name  string
+					peers []runtimeScopedResponseStart
+					high  uint32
+					admit bool
+				}{
+					{"stable moderate lead", []runtimeScopedResponseStart{first}, 360, true},
+					{"both paid visits faster", []runtimeScopedResponseStart{first, next}, 360, true},
+					{"high spread", []runtimeScopedResponseStart{first}, 640, false},
+					{"clear lead still valid", []runtimeScopedResponseStart{next}, 640, true},
+					{"insufficient margin", []runtimeScopedResponseStart{paid("paid1", now-2300, 262, 265)}, 360, false},
+					{"slow delivery", []runtimeScopedResponseStart{paid("paid1", now-2300, 60, 285)}, 360, false},
+					{"second paid visit slow", []runtimeScopedResponseStart{first, paid("paid2", now-1800, 60, 285)}, 360, false},
+					{"overlapping trials", []runtimeScopedResponseStart{first, paid("paid2", now-2200, 55, 75)}, 360, false},
+				} {
+					entry := e
+					entry.responseStarts = append(slices.Clone(e.responseStarts), tc.peers...)
+					entry.responseStarts[0].ElapsedMS = tc.high
+					entry.responseStarts[0].StartedAtUnixMS = entry.responseStarts[0].ObservedAtUnixMS - int64(tc.high)
+					d := *o.serial
+					d.baseline = uint16(len(tc.peers) + 1)
+					if got := d.originalDeadline(entry, q, now, false) > now; got != tc.admit {
+						t.Errorf("%s: confirmation allowed=%t", tc.name, got)
+					}
+				}
+			})
 			check := func(name string, edit func(*runtimeEnhancementTargetLearningEntry)) {
 				t.Helper()
 				bad := e

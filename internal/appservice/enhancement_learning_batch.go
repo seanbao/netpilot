@@ -38,6 +38,7 @@ type LearningBatch struct {
 	// Single writer: only the control owner and its synchronous Ingest.
 	id               int64
 	seen, ended      uint64
+	ready            <-chan struct{}
 	total, published batchTotals
 }
 
@@ -77,6 +78,7 @@ func (b *LearningBatch) Submit(ctx context.Context, positions uint64) context.Co
 	if b == nil {
 		return ctx
 	}
+	b.ready = nil
 	positions &= (uint64(1)<<uint(b.total.original) - 1) &^ b.ended
 	b.total.submitted += int64(bits.OnesCount64(positions))
 	b.total.retried += int64(bits.OnesCount64(positions & b.seen))
@@ -104,6 +106,15 @@ func (b *LearningBatch) Rotate() {
 	if b != nil {
 		b.total.rotations++
 	}
+}
+
+// WriterReady is a one-shot scheduling hint for the original batch. No
+// ownership, evidence or permission is conveyed by a closed channel.
+func (b *LearningBatch) WriterReady() <-chan struct{} {
+	if b == nil {
+		return nil
+	}
+	return b.ready
 }
 
 func recordWriterWait(ctx context.Context, elapsed time.Duration, timeout bool) {

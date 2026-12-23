@@ -17,10 +17,13 @@ const (
 	measureFirstReply
 	measureInitialData
 	measurePayload
+	measureSmall
+	measureMiddle
+	measureLarge
 )
 
 func (m responseMeasurement) dataBoundary() bool {
-	return m == measureInitialData || m == measurePayload
+	return m == measureInitialData || m == measurePayload || m.isBurst()
 }
 
 const (
@@ -140,6 +143,11 @@ func (m responseMeasurement) waiting(s runtimeScopedResponseStart) uint32 {
 		return s.InitialDataMS
 	case measurePayload:
 		return s.PayloadMS
+	case measureSmall, measureMiddle, measureLarge:
+		if s.burst.phase == m {
+			return s.burst.ms
+		}
+		return 0
 	default:
 		return 0
 	}
@@ -177,6 +185,15 @@ func (m responseMeasurement) independent(samples []runtimeScopedResponseStart) b
 	var tmp [maxResponseStartsPerCandidate]runtimeScopedResponseStart
 	n := copy(tmp[:], samples)
 	projected := m.comparable(tmp[:n])
+	// Only the last phase can stand for sustained delivery. A
+	// measured body tail may overlap the next 512 KiB, while the
+	// corresponding early 64 KiB intervals remain independent.
+	if m == measurePayload {
+		for i := range projected {
+			r := &projected[i]
+			r.ObservedAtUnixMS = r.deliveryEnd(r.ElapsedMS)
+		}
+	}
 	slices.SortFunc(projected, func(a, b runtimeScopedResponseStart) int { return cmp.Compare(a.StartedAtUnixMS, b.StartedAtUnixMS) })
 	return responseRounds(projected, nil) >= shortExplorationSamples
 }
@@ -202,7 +219,7 @@ func waitForPayload(samples []runtimeScopedResponseStart, current runtimeScopedR
 			other++
 			continue
 		}
-		end := max(s.ObservedAtUnixMS, s.StartedAtUnixMS+int64(s.PayloadMS))
+		end := s.deliveryEnd(s.PayloadMS)
 		if end > current.StartedAtUnixMS {
 			continue
 		}
@@ -468,7 +485,7 @@ func responseMeasurementAllowed(f RuntimeEnhancementTargetOutcome) bool {
 // latest independently proven boundary of either phase. Keep the
 // original clocks and attempt IDs in both the score and the detail view.
 func currentResponseTimings(samples []runtimeScopedResponseStart) []runtimeScopedResponseStart {
-	samples, _ = responseRegime(samples)
+	samples, _ = responseRegime(deliveredTimings(samples))
 	samples = measureInitialData.currentTimings(samples)
 	return measurePayload.currentTimings(samples)
 }
@@ -485,7 +502,11 @@ func (m responseMeasurement) currentTimings(samples []runtimeScopedResponseStart
 		if ms == 0 {
 			continue
 		}
-		times[n] = runtimeScopedResponseStart{StartedAtUnixMS: s.StartedAtUnixMS, ObservedAtUnixMS: max(s.ObservedAtUnixMS, s.StartedAtUnixMS+int64(ms)), ElapsedMS: ms}
+		end := max(s.ObservedAtUnixMS, s.StartedAtUnixMS+int64(ms))
+		if m == measurePayload {
+			end = s.deliveryEnd(ms)
+		}
+		times[n] = runtimeScopedResponseStart{StartedAtUnixMS: s.StartedAtUnixMS, ObservedAtUnixMS: end, ElapsedMS: ms}
 		n++
 	}
 	if n < 2*shortExplorationSamples || 2*n < len(samples) {

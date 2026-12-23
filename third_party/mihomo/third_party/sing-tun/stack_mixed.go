@@ -52,6 +52,7 @@ func (m *Mixed) Start() error {
 }
 
 func (m *Mixed) tunLoop() {
+	defer m.loops.reader.exited.Store(true)
 	if winTun, isWinTun := m.tun.(WinTun); isWinTun {
 		m.wintunLoop(winTun)
 		return
@@ -70,13 +71,22 @@ func (m *Mixed) tunLoop() {
 		return
 	}
 	packetBuffer := make([]byte, m.mtu+PacketOffset)
+	var pause tunReadPause
 	for {
 		n, err := m.tun.Read(packetBuffer)
+		if n <= 0 {
+			if !pause.retryRead(m.ctx, m.logger, &m.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&m.loops.reader)
+		m.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			m.logger.Error(E.Cause(err, "read packet"))
+			m.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		if n < header.IPv4MinimumSize {
 			continue
@@ -98,6 +108,7 @@ func (m *Mixed) wintunLoop(winTun WinTun) {
 		if err != nil {
 			return
 		}
+		m.loops.reads.Add(1)
 		if len(packet) < header.IPv4MinimumSize {
 			release()
 			continue
@@ -119,16 +130,22 @@ func (m *Mixed) batchLoopLinux(linuxTUN LinuxTUN, batchSize int) {
 	for i := range packetBuffers {
 		packetBuffers[i] = make([]byte, m.mtu+PacketOffset+m.frontHeadroom)
 	}
+	var pause tunReadPause
 	for {
 		n, err := linuxTUN.BatchRead(packetBuffers, m.frontHeadroom, packetSizes)
+		if n <= 0 {
+			if !pause.retryRead(m.ctx, m.logger, &m.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&m.loops.reader)
+		m.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			m.logger.Error(E.Cause(err, "batch read packet"))
-		}
-		if n == 0 {
-			continue
+			m.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		for i := 0; i < n; i++ {
 			packetSize := packetSizes[i]
@@ -153,16 +170,22 @@ func (m *Mixed) batchLoopLinux(linuxTUN LinuxTUN, batchSize int) {
 
 func (m *Mixed) batchLoopDarwin(darwinTUN DarwinTUN) {
 	var writeBuffers []*buf.Buffer
+	var pause tunReadPause
 	for {
 		buffers, err := darwinTUN.BatchRead()
+		if len(buffers) == 0 {
+			if !pause.retryRead(m.ctx, m.logger, &m.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&m.loops.reader)
+		m.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			m.logger.Error(E.Cause(err, "batch read packet"))
-		}
-		if len(buffers) == 0 {
-			continue
+			m.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		writeBuffers = writeBuffers[:0]
 		for _, buffer := range buffers {
@@ -265,6 +288,9 @@ func (m *Mixed) packetLoop() {
 }
 
 func (m *Mixed) Close() error {
+	if m.System != nil && m.stop != nil {
+		m.stop()
+	}
 	if m.stack == nil {
 		return nil
 	}

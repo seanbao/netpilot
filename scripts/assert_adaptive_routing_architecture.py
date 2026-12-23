@@ -310,10 +310,19 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
     inspect = compact(_go_function_body(code(hello_path), "inspectScopedClientHello"))
     # _go_code masks the diagnostic string in the second return position.
     sealed = 'return&sealedClientHello{wire:string(record),offer:offer},""'
-    if ('record:=peekBytes(size)ifrecord==nil{reviews.tcpHelloIncomplete.Add(1)returnnil,""}'
-            'ifc.Buffered()!=size{reviews.tcpHelloTrailing.Add(1)returnnil,""}'
-            'offer,ok:=parseScopedClientHello(record[5:])if!ok{reviews.declinedClientHello(offer.excludedExtension)returnnil,""}'
-            "reviews.tcpHelloReady.Add(1)" + sealed not in inspect
+    fragments = compact(_go_function_body(code(hello_path), "bufferedClientHelloMessage"))
+    flight = (
+        'record:=peekBytes(size)ifrecord==nil{reviews.tcpHelloIncomplete.Add(1)returnnil,""}'
+        'message:=record[5:]ifc.Buffered()!=size{record=peekBytes(c.Buffered())'
+        'message=bufferedClientHelloMessage(record,size,c.Reader().Size())'
+        'ifmessage==nil{reviews.tcpHelloTrailing.Add(1)returnnil,""}}'
+        'offer,ok:=parseScopedClientHello(message)if!ok{reviews.declinedClientHello(offer.rejection)returnnil,""}'
+        'reviews.acceptedClientHello(&offer,len(record)!=size)' + sealed)
+    if (not inspect.endswith(flight)
+            or "first<6||len(wire)-first<6||len(wire)>maxClientHelloRecord||len(wire)>=capacity||wire[5]!=1" not in fragments
+            or "n>=maxClientHelloRecords||len(tail)<6||!bytes.Equal(tail[:3],wire[:3]){returnnil}" not in fragments
+            or "size==0||size>len(tail)-5{returnnil}msg=append(msg,tail[5:5+size]...)tail=tail[5+size:]" not in fragments
+            or not fragments.endswith("iflen(msg)<4||clientHelloLength(msg)!=len(msg){returnnil}returnmsg")
             or seal_constructors != 1):
         violations.append(Violation(hello_path, "only full wire inspection may seal a ClientHello"))
 
@@ -329,7 +338,7 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
 
     run = compact(_go_function_body(race, "run"))
     cleanup = ("for_,a:=rangeattempts{ifa!=winner&&a.stopAndJoin()!=nil{cancel()}}"
-               "iflen(attempts)==1{reviews.tcpHelloStandby.idle.Add(1)}"
+               "if!r.connectOnly&&len(attempts)==1{reviews.tcpHelloStandby.idle.Add(1)}"
                "ifwinner==nil||ctx.Err()!=nil{winner.stopAndJoin()"
                "ifctx.Err()==nil&&failed==len(r.actors)&&r.current(ctx){returnnil,failed}returnnil,0}")
     publish = "inbound.Write(winner.response.wire)"
@@ -339,6 +348,49 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
             or "||!winner.authorized(ctx){winner.stopAndJoin()returnnil,0}" not in run[run.index(cleanup):run.index(publish)]
             or not re.search(r"a\.cancel\(\).*a\.stopped=truea\.closeLocked\(\).*<-a\.donereturna\.closeErr", join)):
         violations.append(Violation(race_path, "server prefix requires acknowledged loser close and join before publication"))
+
+    plain_path = tunnel / "route_scoped_plain_race.go"
+    plain = code(plain_path)
+    gate = compact(_go_function_body(plain, "plainOpening"))
+    setup = compact(_go_function_body(plain, "connect"))
+    receipt = compact(_go_function_body(plain, "readyForRelay"))
+    handoff = "ifr.connectOnly{returnr.promoteReady(winner,attempts),0}"
+    if (cleanup not in run or run.count("promoteReady(") != 1 or handoff not in run
+            or run.index(cleanup) >= run.index(handoff)
+            or "<-winner.doneif!winner.authorized(ctx)||winner.conn.SetDeadline(time.Time{})!=nil"
+               "{winner.stopAndJoin()returnnil,0}" not in run[run.index(cleanup):run.index(handoff)]
+            or "ifr.connectOnly&&(len(r.actors)!=2||inbound!=nil||hello!=nil)" not in run
+            or "caseC.Direct,C.Socks5,C.Http,C.Hysteria2:caseC.Vless:ifindex!=0||!p.execution.original{returnnil,nil}default:returnnil,nil" not in gate
+            or "!isRouteScopedCoreTicket(first.selectionTicket)" not in gate
+            or "t.ClaimPlainTCPRace(first.execution.candidateIdentity,next.execution.candidateIdentity)" not in gate
+            or "ifrelease==nil{returnnil,nil}" not in gate
+            or "actors:r.actors[:2:2]" not in gate or "N.NeedHandshake(socket)" not in receipt
+            or "r.BoundTo(p,p.attemptID.Load())" not in receipt
+            or "C.IsActualScopedProxySetupReceipt(r.receipt)&&r.receipt.BoundTo(p,p.attemptID.Load())" not in receipt
+            or "a.ready=a.readyForRelay(socket)if!a.ready&&(a.peer!=nil||a.actor.branch[len(a.actor.branch)-1].Type()==C.Hysteria2){returnerrScopedPlainUnverified}" not in setup):
+        violations.append(Violation(plain_path, "plain TCP requires an authorized pair, eager setup proof and joined handoff"))
+
+    # Hysteria2 is lazy by default. Only a scoped, payload-free CONNECT
+    # and a complete success frame on that exact stream allow adoption.
+    hy_path = tunnel.parent / "adapter/outbound/hysteria2_response.go"
+    hy = code(hy_path)
+    hy_dial = compact(_go_function_body(code(hy_path.with_name("hysteria2.go")), "DialContext"))
+    prepare = compact(_go_function_body(hy, "prepareConnect"))
+    frame = compact(_go_function_body(hy, "completeHysteria2Response"))
+    owner = compact(_go_function_body(plain, "PrepareScopedHysteria2"))
+    if ("actualHysteria2Owner(metadata.RouteScopedExecution)&&C.ScopedProxySetupObservationEnabled(ctx,metadata)" not in hy_dial
+            or "owner.PrepareScopedHysteria2(ctx,metadata,observed,observed.prepareConnect)" not in hy_dial
+            or "a==nil||!a.connectOnly" not in owner or "a.actor!=p||a.metadata!=m" not in owner
+            or "!a.hysteriaStarted.CompareAndSwap(false,true)" not in owner
+            or "iferr:=prepare(ctx,current);err!=nil{returnerr}if!current(){returnC.ErrScopedExecutionRevoked}a.hysteriaReady=true" not in owner
+            or "returna.hysteriaReady&&a.metadata.UnderlayGeneration==statistic.UnderlayGeneration()" not in receipt
+            or "!c.started.CompareAndSwap(false,true)" not in prepare
+            or "c.SetDeadline(deadline)" not in prepare or "context.AfterFunc(ctx," not in prepare
+            or "n,err:=c.Write(nil)" not in prepare or len(write_ref.findall(hy)) != 1
+            or "!completeHysteria2Response(c.hysteria2ResponseStream,0)" not in prepare
+            or "maxMessage,maxPadding=2048,4096" not in frame or "s.Peek(frame[:end])" not in frame
+            or "n==end&&frame[0]==status" not in frame or not frame.endswith("returnpeek(offset)")):
+        violations.append(Violation(hy_path, "Hysteria2 setup requires scoped one-shot empty write and complete acknowledgment"))
 
     native = tunnel / "route_scoped_tcp_sequence.go"
     core = repository / "internal/appservice/enhancement_runtime_binding.go"
@@ -360,7 +412,8 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
             or "if!suggested{returnr.stagger,nil}ifpilot{if!siblingPilotBudget.take(time.Since(siblingPilotStart))"
                "{reviews.siblingDeferred.Add(1)returnr.stagger,nil}returnsiblingOpeningDelay,&reviews.siblingPilot}"
                "returnr.stagger,&reviews.siblingControl" not in timer
-            or "delay,comparison:=r.openingTimer()" not in run or "timer:=time.NewTimer(delay)" not in run):
+            or "delay:=r.staggervarcomparison*siblingRaceTotalsif!r.connectOnly{delay,comparison=r.openingTimer()}" not in run
+            or "timer:=time.NewTimer(delay)" not in run):
         violations.append(Violation(comparison, "sibling timing requires a scoped opening, Core proposal and pilot budget"))
     return violations
 

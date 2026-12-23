@@ -551,6 +551,7 @@ func (s *Service) reportOrdinary(ctx context.Context, witnesses []RuntimeOrdinar
 			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationBusy
 		}
 	}
+	store.mu.label(writerOrdinary)
 	defer store.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return RuntimeTargetReportResult{}, err

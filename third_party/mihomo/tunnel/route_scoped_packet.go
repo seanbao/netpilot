@@ -934,13 +934,20 @@ func listenRouteScopedPacketSequence(ctx context.Context, p *routeScopedProxy, m
 	}
 	if attempt.ordinal == 1 && len(actors) > 1 && conn.timeout == defaultRouteScopedQUICInitialTimeout {
 		if ticket := attempt.association.SelectionTicket(); isRouteScopedCoreTicket(ticket) {
+			first, second := actors[0].execution.candidateIdentity, actors[1].execution.candidateIdentity
+			var wait time.Duration
 			if source, ok := ticket.(interface {
 				QUICChallengerWait(string, string) time.Duration
 			}); ok {
-				wait := source.QUICChallengerWait(actors[0].execution.candidateIdentity, actors[1].execution.candidateIdentity)
-				if wait >= 450*time.Millisecond && wait < conn.timeout {
-					conn.challengerWait = wait
-				}
+				wait = source.QUICChallengerWait(first, second)
+			}
+			if source, ok := ticket.(interface {
+				QUICConfirmedWait(string, string, string) time.Duration
+			}); ok && wait == 0 {
+				wait = source.QUICConfirmedWait(first, second, conn.peer.Addr().String())
+			}
+			if wait >= 450*time.Millisecond && wait < conn.timeout {
+				conn.challengerWait = wait
 			}
 		}
 	}
@@ -953,15 +960,6 @@ type routeScopedUDPDialSequence struct {
 }
 
 func (s routeScopedUDPDialSequence) listen(ctx context.Context, m *C.Metadata, from int) (*routeScopedUDPAttempt, error) {
-	// Publish after the already chosen setup sequence settles.
-	var failures [MaxRouteScopedUDPAttempts]*RouteScopedUDPOutcome
-	defer func() {
-		for i, failure := range failures {
-			if failure != nil {
-				s.actors[i].publishUDPOutcome(failure)
-			}
-		}
-	}()
 	last := C.ErrScopedExecutionRevoked
 	p := s.actors[0]
 	for index := from; index < len(s.actors); index++ {
@@ -972,7 +970,14 @@ func (s routeScopedUDPDialSequence) listen(ctx context.Context, m *C.Metadata, f
 		attemptMetadata := m.Clone()
 		attemptMetadata.RouteScopedExecution = actor
 		attempt, failure, err := listenRouteScopedPacket(ctx, actor, attemptMetadata)
-		failures[index] = failure
+		// The receipt expires 500 ms from the actual failure, while the
+		// next authorized setup alone can take two seconds. Hand the
+		// original receipt to the asynchronous consumer before proceeding.
+		// The native permit, chain and original ticket remain authoritative
+		// for each successor. No data or dial is repeated here.
+		if failure != nil {
+			actor.publishUDPOutcome(failure)
+		}
 		if attempt != nil {
 			attempt.ordinal = uint32(index + 1)
 			return attempt, nil

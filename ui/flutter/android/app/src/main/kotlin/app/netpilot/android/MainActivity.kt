@@ -119,10 +119,12 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
-        AndroidStallHints.visibleActivities.incrementAndGet()
+        composition.setVisible(true)
+        AndroidStallHints.enterForeground(this)
     }
 
     override fun onStop() {
+        composition.setVisible(false)
         AndroidStallHints.visibleActivities.decrementAndGet()
         super.onStop()
     }

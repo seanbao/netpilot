@@ -173,13 +173,14 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
         val handle: Long,
         var capabilities: AndroidPhysicalNetworkCapabilities? = null,
         var linkProperties: AndroidPhysicalNetworkLinkProperties? = null,
-        var blocked: Boolean = false,
+        var blocked: Boolean? = false,
     )
 
     private val lock = Any()
     private var revision = 0L
     private var acceptingCallbacks = true
     private var stopped = false
+    private var awaitInitialUnblocked = false
     private var candidate: Candidate<NetworkValue>? = null
     private var currentUpdate: AndroidPhysicalNetworkUpdate<NetworkValue>
 
@@ -205,6 +206,21 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
         currentUpdate
     }
 
+    // The replacement callback must establish its own complete tuple, even if Android
+    // chooses the previous handle. Keep this monitor's revision strictly monotonic.
+    fun beginReobservation(requireUnblocked: Boolean): AndroidPhysicalNetworkInvalidated? =
+        synchronized(lock) {
+            if (!acceptingCallbacks) return@synchronized null
+            candidate = null
+            awaitInitialUnblocked = requireUnblocked
+            invalidateLocked(
+                previousNetworkHandle = null,
+                candidateNetworkHandle = null,
+                reason = AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK,
+                evidence = AndroidPhysicalNetworkEvidence.LIFECYCLE,
+            )
+        }
+
     fun onAvailable(
         network: NetworkValue,
         networkHandle: Long,
@@ -216,7 +232,11 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
             // callback-local metadata and Ready route remain authoritative until an actual change.
             return@synchronized null
         }
-        candidate = Candidate(network = network, handle = networkHandle)
+        candidate = Candidate(
+            network = network,
+            handle = networkHandle,
+            blocked = if (awaitInitialUnblocked) null else false,
+        )
         invalidateLocked(
             previousNetworkHandle = previousHandle,
             candidateNetworkHandle = networkHandle,
@@ -337,7 +357,8 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
         val invalidCapability = when {
             !capabilities.hasInternet -> AndroidPhysicalNetworkInvalidationReason.NO_INTERNET
             capabilities.isVpn -> AndroidPhysicalNetworkInvalidationReason.VPN_TRANSPORT
-            current.blocked -> AndroidPhysicalNetworkInvalidationReason.BLOCKED
+            current.blocked == true -> AndroidPhysicalNetworkInvalidationReason.BLOCKED
+            current.blocked == null -> AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK
             capabilities.notSuspended == false -> AndroidPhysicalNetworkInvalidationReason.SUSPENDED
             !capabilities.validated -> AndroidPhysicalNetworkInvalidationReason.UNVALIDATED
             else -> null

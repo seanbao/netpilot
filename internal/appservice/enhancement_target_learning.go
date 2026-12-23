@@ -199,6 +199,8 @@ type runtimeEnhancementLearningKey struct {
 }
 
 type runtimeEnhancementTargetLearningEntry struct {
+	deliveryAnchor             *deliveryAnchor
+	burstCosts                 *burstCosts
 	recentWork                 deliveryRun
 	recentDelivery             *firstDelivery
 	displaced                  displacedReplies
@@ -301,6 +303,7 @@ const (
 )
 
 type runtimeEnhancementTargetLearningView struct {
+	quicSetups                 []*quicRelaySetup
 	baseline                   *trialBaseline
 	revisits                   map[string]*interactionRevisit
 	revisitExpiry              int64
@@ -1233,6 +1236,11 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 		return result, ErrRuntimeEnhancementTargetLearning
 	}
 	next := previous.successor(now)
+	// Only a live observation transaction can carry a setup hint.
+	// A clear, restore or failed publication starts without these rows.
+	if previous != nil && now >= previous.observedAt {
+		next.quicSetups = previous.quicSetups
+	}
 	next.inheritRevisits(previous, now)
 	p.cache.compactClearBarriers(next, now)
 	for _, w := range witnesses {
@@ -1309,6 +1317,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			} else if timing, valid := scopedResponseStartTiming(w, facts); valid {
 				if stream.Progress.MissingWindows {
 					timing.interactionEnd, timing.delayedClose = 0, 0
+					timing.burst = deliveryBurst{}
 				}
 				if facts.Kind == "transport_closed" && facts.DownloadBytes >= 512<<10 {
 					timing.tail = observedDeliveryTail(facts, timing.StartedAtUnixMS, stream.Progress)
@@ -1329,6 +1338,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 				}
 			}
 			if stream.Progress.Terminal {
+				writer.observeClose(w)
 				collectPassiveQualificationEvents(qualificationEvents, key, updated.snapshot, facts.AttemptID)
 				interactionSources[key] = facts.Query
 			}
@@ -1519,6 +1529,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			}
 			if established != nil || verifiedTimeout {
 				if established != nil && !retryDatagram {
+					next.observeRelaySetup(key, established, event.ValidUntilUnixMS, now)
 					before := entry.quic
 					entry.observeQUICResponse(established, event.ValidUntilUnixMS, now)
 					quicCounts.observe(before, entry.quic, established.admission)
@@ -1664,7 +1675,8 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			next.entries[key] = entry
 		}
 	}
-	if wrote, err := p.persistConfirmedSpeedPriors(&writer, next, changedFlowKeys); err != nil || wrote && !finalWitnessesCurrent() {
+	if wrote, err := p.persistConfirmedSpeedPriors(&writer, next, changedFlowKeys); err != nil ||
+		wrote && !finalWitnessesCurrent() || !writer.publicationCurrent(p.collection.private.store, acceptedWitnesses) {
 		withdraw()
 		if err != nil {
 			return RuntimeEnhancementTargetIngestResult{}, err

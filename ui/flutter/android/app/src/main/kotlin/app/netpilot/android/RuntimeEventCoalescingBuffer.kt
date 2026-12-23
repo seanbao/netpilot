@@ -56,10 +56,14 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
         }
     }
 
-    fun offer(values: Collection<T>): RuntimeEventBufferOffer = synchronized(lock) {
+    fun offer(values: Collection<T>, deferProgress: Boolean = false): RuntimeEventBufferOffer = synchronized(lock) {
         if (stopped) return@synchronized RuntimeEventBufferOffer.Stopped
         if (values.isEmpty()) return@synchronized requestDrainLocked()
 
+        // Only a previously empty buffer can wait one tick. Existing work,
+        // retries and closures never wait for another event to become eligible.
+        val defer = deferProgress && pending.isEmpty() && values.size <= maxPendingItems &&
+            values.none(isTerminal)
         var compacted = false
         values.forEach { value ->
             val key = keyOf(value)
@@ -82,6 +86,8 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
         }
 
         if (pending.isEmpty()) {
+            RuntimeEventBufferOffer.Idle
+        } else if (!drainOwned && defer) {
             RuntimeEventBufferOffer.Idle
         } else if (!drainOwned) {
             claimDrainLocked()

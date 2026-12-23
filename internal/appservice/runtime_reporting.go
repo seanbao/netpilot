@@ -253,6 +253,7 @@ func (s *Service) reportMetricSamplesWithEvidenceAtHook(
 	}
 	store := s.stateStore()
 	store.mu.Lock()
+	store.mu.label(writerTelemetry)
 	profileID := req.ProfileID
 	if _, ok := store.state.Profiles[profileID]; !ok {
 		store.mu.Unlock()
@@ -436,6 +437,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	}
 	store := s.stateStore()
 	store.mu.Lock()
+	store.mu.label(writerTelemetry)
 	profileID := req.ProfileID
 	if _, ok := store.state.Profiles[profileID]; !ok {
 		store.mu.Unlock()
@@ -1042,6 +1044,8 @@ func compatibleSelectionDetail(o *model.RuntimeObservation) bool {
 		return tcp && (basis == "ranked" || basis == "stable")
 	case "history_paused", "history_expired", "history_context":
 		return tcp && basis == "original"
+	case "tcp_connect_race":
+		return tcp && basis == "ranked" && o.RouteTLSRaceSkip == "non_tls" && o.RouteDirectCandidate
 	case "recent", "history", "short_pair":
 		return tcp && basis == "ranked"
 	case "opening", "discovery", "confirmation", "recheck", "early_review", "service":

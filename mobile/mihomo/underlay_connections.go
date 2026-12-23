@@ -40,7 +40,18 @@ func (p *UnderlayStartPause) Finish(ready bool) {
 		return
 	}
 	if !ready {
-		p.pause.Finish(false)
+		// Host retirement precedes StopTun. Only the exact outstanding
+		// pause may preserve the final pre-cancellation observation.
+		state.mu.Lock()
+		if state.tun == p.listener {
+			stopped := sampleTunLocked()
+			if p.pause.Finish(false) && stopped != nil {
+				state.underlay.continuity.retiring = stopped
+			}
+		} else {
+			p.pause.Finish(false)
+		}
+		state.mu.Unlock()
 		return
 	}
 	p.pause.RouteCommitted(p.hadRules)
@@ -73,11 +84,12 @@ func releaseUnderlayStarts(listener *sing_tun.Listener) {
 }
 
 type underlaySession struct {
-	first   uint64
-	mu      sync.Mutex
-	jobs    map[string]*underlayCloseJob
-	queue   []*underlayCloseJob
-	workers int
+	continuity *tunContinuity
+	first      uint64
+	mu         sync.Mutex
+	jobs       map[string]*underlayCloseJob
+	queue      []*underlayCloseJob
+	workers    int
 }
 
 type underlayCloseJob struct {
@@ -98,12 +110,13 @@ type UnderlayConnectionCutoff struct {
 	err        error
 }
 
-func retireUnderlayLocked() {
+func retireUnderlayLocked() (first, cutoff uint64) {
 	clearConnectionOwnerCacheLocked()
 	if state.underlay != nil {
-		statistic.AdvanceUnderlayGeneration()
+		first, cutoff = state.underlay.first, statistic.AdvanceUnderlayGeneration()
 		state.underlay = nil
 	}
+	return first, cutoff
 }
 
 func CaptureUnderlayConnectionCutoff() *UnderlayConnectionCutoff {
@@ -138,6 +151,9 @@ func (owner *UnderlayRecoverySession) RefreshIdlePools() error {
 		return errUnderlayRetired
 	}
 	flushWakeTransportPools(0)
+	if c := owner.session.continuity; c != nil {
+		c.refreshes.Add(1)
+	}
 	return nil
 }
 
@@ -183,12 +199,7 @@ func flushWakeTransportPools(cutoff uint64) {
 	mdns.FlushCacheWithDefaultResolver()
 	closeIdlePool(http.DefaultTransport)
 	closeIdlePool(mhttp.DefaultTransport)
-	seen := make(map[C.Proxy]bool)
-	resetProxy := func(p C.Proxy) {
-		if p == nil || seen[p] {
-			return
-		}
-		seen[p] = true
+	visitTransportProxies(func(p C.Proxy) {
 		var pool any = p
 		if !closeIdlePool(pool) {
 			pool = p.Adapter()
@@ -197,6 +208,41 @@ func flushWakeTransportPools(cutoff uint64) {
 		if stale, ok := pool.(interface{ RetireUnderlayBefore(uint64) }); ok && cutoff != 0 {
 			stale.RetireUnderlayBefore(cutoff)
 		}
+	})
+}
+
+// No active tracker owns a pooled QUIC tunnel between requests. Detach just
+// the retired TUN's sessions under operations, then close their sockets off
+// the lifecycle path. Never reset DNS, shared HTTP pools or a live adapter.
+func retireTunTransportPools(first, cutoff uint64) {
+	if first == 0 || first >= cutoff {
+		return
+	}
+	var releases []func()
+	visitTransportProxies(func(p C.Proxy) {
+		if pool, ok := p.Adapter().(interface{ DetachUnderlay(uint64, uint64) func() }); ok {
+			if release := pool.DetachUnderlay(first, cutoff); release != nil {
+				releases = append(releases, release)
+			}
+		}
+	})
+	if len(releases) > 0 {
+		go func() {
+			for _, release := range releases {
+				release()
+			}
+		}()
+	}
+}
+
+func visitTransportProxies(visit func(C.Proxy)) {
+	seen := make(map[C.Proxy]bool)
+	resetProxy := func(p C.Proxy) {
+		if p == nil || seen[p] {
+			return
+		}
+		seen[p] = true
+		visit(p)
 	}
 	for _, p := range tunnel.Proxies() {
 		resetProxy(p)

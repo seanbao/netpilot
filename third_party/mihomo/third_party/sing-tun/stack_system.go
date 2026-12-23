@@ -22,6 +22,8 @@ import (
 var ErrIncludeAllNetworks = E.New("`system` and `mixed` stack are not available when `includeAllNetworks` is enabled. See https://github.com/SagerNet/sing-tun/issues/25")
 
 type System struct {
+	loops                dataPlaneLoops
+	stop                 context.CancelFunc
 	ctx                  context.Context
 	tun                  Tun
 	tunName              string
@@ -97,10 +99,19 @@ func NewSystem(options StackOptions) (Stack, error) {
 	if !stack.inet4NextAddress.IsValid() && !stack.inet6NextAddress.IsValid() {
 		return nil, E.New("missing interface address")
 	}
+	// The caller may supply a process-lifetime context. Own the lifetime
+	// of this stack's NAT sweeper, pending retries and packet handlers.
+	if stack.ctx == nil {
+		stack.ctx = context.Background()
+	}
+	stack.ctx, stack.stop = context.WithCancel(stack.ctx)
 	return stack, nil
 }
 
 func (s *System) Close() error {
+	if s.stop != nil {
+		s.stop()
+	}
 	return common.Close(
 		s.tcpListener,
 		s.tcpListener6,
@@ -177,12 +188,13 @@ func (s *System) start() error {
 		go s.acceptLoop(s.tcpListener)
 	}
 	if s.tcpListener6 != nil {
-		go s.acceptLoop(s.tcpListener6)
+		go s.acceptWithHealth(s.tcpListener6, &s.loops.accept6)
 	}
 	return nil
 }
 
 func (s *System) tunLoop() {
+	defer s.loops.reader.exited.Store(true)
 	if winTun, isWinTun := s.tun.(WinTun); isWinTun {
 		s.wintunLoop(winTun)
 		return
@@ -201,13 +213,22 @@ func (s *System) tunLoop() {
 		return
 	}
 	packetBuffer := make([]byte, s.mtu+PacketOffset)
+	var pause tunReadPause
 	for {
 		n, err := s.tun.Read(packetBuffer)
+		if n <= 0 {
+			if !pause.retryRead(s.ctx, s.logger, &s.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&s.loops.reader)
+		s.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			s.logger.Error(E.Cause(err, "read packet"))
+			s.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		if n < header.IPv4MinimumSize {
 			continue
@@ -229,6 +250,7 @@ func (s *System) wintunLoop(winTun WinTun) {
 		if err != nil {
 			return
 		}
+		s.loops.reads.Add(1)
 		if len(packet) < header.IPv4MinimumSize {
 			release()
 			continue
@@ -250,16 +272,22 @@ func (s *System) batchLoopLinux(linuxTUN LinuxTUN, batchSize int) {
 	for i := range packetBuffers {
 		packetBuffers[i] = make([]byte, s.mtu+s.frontHeadroom)
 	}
+	var pause tunReadPause
 	for {
 		n, err := linuxTUN.BatchRead(packetBuffers, s.frontHeadroom, packetSizes)
+		if n <= 0 {
+			if !pause.retryRead(s.ctx, s.logger, &s.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&s.loops.reader)
+		s.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			s.logger.Error(E.Cause(err, "batch read packet"))
-		}
-		if n == 0 {
-			continue
+			s.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		for i := 0; i < n; i++ {
 			packetSize := packetSizes[i]
@@ -284,16 +312,22 @@ func (s *System) batchLoopLinux(linuxTUN LinuxTUN, batchSize int) {
 
 func (s *System) batchLoopDarwin(darwinTUN DarwinTUN) {
 	var writeBuffers []*buf.Buffer
+	var pause tunReadPause
 	for {
 		buffers, err := darwinTUN.BatchRead()
+		if len(buffers) == 0 {
+			if !pause.retryRead(s.ctx, s.logger, &s.loops.reader, err) {
+				return
+			}
+			continue
+		}
+		pause.progress(&s.loops.reader)
+		s.loops.reads.Add(1)
 		if err != nil {
 			if E.IsClosed(err) {
 				return
 			}
-			s.logger.Error(E.Cause(err, "batch read packet"))
-		}
-		if len(buffers) == 0 {
-			continue
+			s.logger.Error(E.Cause(err, "partial TUN read"))
 		}
 		writeBuffers = writeBuffers[:0]
 		for _, buffer := range buffers {
@@ -339,11 +373,21 @@ func (s *System) processPacket(packet []byte) bool {
 }
 
 func (s *System) acceptLoop(listener net.Listener) {
+	s.acceptWithHealth(listener, &s.loops.accept4)
+}
+
+func (s *System) acceptWithHealth(listener net.Listener, loop *loopHealth) {
+	defer loop.exited.Store(true)
+	var pause tunReadPause
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return
+			if !pause.retryAccept(s.ctx, s.logger, loop, err) {
+				return
+			}
+			continue
 		}
+		pause.progress(loop)
 		remote := M.SocksaddrFromNet(conn.RemoteAddr()).Unwrap()
 		var session *TCPSession
 		if remote.Addr.IsValid() && (remote.Addr == s.inet4NextAddress || remote.Addr == s.inet6NextAddress) {
@@ -818,6 +862,8 @@ type systemUDPPacketWriter4 struct {
 }
 
 func (w *systemUDPPacketWriter4) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+	// WritePacket owns the payload as well as the separately framed packet.
+	defer buffer.Release()
 	newPacket := buf.NewSize(w.frontHeadroom + len(w.header) + buffer.Len())
 	defer newPacket.Release()
 	newPacket.Resize(w.frontHeadroom, 0)
@@ -856,6 +902,7 @@ type systemUDPPacketWriter6 struct {
 }
 
 func (w *systemUDPPacketWriter6) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+	defer buffer.Release()
 	newPacket := buf.NewSize(w.frontHeadroom + len(w.header) + buffer.Len())
 	defer newPacket.Release()
 	newPacket.Resize(w.frontHeadroom, 0)

@@ -144,8 +144,8 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                     ),
                     subtitle: Text(
                         zh
-                            ? '在直连和组内所有可用节点中按目标择优。组内默认选择不变，参与握手的代理可见连接目标。'
-                            : 'Compare direct access with all eligible nodes in the group for each destination. The group default stays unchanged. A proxy can see the destination during a handshake.',
+                            ? '在直连和组内所有可用节点中按目标择优。组内默认选择不变，备选代理也可能看到连接目标。'
+                            : 'Compare direct access with all eligible nodes in the group for each destination. The group default stays unchanged. The backup proxy may also see the destination.',
                         style: theme.textTheme.bodySmall?.copyWith(
                             color: NetPilotTheme.graphMuted, height: 1.4)),
                     trailing: IconButton(
@@ -273,8 +273,8 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                                 padding: const EdgeInsets.only(bottom: 4),
                                 child: Text(
                                   zh
-                                      ? '${choice!.race ? "TLS 握手竞速" : "按顺序尝试"} · $selected'
-                                      : '${choice!.race ? "TLS racing" : "Sequential attempts"} · $selected',
+                                      ? '${choice!.race ? "并发尝试" : "按顺序尝试"} · $selected'
+                                      : '${choice!.race ? "Parallel attempts" : "Sequential attempts"} · $selected',
                                   style: theme.textTheme.labelLarge,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,

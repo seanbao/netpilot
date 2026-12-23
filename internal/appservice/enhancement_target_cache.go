@@ -218,11 +218,18 @@ func (w *learningWriter) persist(store *stateStore, cache *runtimeEnhancementTar
 	if err := store.ensureWritableLocked(); err != nil {
 		return err
 	}
-	w.sealCoverage()
+	var dns *dnsCommitOffer
+	var err error
+	// Notify the DNS producer after rollback/installation and publication.
+	defer func() {
+		if dns != nil {
+			dns.finishLocked(store, err)
+		}
+	}()
 	evidenceMutation := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
 	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidenceMutation)
-	// Only RuntimeScopedTargetCache is replaced. The old graph remains
-	// immutable, so the common path needs no speculative rollback clone.
+	// Replace detached partitions only. A concurrent historical DNS report
+	// may share this predecessor, never the authority or native flow ACK.
 	before := store.state
 	if next == nil {
 		next = store.projectTargetWrite(view)
@@ -244,7 +251,26 @@ func (w *learningWriter) persist(store *stateStore, cache *runtimeEnhancementTar
 			return err
 		}
 	}
-	err := store.commitRuntimeEvidenceLocked(before, w.qualifiedInteractions(store, view.observedAt)...)
+	interactions := w.qualifiedInteractions(store, view.observedAt)
+	if w.pending && w.head != nil && store.coreState != nil {
+		dns = store.joinDNSLocked(w.head.catalogProfileID)
+	}
+	if w.ctx.Err() != nil || w.closeExpired() {
+		store.state = before
+		if dns != nil {
+			// The owner was cancelled before I/O. This is not an error on
+			// the independent DNS call. Give the caller back its own work.
+			dns.retry = true
+			close(dns.done)
+			dns = nil
+		}
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
+		return ErrRuntimeEnhancementObservationPending
+	}
+	w.sealCoverage()
+	err = store.commitRuntimeEvidenceLocked(before, interactions...)
 	if err != nil && !persistenceWasInstalled(err) {
 		store.state.RuntimeScopedTargetCache = cloneRuntimeEnhancementTargetCacheState(before.RuntimeScopedTargetCache)
 	}

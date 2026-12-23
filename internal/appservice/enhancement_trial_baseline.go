@@ -6,8 +6,8 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
-// A baseline can change the pace of a speculative full request. It is
-// deliberately not a RoutePlan input. Publication is part of the same
+// A baseline can pace a speculative request and locate independent
+// delivery proofs. It cannot choose a route by itself. Publication is part of the same
 // immutable transaction as its original terminal receipts. No new ledger,
 // native handle, durable identifier or learned DNS answer is created.
 type trialScope struct {
@@ -130,6 +130,10 @@ func (v *runtimeEnhancementTargetLearningView) indexDeliveries(previous *runtime
 		if !exists {
 			continue
 		}
+		if e.burstCosts != nil || len(e.responseStarts) >= 2*shortExplorationSamples {
+			e.burstCosts = e.compareBursts(now)
+			v.entries[k] = e
+		}
 		if !trialShadow && (e.recentWork.until != 0 || len(e.responseStarts) >= 2*shortExplorationSamples) {
 			e.recentWork = e.deliveryRun(q, now)
 			v.entries[k] = e
@@ -196,6 +200,10 @@ func (r *trialRange) include(first, whole uint32) {
 }
 
 func (v *runtimeEnhancementTargetLearningView) bounds(key trialPath, target string, now int64, chain RuntimeEnhancementTargetNativeChainMetadata) (result trialRange) {
+	return v.deliveryProfile(key, target, now, chain).trialRange
+}
+
+func (v *runtimeEnhancementTargetLearningView) deliveryProfile(key trialPath, target string, now int64, chain RuntimeEnhancementTargetNativeChainMetadata) (result deliveryProfile) {
 	if v == nil || v.baseline == nil {
 		return
 	}
@@ -219,7 +227,7 @@ func (v *runtimeEnhancementTargetLearningView) bounds(key trialPath, target stri
 			if r.AttemptID == s.attempt && r.CandidateIdentity == key.path.Identity && r.interactionEnd == s.end &&
 				r.ValidUntilUnixMS > now && r.StartedAtUnixMS >= e.responseCut(r.CandidateIdentity) &&
 				sameScopedSelectionChainMetadata(r.chain.metadata, chain) {
-				result.include(s.first, s.whole)
+				result.includeDelivery(s, now)
 				break
 			}
 		}

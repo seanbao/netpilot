@@ -2,12 +2,15 @@ package app.netpilot.android
 
 import android.content.Context
 import android.content.SharedPreferences
+import app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics
 import app.netpilot.contract.v1.HostDiagnosticsSnapshot
+import io.nekohasekai.mihomo.Mihomo
 import java.util.concurrent.Executors
 
 /** Activity-scoped owner for input, watchdog, Flutter heartbeat, and runtime diagnostics. */
 internal class AndroidActivityDiagnostics private constructor(
     private val startWatchdogs: () -> Unit,
+    private val updateWatchdogVisibility: (Boolean) -> Unit = {},
     private val stopOwners: () -> Unit,
     private val recordMotionAction: (Int) -> Unit,
     internal val uiTelemetrySink: UiTelemetrySink,
@@ -30,6 +33,8 @@ internal class AndroidActivityDiagnostics private constructor(
             startWatchdogs()
         }
     }
+
+    fun setVisible(value: Boolean) = updateWatchdogVisibility(value)
 
     fun stop() {
         val shouldStop = synchronized(lifecycleLock) {
@@ -84,6 +89,7 @@ internal class AndroidActivityDiagnostics private constructor(
             )
             return AndroidActivityDiagnostics(
                 startWatchdogs = watchdogCoordinator::start,
+                updateWatchdogVisibility = watchdogCoordinator::setVisible,
                 stopOwners = {
                     watchdogCoordinator.stop()
                     telemetryLane.close()
@@ -118,6 +124,11 @@ internal class AndroidActivityDiagnostics private constructor(
                             },
                             vpnDataPlane = captureNullable("android_vpn_data_plane", failures) {
                                 AndroidVpnDataPlaneDiagnosticsCollector.snapshot()
+                            },
+                            vpnContinuity = captureNullable("android_vpn_continuity", failures) {
+                                Mihomo.tunnelContinuity()?.takeIf { it.isNotEmpty() }?.let {
+                                    AndroidVpnContinuityDiagnostics.parseFrom(it)
+                                }
                             },
                             collectionFailures = failures.toList(),
                             observedUnixMs = System.currentTimeMillis(),

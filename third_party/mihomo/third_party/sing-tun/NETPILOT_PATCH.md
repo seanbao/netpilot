@@ -51,3 +51,40 @@ NetPilot changes recorded through 2026-12-07:
 - The `TestNetpilotTCPNat` and `TestNetpilotSystemAccept` tests cover both IP
   families, checksums and payloads, first-packet contention, wrap and exhaustion,
   concurrent expiry, listener handoff, and cleanup. They run on the host.
+
+## System UDP reply ownership, 2026-12-23
+
+The IPv4 and IPv6 system writers now return owned input payloads to the
+buffer pool on both successful and failed writes. Each outgoing frame still
+uses a separate buffer. The DNS relay hands the writer a pooled payload.
+Borrowed payloads keep their original owner. `TestNetpilotSystemUDPReplyOwnership`
+covers both families, concurrent replies, reuse of the TUN read buffer and
+error cleanup.
+
+## Reader lifetime and no-progress reads, 2026-12-23
+
+The system and mixed stacks own a cancellable child context for each stack.
+Closing a stack retires its NAT cleanup and wakes any pending read backoff.
+Closing the TUN device still interrupts a blocked read. A closed descriptor
+ends the reader. Other errors and empty reads back off from 1 to 256 ms,
+resetting immediately on progress. Only the first error in a run is logged.
+Linux also interprets a detached TUN as closed with and without vnet headers.
+
+The Linux tests in `stack_read_netpilot_test.go` exercise a real invalid
+read descriptor, persistent and temporary failures, cancellation with and
+without batching, and the idle blocking path.
+
+## Reader and TCP accept recovery, 2026-12-24
+
+Linux now preserves EBADFD, which describes a device in a bad state. The
+system and mixed stacks retry with the existing capped backoff while the
+stack still owns the descriptor. EBADF and genuine close still end the
+reader. Transient accept errors, including descriptor pressure, now use
+the same backoff independently for each address family.
+
+The listener can read a per-stack health snapshot. It reports unexpected
+loop exits, ongoing failures and successful read batch counts. Failures
+reset on progress and expire during quiet periods. Normal cancellation
+suppresses reports of unexpected exits. The fast read path needs one
+atomic increment per successful batch and no clock read. The independent
+gVisor FD endpoint does not expose these counters.

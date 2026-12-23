@@ -135,6 +135,10 @@ public enum RuntimeSelectionDetail
    * <code>RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT = 28;</code>
    */
   RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT(28),
+  /**
+   * <code>RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE = 29;</code>
+   */
+  RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE(29),
   UNRECOGNIZED(-1),
   ;
 
@@ -259,6 +263,10 @@ public enum RuntimeSelectionDetail
    * <code>RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT = 28;</code>
    */
   public static final int RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT_VALUE = 28;
+  /**
+   * <code>RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE = 29;</code>
+   */
+  public static final int RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE_VALUE = 29;
 
 
   @java.lang.Override
@@ -311,6 +319,7 @@ public enum RuntimeSelectionDetail
       case 26: return RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED;
       case 27: return RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED;
       case 28: return RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT;
+      case 29: return RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE;
       default: return null;
     }
   }

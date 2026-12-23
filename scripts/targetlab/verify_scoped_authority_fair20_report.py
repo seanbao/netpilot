@@ -27,7 +27,9 @@ V2_SHA = "b72eb174da6c57d54e03931fdddcbbd9289cc230038b854a6c1899d6d351aa30"
 # Each reader binds one exact descriptor AND envelope fingerprint. Selecting a
 # historical reader is explicit; the current reader never auto-detects an old
 # schema or upgrades old reports. Original report/verifier identities stay intact.
-SCHEMA_SHA = "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
+SCHEMA_SHA = "cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25"
+HISTORICAL_PRE_VPN_CONTINUITY_SCHEMA_SHA = "224c0ef5a8b8f271c2c866a50e0a3ac3bcc96df60e4b1c8ecae42a833cdef9be"
+HISTORICAL_PRE_TCP_CONNECT_SCHEMA_SHA = "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1"
 HISTORICAL_PRE_PACING_SCHEMA_SHA = "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7"
 HISTORICAL_PRE_CONTEXT_SCHEMA_SHA = "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45"
 HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA = "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7"
@@ -333,6 +335,20 @@ class Protocol:
                 item = base64.b64encode(item).decode()
             result[key] = item
         return result
+
+
+class HistoricalPreVPNContinuityProtocol(Protocol):
+    """8377 descriptor before Android VPN continuity diagnostics."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_VPN_CONTINUITY_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_vpn_continuity_schema_descriptor_hash"
+
+
+class HistoricalPreTCPConnectProtocol(Protocol):
+    """8376 descriptor, before the plain TCP connect race detail."""
+
+    SCHEMA_SHA = HISTORICAL_PRE_TCP_CONNECT_SCHEMA_SHA
+    DESCRIPTOR_HASH_ERROR = "historical_pre_tcp_connect_schema_descriptor_hash"
 
 
 class HistoricalPrePacingProtocol(Protocol):

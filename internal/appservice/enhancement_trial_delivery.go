@@ -6,11 +6,11 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
-// One paid observation may bridge the gap before ordinary timing medians
-// exist. This is same-target, live evidence only. No sibling or global
-// baseline can create, renew or corroborate a preference. A newer slow,
-// mixed-phase or overlapping counterexample withdraws it.
+// A paid observation can bridge the gap before ordinary medians exist.
+// Each pair belongs to one target only. A quorum-only pair cannot pick
+// the next path by itself, renew a preference or become durable history.
 type firstDelivery struct {
+	quorumOnly               bool
 	winner, against, attempt string
 	upper, lower             uint32
 	started, until           int64
@@ -127,11 +127,17 @@ func (e *runtimeEnhancementTargetLearningEntry) firstDelivery(k runtimeEnhanceme
 		key := trialPath{trialScopeFor(k, q), e.candidates[a]}
 		return same || prior.concurrentOriginals(key, k.Target.Value, now, d.firstChain, baseStart, baseEnd) >= 2
 	}) {
-		return nil
+		// A slower but still useful trial must pass a separate live
+		// corroboration check at both ranking and adoption. A sibling
+		// prediction retains its own much stronger separation test.
+		if !currentMappedName(q) || !d.supportsSibling(true) && !(networkOpening(q) && d.materialLead()) {
+			return nil
+		}
+		d.quorumOnly = true
 	}
 	// A different result during admission must invalidate the old ticket.
 	// Identical or stronger confirmations need not invalidate its peers.
-	if old := e.recentDelivery; same && old.lower <= d.lower && old.upper >= d.upper && old.until <= d.until {
+	if old := e.recentDelivery; same && old.quorumOnly == d.quorumOnly && old.lower <= d.lower && old.upper >= d.upper && old.until <= d.until {
 		return old
 	}
 	return &d
@@ -157,6 +163,19 @@ func (t *runtimeScopedSelectionTicket) rankFirstDelivery(ctx context.Context, ra
 	if i < 0 || !t.lease.private.binding.allowsShortCandidate(q, e.candidates[i]) {
 		return none, false
 	}
+	var agreement networkAgreement
+	if d.quorumOnly {
+		original := e.candidateIndex(d.against)
+		if original < 0 {
+			return none, false
+		}
+		var ok bool
+		agreement, ok = t.networkAgreement(p.cache.view.Load(), e.candidates[original], d, input.NowUnixMS, through)
+		if !ok {
+			return none, false
+		}
+		input.ValidUntilUnixMS = min(input.ValidUntilUnixMS, agreement.until)
+	}
 	input.PreviousRoutePlan = nil
 	input.InteractionWinner, input.InteractionAgainst = d.winner, d.against
 	input.ValidUntilUnixMS = min(input.ValidUntilUnixMS, d.until)
@@ -164,6 +183,9 @@ func (t *runtimeScopedSelectionTicket) rankFirstDelivery(ctx context.Context, ra
 	if err != nil || r.Plan.ReasonCode != routing.RoutePlanReasonInteractionHistory || len(r.OrderedCandidateIdentities) < 2 ||
 		r.OrderedCandidateIdentities[0] != d.winner || r.Plan.ValidUntilUnixMS <= through {
 		return none, false
+	}
+	if d.quorumOnly {
+		t.confirmation = &agreement
 	}
 	t.recentDelivery = d
 	return r, true

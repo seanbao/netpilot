@@ -12,6 +12,70 @@ import org.junit.Test
 
 class AndroidPhysicalNetworkSourceTest {
     @Test
+    fun reobservingAStuckHandleRequiresFreshMetadataAndExplicitUnblock() {
+        val source = reducer()
+        makeReady(source, "old", 101)
+        val blocked = checkNotNull(source.onBlockedStatusChanged(101, true))
+        assertNull(source.onAvailable("old", 101))
+        assertNull(source.onCapabilitiesChanged(101, usable()))
+        assertNull(source.onLinkPropertiesChanged(101, link(listOf("192.0.2.53"))))
+        assertSame(blocked, source.snapshot())
+
+        val waiting = checkNotNull(source.beginReobservation(requireUnblocked = true))
+        assertTrue(waiting.revision > blocked.revision)
+        assertNull(source.onBlockedStatusChanged(101, false)) // no fresh onAvailable
+        source.onAvailable("fresh", 101)
+        source.onCapabilitiesChanged(101, usable())
+        source.onLinkPropertiesChanged(101, link(listOf("192.0.2.54")))
+        assertInvalidated(source.snapshot(), AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK)
+        assertInvalidated(source.onBlockedStatusChanged(101, true), AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+        assertNull(source.onAvailable("repeated", 101))
+        assertTrue(source.snapshot() is AndroidPhysicalNetworkInvalidated)
+        val fresh = source.onBlockedStatusChanged(101, false) as AndroidPhysicalNetworkReady
+        assertEquals("fresh", fresh.network)
+        assertTrue(fresh.revision > waiting.revision)
+        assertEquals(listOf("192.0.2.54"), fresh.dnsServers)
+        source.stop()
+        assertNull(source.beginReobservation(requireUnblocked = true))
+    }
+
+    @Test
+    fun reobservationOnOlderReleasesStillRequiresBothPropertiesButNoUnsupportedCallback() {
+        val source = reducer(AndroidPhysicalNetworkEvidence.ACTIVE_REQUEST_CALLBACK)
+        val before = makeReady(source, "old", 101)
+        source.beginReobservation(requireUnblocked = false)
+        source.onAvailable("fresh", 101)
+        val partial = source.onLinkPropertiesChanged(101, link(listOf("192.0.2.54")))
+        assertInvalidated(partial, AndroidPhysicalNetworkInvalidationReason.AWAITING_CAPABILITIES)
+        val ready = source.onCapabilitiesChanged(101, usable()) as AndroidPhysicalNetworkReady
+        assertTrue(ready.revision > before.revision)
+        assertEquals("fresh", ready.network)
+    }
+
+    @Test
+    fun failedRegistrationRetainsTheOriginalAndRetiredCallbacksNeverRegainOwnership() {
+        val first = Any()
+        val rejected = Any()
+        val current = Any()
+        val released = mutableListOf<Any>()
+        var cleanupBlocked = true
+        val callbacks = AndroidPhysicalCallbackLease(first) {
+            if (it === first && cleanupBlocked) error("binder failed")
+            released += it
+        }
+        assertFalse(callbacks.replace(rejected) { error("cannot register") })
+        assertSame(first, callbacks.current)
+        assertEquals(listOf(rejected), released)
+        assertTrue(callbacks.replace(current) { assertSame(first, callbacks.current) })
+        assertSame(current, callbacks.current)
+        assertFalse(callbacks.replace(Any()) { throw AssertionError("must not leak another callback") })
+        assertSame(current, callbacks.current)
+        cleanupBlocked = false
+        callbacks.close()
+        assertEquals(listOf(rejected, current, first), released)
+    }
+
+    @Test
     fun reducerPublishesActualRenumberingAndCoalescesIpv6PrivacyRotation() {
         val source = reducer()
         source.onAvailable("wifi", 101)

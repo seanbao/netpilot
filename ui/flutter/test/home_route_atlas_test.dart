@@ -332,6 +332,51 @@ void main() {
       });
     }
   }
+  testWidgets('TCP setup evidence opens for one line across fold rotation',
+      (t) async {
+    disableMotion(t);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(854, 604);
+    addTearDown(t.view.reset);
+    final review = RuntimeRouteReview.read(
+      network: 'tcp',
+      basis: 'ranked',
+      count: 5,
+      directCandidate: true,
+      directRaced: false,
+      serverHelloUs: 0,
+      selectionDetail: 'tcp_connect_race',
+      tlsRaceSkip: 'non_tls',
+      priorDeliveryGapMs: 500,
+    );
+    await show(t,
+        snapshot: observed(review: review, createdAt: 992),
+        language: AppLanguage.zh,
+        check: (_) {},
+        adjust: (_) {});
+    await press(t, find.byKey(const ValueKey(('circuit-target', 0))));
+    final note = find.byKey(const Key('route-selection-evidence'));
+    expect(find.descendant(of: note, matching: find.textContaining('并行建连')),
+        findsOneWidget);
+    expect(find.textContaining('500 ms'), findsNothing);
+    await press(t, note);
+    final toggle = find.byKey(const Key('route-evidence-toggle'));
+    await press(t, toggle);
+    expect(find.textContaining('请求只交给先就绪的线路'), findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.textContaining('5 条候选')),
+        findsOneWidget);
+    expect(find.textContaining('先于直连响应'), findsNothing);
+    t.view.physicalSize = const Size(604, 854);
+    await t.pumpAndSettle();
+    expect(toggle, findsOneWidget);
+    if (find.byKey(const Key('route-evidence-limit')).evaluate().isEmpty) {
+      await press(t, toggle);
+    }
+    expect(find.textContaining('请求只交给先就绪的线路'), findsOneWidget);
+    await press(t, toggle);
+    expect(find.byKey(const Key('route-evidence-limit')), findsNothing);
+    expect(t.takeException(), isNull);
+  });
   const proxyNote = Key('route-kept-proxy');
   for (final (size, language) in [
     (const Size(852, 602), AppLanguage.zh),

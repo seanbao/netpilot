@@ -74,7 +74,7 @@ func (x *scopedShortExchange) observeServerHello(wire []byte, readStarted, at ti
 		if len(wire) == 0 {
 			return
 		}
-	} else if wire = x.initialServerHello(wire); wire == nil {
+	} else if wire = initialServerHello(&x.helloPrefix, wire); wire == nil {
 		return
 	}
 	retry, valid := singleRecordServerHello(x.offer, wire)
@@ -107,10 +107,10 @@ func (x *scopedShortExchange) observeServerHello(wire []byte, readStarted, at ti
 // A client can read one TLS record in several calls. Retain at most a
 // single incomplete ServerHello, never a slice of the caller's read buffer.
 // A malformed header goes straight to the existing rejection path.
-func (x *scopedShortExchange) initialServerHello(wire []byte) []byte {
+func initialServerHello(helloPrefix *[]byte, wire []byte) []byte {
 	const limit = 5 + 16384
-	prefix := x.helloPrefix
-	x.helloPrefix = nil
+	prefix := *helloPrefix
+	*helloPrefix = nil
 	if len(prefix) != 0 {
 		if len(wire) > limit-len(prefix) {
 			wire = wire[:limit-len(prefix)]
@@ -135,7 +135,7 @@ func (x *scopedShortExchange) initialServerHello(wire []byte) []byte {
 	if len(prefix) == 0 {
 		wire = bytes.Clone(wire)
 	}
-	x.helloPrefix = wire
+	*helloPrefix = wire
 	return nil
 }
 

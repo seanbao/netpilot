@@ -228,6 +228,31 @@ func ResolveIPv6(ctx context.Context, host string) (netip.Addr, error) {
 	return ResolveIPv6WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
+// FamilyResolver can deliver each policy-filtered family independently.
+// The callback runs synchronously within LookupIPForDial, at most once per
+// family. Only the intended dial subscribes, never a nested DNS request.
+type FamilyResolver interface {
+	Resolver
+	LookupIPForDial(context.Context, string, func([]netip.Addr)) error
+}
+
+// Resolve the choice on the caller before any workers start. A late worker
+// must not keep re-reading process-wide hosts or IP policy after handoff.
+// Overrides, bootstrap and system resolution stay on their original paths.
+func ConcurrentDialResolver(ctx context.Context, host string, r Resolver) FamilyResolver {
+	f, ok := r.(FamilyResolver)
+	if !ok || ctx.Err() != nil || BootstrapFromContext(ctx) != nil || DisableIPv6 || !r.Invalid() {
+		return nil
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return nil
+	}
+	if _, found := DefaultHosts.Search(host, false); found {
+		return nil
+	}
+	return f
+}
+
 // LookupIPWithResolver same as LookupIP, but with a resolver
 func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
 	if b := BootstrapFromContext(ctx); b != nil {

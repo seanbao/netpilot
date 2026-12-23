@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics
 import app.netpilot.contract.v1.TunnelLifecycleState
 import app.netpilot.contract.v1.UiLifecycleState
 import app.netpilot.contract.v1.UiPointerEventKind
@@ -205,4 +206,5 @@ internal data class AndroidActivityDiagnosticsObservation(
     val vpnDataPlane: AndroidVpnDataPlaneDiagnosticsSnapshot?,
     val collectionFailures: List<AndroidDiagnosticsCollectionFailure>,
     val observedUnixMs: Long,
+    val vpnContinuity: AndroidVpnContinuityDiagnostics? = null,
 )

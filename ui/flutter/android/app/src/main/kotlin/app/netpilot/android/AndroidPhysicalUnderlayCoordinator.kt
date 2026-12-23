@@ -50,6 +50,8 @@ internal interface AndroidPhysicalNetworkRegistrationPort {
     fun register()
 
     fun unregister()
+
+    fun reobserveOnWake(admit: () -> Boolean, complete: (Boolean) -> Unit): Boolean = false
 }
 
 internal fun interface AndroidPhysicalNetworkRegistrationFactory<NetworkValue : Any> {
@@ -100,6 +102,9 @@ internal class AndroidFrameworkPhysicalNetworkRegistrationFactory(
             override fun unregister() {
                 registration.unregister()
             }
+
+            override fun reobserveOnWake(admit: () -> Boolean, complete: (Boolean) -> Unit) =
+                registration.reobserveOnWake(admit, complete)
         }
     }
 }
@@ -318,8 +323,20 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     private var terminalFailureCause: Throwable? = null
     private var registrationCleanupFailure: Throwable? = null
 
-    /** Guarded by [registrationLifecycleLock], never by [stateLock]. */
-    private var registration: AndroidPhysicalNetworkRegistrationPort? = null
+    // Only a settled, unbound transaction may request a new observation. The power
+    // receiver never joins the transaction lane or waits for callback teardown.
+    // A wake can land between two retries of a revoked binding. Remember one hint
+    // only for that exact source, never the candidate or a right to use its route.
+    private class WakeRetry(val key: AndroidUnderlayKey, var requested: Boolean = false)
+    private var wakeRetry: WakeRetry? = null
+    private var wakeRetired = false
+    private var unboundRevision: Long? = null
+    private var wakeQueued = false
+    private var lastReobservationElapsedMs: Long? = null
+    private var wakeAwaitingCommit = false
+
+    /** Lifecycle writes use [registrationLifecycleLock]. The wake path only posts a hint. */
+    @Volatile private var registration: AndroidPhysicalNetworkRegistrationPort? = null
 
     /**
      * Starts exactly one registration attempt.
@@ -686,7 +703,59 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         stopAndAwaitLocked()
     }
 
+    fun requestWakeRecovery() = requestWakeRecovery(null)
+
+    private fun requestWakeRecovery(exhausted: AndroidUnderlayKey?) {
+        val source = registration ?: return
+        val recovery = selfHeal ?: return
+        val revision = stateLock.withLock {
+            if (phase != AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED ||
+                !registrationActive || registrationClosed || wakeQueued || wakeRetired ||
+                lastReobservationElapsedMs?.let { recovery.elapsedRealtimeMs() - it < WAKE_COALESCE_MS } == true
+            ) return
+            if (exhausted == null) {
+                wakeRetry?.let {
+                    it.requested = true
+                    return
+                }
+            } else if (latestCandidate?.key != exhausted) return
+            val revision = unboundRevision ?: return
+            wakeQueued = true
+            revision
+        }
+        fun complete(replaced: Boolean) {
+            val active = stateLock.withLock {
+                wakeQueued = false
+                if (phase != AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED) return@withLock false
+                if (replaced) {
+                    lastReobservationElapsedMs = recovery.elapsedRealtimeMs()
+                    wakeAwaitingCommit = true
+                }
+                replaced || unboundRevision == revision
+            }
+            if (active) recovery.reportRouteEvent(
+                if (replaced) "underlay_wake_route result=retrying" else "underlay_wake_route result=rejected",
+            )
+        }
+        val posted = runCatching {
+            source.reobserveOnWake(
+                admit = {
+                    stateLock.withLock {
+                        phase == AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED &&
+                            unboundRevision == revision && registrationActive && !registrationClosed
+                    } && recovery.canReobserve()
+                },
+                complete = ::complete,
+            )
+        }.getOrDefault(false)
+        if (!posted) complete(false)
+    }
+
     fun retireSelfHeal() {
+        stateLock.withLock {
+            wakeRetired = true
+            wakeRetry = null
+        }
         selfHeal?.retire()
     }
 
@@ -984,6 +1053,13 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         callbackFailure?.let { throw it }
     }
 
+    private fun AndroidPhysicalNetworkReady<NetworkValue>.underlayKey() = AndroidUnderlayKey(
+        physicalEpoch = physicalEpoch,
+        monitorGeneration = ownerGeneration,
+        networkRevision = revision,
+        networkHandle = networkHandle,
+    )
+
     private fun acceptSourceUpdateOnLane(
         source: AndroidPhysicalUnderlaySourceUpdate<NetworkValue>,
     ) {
@@ -1004,6 +1080,15 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 false
             } else {
                 lastSourceRevision = update.revision
+                // A wake can arrive inside the very first binding/DNS call,
+                // before observe() publishes a retry. Keep one hint for this
+                // exact revision. Only an unbound, exhausted result can use it.
+                wakeRetry = if (!wakeRetired && phase == AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED &&
+                    update is AndroidPhysicalNetworkReady<NetworkValue>
+                ) {
+                    WakeRetry(update.underlayKey())
+                } else null
+                unboundRevision = null
                 acceptedSourceUpdateCount = nextCounter(
                     acceptedSourceUpdateCount,
                     "accepted physical source update count",
@@ -1017,12 +1102,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             is AndroidPhysicalNetworkReady<NetworkValue> -> {
                 latestRoutingSource = source
                 val candidate = AndroidUnderlayCandidate(
-                    key = AndroidUnderlayKey(
-                        physicalEpoch = physicalEpoch,
-                        monitorGeneration = update.ownerGeneration,
-                        networkRevision = update.revision,
-                        networkHandle = update.networkHandle,
-                    ),
+                    key = update.underlayKey(),
                     network = update.network,
                     dnsServers = update.dnsServers,
                     transport = update.transport,
@@ -1095,7 +1175,13 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             update.previousNetworkHandle
                 ?: update.candidateNetworkHandle
                 ?: routeLeaseGate.currentLease(activeOwner)?.key?.networkHandle
-                ?: return
+        if (unavailableHandle == null) {
+            finishTransactionUpdateOnLane(activeTransaction, "source-empty-cleanup")
+            return
+        }
+        if (routeLeaseGate.currentLease(activeOwner)?.key?.networkHandle == unavailableHandle) {
+            selfHeal?.reportRouteEvent("underlay_invalidated reason=${update.reason.name}")
+        }
         selfHeal?.onRouteInvalidated(unavailableHandle, update.reason)
         if (update.reason == AndroidPhysicalNetworkInvalidationReason.LOST) {
             activeTransaction.lost(unavailableHandle)
@@ -1195,9 +1281,55 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         activeTransaction: AndroidUnderlayTransaction<Owner, NetworkValue>,
         stage: String,
     ) {
-        val cleanup = activeTransaction.snapshot().phase as? AndroidUnderlayPhase.CleanupPending
+        val evidence = activeTransaction.snapshot()
+        val cleanup = evidence.phase as? AndroidUnderlayPhase.CleanupPending
         if (cleanup == null) {
-            stateLock.withLock { stateChanged.signalAll() }
+            val unbound = evidence.stable && evidence.phase is AndroidUnderlayPhase.Degraded &&
+                evidence.committedNetworkRevision == null
+            val terminal = unbound && evidence.retry == null &&
+                when (evidence.lastFailure?.kind) {
+                    AndroidUnderlayFailureKind.NETWORK_LOST,
+                    AndroidUnderlayFailureKind.NETWORK_INVALID,
+                    AndroidUnderlayFailureKind.RETRY_EXHAUSTED -> true
+                    else -> false
+                }
+            var deferred: AndroidUnderlayKey? = null
+            val event = stateLock.withLock {
+                stateChanged.signalAll()
+                val previous = wakeRetry
+                val pending = evidence.retry?.key
+                wakeRetry = if (unbound && !wakeRetired && pending != null &&
+                    pending == latestCandidate?.key && pending.networkRevision == lastSourceRevision
+                ) {
+                    previous?.takeIf { it.key == pending } ?: WakeRetry(pending)
+                } else null
+                if (terminal && previous?.requested == true &&
+                    evidence.lastFailure?.kind == AndroidUnderlayFailureKind.RETRY_EXHAUSTED &&
+                    previous.key == latestCandidate?.key && previous.key.networkRevision == lastSourceRevision
+                ) deferred = previous.key
+                val wasUnbound = unboundRevision != null
+                unboundRevision = if (terminal) lastSourceRevision else null
+                when {
+                    evidence.ready && wakeAwaitingCommit -> {
+                        wakeAwaitingCommit = false
+                        "underlay_wake_route result=restored"
+                    }
+                    !wasUnbound && terminal && latestCandidate != null &&
+                        evidence.lastFailure?.kind == AndroidUnderlayFailureKind.RETRY_EXHAUSTED -> {
+                        val failedStage = when (evidence.lastFailure.detail) {
+                            AndroidUnderlayFailureKind.DNS_PUBLICATION_FAILED.name -> "DNS_PUBLICATION_FAILED"
+                            AndroidUnderlayFailureKind.UNDERLAY_APPLY_FAILED.name -> "UNDERLAY_APPLY_FAILED"
+                            else -> "OTHER"
+                        }
+                        "underlay_unbound reason=RETRY_EXHAUSTED stage=$failedStage"
+                    }
+                    else -> null
+                }
+            }
+            event?.let { selfHeal?.reportRouteEvent(it) }
+            deferred?.let { key ->
+                if (runCatching { selfHeal?.canReobserve() }.getOrNull() == true) requestWakeRecovery(key)
+            }
             return
         }
         retireSelfHeal()
@@ -1307,5 +1439,6 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         const val DEFAULT_MAX_BOOTSTRAP_WAIT_MS = 40_000L
         const val MAX_BOOTSTRAP_WAIT_MS = 60_000L
         const val ATTACHED_ROUTE_RECHECK_MS = 100L
+        private const val WAKE_COALESCE_MS = 2_000L
     }
 }

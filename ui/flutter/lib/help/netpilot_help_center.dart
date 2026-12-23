@@ -127,7 +127,8 @@ class _HelpCenterState extends State<NetPilotHelpCenterSheet> {
               definition: t.helpRoutingPriority),
           if (defaultTargetPlatform == TargetPlatform.android && !t.isDesktop)
             _HelpDefinition(
-                term: label('握手竞速与后台比较', 'Racing and background checks'),
+                term: label(
+                    '并发尝试与后台比较', 'Parallel attempts and background checks'),
                 definition: t.helpRoutingComparisons),
           _HelpDefinition(
               term: label('生效时间', 'When changes apply'),

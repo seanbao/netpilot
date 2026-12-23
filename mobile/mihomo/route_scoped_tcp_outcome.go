@@ -172,6 +172,15 @@ func (o *ScopedEnhancementTCPOutcome) ResponseStartTiming() (appservice.RuntimeE
 		Elapsed: elapsed, InitialDataElapsed: o.native.InitialDataWaiting(), PayloadElapsed: o.native.PayloadWaiting(), ShortExchangeElapsed: exchange, StartedAtUnixMS: started, FinishedAtUnixMS: finished}, valid
 }
 
+// TargetTCPSmallBurst is deliberately separate from ShortExchangeElapsed.
+// A short-lived encrypted burst cannot attest how many streams were in use.
+func (o *ScopedEnhancementTCPOutcome) TargetTCPSmallBurst() (time.Duration, uint32, bool) {
+	if o == nil || o.native == nil || o.facts.Kind != "transport_closed" || o.facts.Flow == nil || !o.Current() {
+		return 0, 0, false
+	}
+	return o.native.SmallBurstWaiting()
+}
+
 // The deadline belongs to the actual native Close, never to dequeue/retry or
 // capture renewal. This scalar does not attest source, health or permission.
 func (o *ScopedEnhancementTCPOutcome) TerminalObservationRetryUntilUnixMS() int64 {
@@ -808,7 +817,7 @@ func scopedEnhancementSelectionFacts(f tunnel.RouteScopedTCPSelectionFacts) *app
 		return nil
 	}
 	selected := f.RankSelectedCandidateIdentity
-	if f.ActualAttemptLane == "tls_hello_race" {
+	if f.ActualAttemptLane == "tls_hello_race" || f.ActualAttemptLane == "tcp_connect_race" {
 		selected = f.SelectedCandidateIdentity
 	}
 	return &appservice.RuntimeEnhancementTargetSelectionFacts{RankBasis: f.RankBasis, ActualAttemptLane: f.ActualAttemptLane,

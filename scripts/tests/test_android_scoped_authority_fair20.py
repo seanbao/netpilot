@@ -45,6 +45,10 @@ class AndroidFair20Controls(unittest.TestCase):
         fixture_dir = ROOT/"scripts/targetlab/descriptor_snapshots"
         versions = [
             (V.Protocol, current, "current_schema_descriptor_hash", V.SCHEMA_SHA),
+            (V.HistoricalPreVPNContinuityProtocol, (fixture_dir / "pre-vpn-continuity-224c.schema.pb").read_bytes(),
+             "historical_pre_vpn_continuity_schema_descriptor_hash", V.HISTORICAL_PRE_VPN_CONTINUITY_SCHEMA_SHA),
+            (V.HistoricalPreTCPConnectProtocol, (fixture_dir / "pre-tcp-connect-ca80.schema.pb").read_bytes(),
+             "historical_pre_tcp_connect_schema_descriptor_hash", V.HISTORICAL_PRE_TCP_CONNECT_SCHEMA_SHA),
             (V.HistoricalPrePacingProtocol, (fixture_dir / "pre-trial-pacing-5d3f.schema.pb").read_bytes(),
              "historical_pre_pacing_schema_descriptor_hash", V.HISTORICAL_PRE_PACING_SCHEMA_SHA),
             (V.HistoricalPreContextProtocol, (fixture_dir / "pre-selection-context-0f26.schema.pb").read_bytes(),
@@ -88,7 +92,9 @@ class AndroidFair20Controls(unittest.TestCase):
             (V.HistoricalSixCountProtocol, (fixture_dir/"six-count-d52e.schema.pb").read_bytes(),
              "historical_six_count_schema_descriptor_hash", V.HISTORICAL_SIX_COUNT_SCHEMA_SHA),
         ]
-        self.assertEqual(V.SCHEMA_SHA, "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1")
+        self.assertEqual(V.SCHEMA_SHA, "cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25")
+        self.assertEqual(V.HISTORICAL_PRE_VPN_CONTINUITY_SCHEMA_SHA, "224c0ef5a8b8f271c2c866a50e0a3ac3bcc96df60e4b1c8ecae42a833cdef9be")
+        self.assertEqual(V.HISTORICAL_PRE_TCP_CONNECT_SCHEMA_SHA, "ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1")
         self.assertEqual(V.HISTORICAL_PRE_PACING_SCHEMA_SHA, "5d3f363dfdf744c01b3962a74df0828b4c7b0172d6d8f000d317ae9519fee4a7")
         self.assertEqual(V.HISTORICAL_PRE_CONTEXT_SCHEMA_SHA, "0f26843f68615b07afa2d3b83d1ced0d4b9ec34f73859b754b133eb94ea87b45")
         self.assertEqual(V.HISTORICAL_PRE_STARTUP_CHECK_SCHEMA_SHA, "08f7cb153cb1649d6e3458daf1facbd4d507a263f0afc1f176a07f16d1121df7")
@@ -120,6 +126,8 @@ class AndroidFair20Controls(unittest.TestCase):
     def test_original_version_wire_headers_cannot_borrow_another_descriptor(self):
         fixture_dir = ROOT/"scripts/targetlab/descriptor_snapshots"
         protocols = [self.protocol,
+                     V.HistoricalPreVPNContinuityProtocol((fixture_dir / "pre-vpn-continuity-224c.schema.pb").read_bytes()),
+                     V.HistoricalPreTCPConnectProtocol((fixture_dir / "pre-tcp-connect-ca80.schema.pb").read_bytes()),
                      V.HistoricalPreLiveSelectorsProtocol((fixture_dir/"pre-live-selectors-25f7.schema.pb").read_bytes()),
                      V.HistoricalPreTrustedLANSubscriptionProtocol((fixture_dir/"pre-trusted-lan-subscription-75b9.schema.pb").read_bytes()),
                      V.HistoricalPreSubscriptionCheckProtocol((fixture_dir/"pre-subscription-check-ed03.schema.pb").read_bytes()),

@@ -20,6 +20,7 @@ type StartupDispatchGate struct {
 	initWake sync.Once
 	wake     chan struct{}
 	handoff  atomic.Pointer[UnderlayHandoff]
+	dns      atomic.Pointer[dnsGeneration]
 	waiters  atomic.Int32
 }
 
@@ -46,6 +47,12 @@ func (g *StartupDispatchGate) Release() bool {
 	if g == nil {
 		return true
 	}
+	if g.dns.Load() == nil {
+		first := newDNSGeneration()
+		if !g.dns.CompareAndSwap(nil, first) {
+			first.cancel()
+		}
+	}
 	if !g.state.CompareAndSwap(dispatchPending, dispatchReleased) {
 		return false
 	}
@@ -63,6 +70,9 @@ func (g *StartupDispatchGate) Abort() {
 		close(g.signal())
 	}
 	g.handoff.Load().Finish(false)
+	if epoch := g.dns.Load(); epoch != nil {
+		epoch.cancel()
+	}
 }
 
 func (g *StartupDispatchGate) Wait(ctx context.Context) error {

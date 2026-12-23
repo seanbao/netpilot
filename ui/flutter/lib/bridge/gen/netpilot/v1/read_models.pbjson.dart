@@ -486,6 +486,7 @@ const RuntimeSelectionDetail$json = {
     {'1': 'RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED', '2': 26},
     {'1': 'RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED', '2': 27},
     {'1': 'RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT', '2': 28},
+    {'1': 'RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE', '2': 29},
   ],
 };
 
@@ -512,7 +513,8 @@ final $typed_data.Uint8List runtimeSelectionDetailDescriptor = $convert.base64De
     'TF9JTlRFUkFDVElWRRAYEiUKIVJVTlRJTUVfU0VMRUNUSU9OX0RFVEFJTF9TRUdNRU5UUxAZEi'
     'sKJ1JVTlRJTUVfU0VMRUNUSU9OX0RFVEFJTF9ISVNUT1JZX1BBVVNFRBAaEiwKKFJVTlRJTUVf'
     'U0VMRUNUSU9OX0RFVEFJTF9ISVNUT1JZX0VYUElSRUQQGxIsCihSVU5USU1FX1NFTEVDVElPTl'
-    '9ERVRBSUxfSElTVE9SWV9DT05URVhUEBw=');
+    '9ERVRBSUxfSElTVE9SWV9DT05URVhUEBwSLQopUlVOVElNRV9TRUxFQ1RJT05fREVUQUlMX1RD'
+    'UF9DT05ORUNUX1JBQ0UQHQ==');
 
 @$core.Deprecated('Use flowAttemptSourceDescriptor instead')
 const FlowAttemptSource$json = {
@@ -8695,6 +8697,119 @@ final $typed_data.Uint8List androidVpnDataPlaneDiagnosticsDescriptor = $convert.
     'ChxfcHJvdGVjdF93aXRob3V0X293bmVyX2NvdW50Qh8KHV9vd25pbmdfYXBwX3JvdXRlZF9pbn'
     'NpZGVfdnBuQhcKFV9leGFjdF9waHlzaWNhbF9yb3V0ZQ==');
 
+@$core.Deprecated('Use androidVpnContinuitySampleDescriptor instead')
+const AndroidVpnContinuitySample$json = {
+  '1': 'AndroidVpnContinuitySample',
+  '2': [
+    {'1': 'sampled_unix_ms', '3': 1, '4': 1, '5': 3, '10': 'sampledUnixMs'},
+    {'1': 'started_unix_ms', '3': 2, '4': 1, '5': 3, '10': 'startedUnixMs'},
+    {'1': 'reader_supported', '3': 3, '4': 1, '5': 8, '10': 'readerSupported'},
+    {'1': 'reader_exited', '3': 4, '4': 1, '5': 8, '10': 'readerExited'},
+    {'1': 'tcp_accept_exited', '3': 5, '4': 1, '5': 8, '10': 'tcpAcceptExited'},
+    {'1': 'read_failures', '3': 6, '4': 1, '5': 13, '10': 'readFailures'},
+    {
+      '1': 'tcp_accept_failures',
+      '3': 7,
+      '4': 1,
+      '5': 13,
+      '10': 'tcpAcceptFailures'
+    },
+    {'1': 'read_batches', '3': 8, '4': 1, '5': 4, '10': 'readBatches'},
+    {
+      '1': 'awaiting_underlay',
+      '3': 9,
+      '4': 1,
+      '5': 8,
+      '10': 'awaitingUnderlay'
+    },
+    {'1': 'awaiting_plan', '3': 10, '4': 1, '5': 8, '10': 'awaitingPlan'},
+    {'1': 'underlay_changes', '3': 11, '4': 1, '5': 3, '10': 'underlayChanges'},
+    {'1': 'handoff_expired', '3': 12, '4': 1, '5': 3, '10': 'handoffExpired'},
+    {'1': 'handoff_resumed', '3': 13, '4': 1, '5': 3, '10': 'handoffResumed'},
+    {'1': 'wake_refreshes', '3': 14, '4': 1, '5': 3, '10': 'wakeRefreshes'},
+    {'1': 'dns_udp_received', '3': 15, '4': 1, '5': 3, '10': 'dnsUdpReceived'},
+    {'1': 'dns_udp_written', '3': 16, '4': 1, '5': 3, '10': 'dnsUdpWritten'},
+    {
+      '1': 'dns_udp_deadlines',
+      '3': 17,
+      '4': 1,
+      '5': 3,
+      '10': 'dnsUdpDeadlines'
+    },
+    {
+      '1': 'dns_udp_write_errors',
+      '3': 18,
+      '4': 1,
+      '5': 3,
+      '10': 'dnsUdpWriteErrors'
+    },
+    {
+      '1': 'dns_udp_handoff_failed',
+      '3': 19,
+      '4': 1,
+      '5': 3,
+      '10': 'dnsUdpHandoffFailed'
+    },
+    {
+      '1': 'dns_udp_server_failure',
+      '3': 20,
+      '4': 1,
+      '5': 3,
+      '10': 'dnsUdpServerFailure'
+    },
+  ],
+};
+
+/// Descriptor for `AndroidVpnContinuitySample`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List androidVpnContinuitySampleDescriptor = $convert.base64Decode(
+    'ChpBbmRyb2lkVnBuQ29udGludWl0eVNhbXBsZRImCg9zYW1wbGVkX3VuaXhfbXMYASABKANSDX'
+    'NhbXBsZWRVbml4TXMSJgoPc3RhcnRlZF91bml4X21zGAIgASgDUg1zdGFydGVkVW5peE1zEikK'
+    'EHJlYWRlcl9zdXBwb3J0ZWQYAyABKAhSD3JlYWRlclN1cHBvcnRlZBIjCg1yZWFkZXJfZXhpdG'
+    'VkGAQgASgIUgxyZWFkZXJFeGl0ZWQSKgoRdGNwX2FjY2VwdF9leGl0ZWQYBSABKAhSD3RjcEFj'
+    'Y2VwdEV4aXRlZBIjCg1yZWFkX2ZhaWx1cmVzGAYgASgNUgxyZWFkRmFpbHVyZXMSLgoTdGNwX2'
+    'FjY2VwdF9mYWlsdXJlcxgHIAEoDVIRdGNwQWNjZXB0RmFpbHVyZXMSIQoMcmVhZF9iYXRjaGVz'
+    'GAggASgEUgtyZWFkQmF0Y2hlcxIrChFhd2FpdGluZ191bmRlcmxheRgJIAEoCFIQYXdhaXRpbm'
+    'dVbmRlcmxheRIjCg1hd2FpdGluZ19wbGFuGAogASgIUgxhd2FpdGluZ1BsYW4SKQoQdW5kZXJs'
+    'YXlfY2hhbmdlcxgLIAEoA1IPdW5kZXJsYXlDaGFuZ2VzEicKD2hhbmRvZmZfZXhwaXJlZBgMIA'
+    'EoA1IOaGFuZG9mZkV4cGlyZWQSJwoPaGFuZG9mZl9yZXN1bWVkGA0gASgDUg5oYW5kb2ZmUmVz'
+    'dW1lZBIlCg53YWtlX3JlZnJlc2hlcxgOIAEoA1INd2FrZVJlZnJlc2hlcxIoChBkbnNfdWRwX3'
+    'JlY2VpdmVkGA8gASgDUg5kbnNVZHBSZWNlaXZlZBImCg9kbnNfdWRwX3dyaXR0ZW4YECABKANS'
+    'DWRuc1VkcFdyaXR0ZW4SKgoRZG5zX3VkcF9kZWFkbGluZXMYESABKANSD2Ruc1VkcERlYWRsaW'
+    '5lcxIvChRkbnNfdWRwX3dyaXRlX2Vycm9ycxgSIAEoA1IRZG5zVWRwV3JpdGVFcnJvcnMSMwoW'
+    'ZG5zX3VkcF9oYW5kb2ZmX2ZhaWxlZBgTIAEoA1ITZG5zVWRwSGFuZG9mZkZhaWxlZBIzChZkbn'
+    'NfdWRwX3NlcnZlcl9mYWlsdXJlGBQgASgDUhNkbnNVZHBTZXJ2ZXJGYWlsdXJl');
+
+@$core.Deprecated('Use androidVpnContinuityDiagnosticsDescriptor instead')
+const AndroidVpnContinuityDiagnostics$json = {
+  '1': 'AndroidVpnContinuityDiagnostics',
+  '2': [
+    {
+      '1': 'current',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AndroidVpnContinuitySample',
+      '10': 'current'
+    },
+    {
+      '1': 'previous',
+      '3': 2,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AndroidVpnContinuitySample',
+      '10': 'previous'
+    },
+  ],
+};
+
+/// Descriptor for `AndroidVpnContinuityDiagnostics`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List androidVpnContinuityDiagnosticsDescriptor =
+    $convert.base64Decode(
+        'Ch9BbmRyb2lkVnBuQ29udGludWl0eURpYWdub3N0aWNzEkEKB2N1cnJlbnQYASABKAsyJy5uZX'
+        'RwaWxvdC52MS5BbmRyb2lkVnBuQ29udGludWl0eVNhbXBsZVIHY3VycmVudBJDCghwcmV2aW91'
+        'cxgCIAEoCzInLm5ldHBpbG90LnYxLkFuZHJvaWRWcG5Db250aW51aXR5U2FtcGxlUghwcmV2aW'
+        '91cw==');
+
 @$core.Deprecated('Use androidHostDiagnosticsDescriptor instead')
 const AndroidHostDiagnostics$json = {
   '1': 'AndroidHostDiagnostics',
@@ -8765,6 +8880,14 @@ const AndroidHostDiagnostics$json = {
       '6': '.netpilot.v1.AndroidVpnDataPlaneDiagnostics',
       '10': 'vpnDataPlane'
     },
+    {
+      '1': 'vpn_continuity',
+      '3': 9,
+      '4': 1,
+      '5': 11,
+      '6': '.netpilot.v1.AndroidVpnContinuityDiagnostics',
+      '10': 'vpnContinuity'
+    },
   ],
   '8': [
     {'1': '_battery_optimization'},
@@ -8784,8 +8907,9 @@ final $typed_data.Uint8List androidHostDiagnosticsDescriptor = $convert.base64De
     'cHV0RGlhZ25vc3RpY3NSE3ByZXZpb3VzTmF0aXZlSW5wdXQSYQoYcmVjZW50X2FwcGxpY2F0aW'
     '9uX2V4aXRzGAcgAygLMicubmV0cGlsb3QudjEuQW5kcm9pZEFwcGxpY2F0aW9uRXhpdEluZm9S'
     'FnJlY2VudEFwcGxpY2F0aW9uRXhpdHMSUQoOdnBuX2RhdGFfcGxhbmUYCCABKAsyKy5uZXRwaW'
-    'xvdC52MS5BbmRyb2lkVnBuRGF0YVBsYW5lRGlhZ25vc3RpY3NSDHZwbkRhdGFQbGFuZUIXChVf'
-    'YmF0dGVyeV9vcHRpbWl6YXRpb24=');
+    'xvdC52MS5BbmRyb2lkVnBuRGF0YVBsYW5lRGlhZ25vc3RpY3NSDHZwbkRhdGFQbGFuZRJTCg52'
+    'cG5fY29udGludWl0eRgJIAEoCzIsLm5ldHBpbG90LnYxLkFuZHJvaWRWcG5Db250aW51aXR5RG'
+    'lhZ25vc3RpY3NSDXZwbkNvbnRpbnVpdHlCFwoVX2JhdHRlcnlfb3B0aW1pemF0aW9u');
 
 @$core.Deprecated('Use hostDiagnosticCollectionIssueDescriptor instead')
 const HostDiagnosticCollectionIssue$json = {

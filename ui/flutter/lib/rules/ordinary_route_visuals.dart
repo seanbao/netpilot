@@ -155,8 +155,8 @@ class _AvailablePaths extends StatelessWidget {
           Text(
               enabled
                   ? zh
-                      ? '已允许 TLS 握手竞速'
-                      : 'TLS racing allowed'
+                      ? '已允许并发尝试'
+                      : 'Parallel attempts allowed'
                   : zh
                       ? '仅按顺序尝试'
                       : 'Sequential attempts only',
@@ -184,12 +184,12 @@ class _DirectRaceSwitch extends StatelessWidget {
       value: value,
       onChanged: onChanged,
       activeThumbColor: NetPilotTheme.selectedRoute,
-      title: Text(zh ? '允许 TLS 握手竞速' : 'Allow TLS racing',
+      title: Text(zh ? '允许并发尝试' : 'Allow parallel attempts',
           style: theme.textTheme.titleSmall),
       subtitle: Text(
           zh
-              ? '最多两条线路同时握手，只有胜出线路传输应用数据。关闭后按顺序尝试。'
-              : 'Up to two paths can start TLS handshakes together. Only the winner carries app data. Turn off to try one path at a time.',
+              ? '符合条件时可竞速 TLS 握手或并行建连。备选代理可见目标，应用请求只发一次。'
+              : 'Up to two paths may race TLS handshakes or, where supported, TCP setup. The backup proxy can see the destination. The app request goes over one path.',
           style: theme.textTheme.bodySmall
               ?.copyWith(color: NetPilotTheme.graphMuted, height: 1.4)),
     );
@@ -230,7 +230,10 @@ class _SavedOrdinaryRule extends StatelessWidget {
               children: [
                 Text(title, style: theme.textTheme.titleSmall),
                 if (record.permissions.withinOriginalGroup)
-                  Text(zh ? '组内换线 · TLS 握手竞速' : 'Group switching · TLS racing',
+                  Text(
+                      zh
+                          ? '组内换线 · 并发尝试'
+                          : 'Group switching · Parallel attempts',
                       style: theme.textTheme.bodySmall
                           ?.copyWith(color: NetPilotTheme.selectedRoute)),
               ],
@@ -338,8 +341,8 @@ extension _DailyRuleView on _DailyRuleSelectionState {
       note = msg('按目标逐步比较直连和组内所有可用节点。组内默认选择不变。',
           'Compare direct access with all eligible group nodes over time for each destination. The group default stays unchanged.');
     } else if (checked && failover) {
-      note = msg('可在组内换线，最多两条线路竞速 TLS 握手。只有胜出线路传输应用数据。',
-          'Allow group switching and TLS handshakes on up to two paths. Only the winner carries app data.');
+      note = msg('可竞速 TLS 握手。符合条件的 MATCH 也可并行建连。备选代理可见目标，应用请求只发一次。',
+          'Allow TLS racing and parallel TCP setup on eligible MATCH connections. The backup proxy can see the destination. The app request goes over one path.');
     } else if (checked &&
         wasSaved &&
         widget.catalog.failoverGroup(rule) != null) {

@@ -2942,7 +2942,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             : s('后台比较线路', 'Background comparison'),
         permissions.backgroundHandshake
       ),
-      (s('并发回退', 'Hedging'), permissions.hedge),
+      (s('并发尝试', 'Parallel attempts'), permissions.hedge),
     ];
     final theme = Theme.of(context);
     final imported = slot.desiredState == 'imported_pending_review';
@@ -3152,8 +3152,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               onChanged: enabled && _allowsTls
                   ? (v) => _changePermission(() => _hedge = v ?? false)
                   : null,
-              title: Text(s(
-                  '允许冷启动 TLS 握手竞速', 'Allow cold-start TLS handshake racing'))),
+              title: Text(s('允许并发尝试', 'Allow parallel attempts')),
+              subtitle: Text(_allowsTls
+                  ? s('可竞速 TLS 握手。符合条件的 MATCH 连接也可并行建连。备选代理可见目标。',
+                      'Allow TLS racing and parallel TCP setup on eligible MATCH connections. The backup proxy can see the destination.')
+                  : s('UDP 和 QUIC 不并行发送。',
+                      'UDP and QUIC do not send in parallel.'))),
           if (_choices != null && _draftOtherGroups.isNotEmpty) ...[
             Text(
                 '${s('此前选择的其他组', 'Previously selected other groups')}: ${draftOtherGroups.join(', ')}\n${s('请从当前列表重新勾选。', 'Select again from the current list.')}',

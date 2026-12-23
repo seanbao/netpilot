@@ -26,12 +26,17 @@ func (e *scopedPostHelloEnd) unchanged(up, down uint64) bool {
 	return !e.cancelled.Load() && up == e.up && down == e.down
 }
 
+// Keep a short, revocable sample for closely spaced independent retries.
+// Include one prompt read scheduling interval beyond the two-second
+// comparison horizon. A single such sample cannot move a request.
+const postHelloWatchMin = 2*time.Second + responseStartPromptLimit
+
 // Only the existing single-stream observer can establish this phase. In
 // particular, an idle open connection, the handshake by itself, multiplexed
 // traffic and a long delay before starting the read cannot produce a sample.
 func (c *routeScopedTCPConn) observePostHelloEnd() {
 	x := c.shortExchange.Load()
-	if x == nil || !x.reading.Load() || !c.ownsCommittedStream() || time.Since(c.flow.started) < 4*time.Second || c.localReadClosed.Load() || c.peerEOF.Load() ||
+	if x == nil || !x.reading.Load() || !c.ownsCommittedStream() || time.Since(c.flow.started) < postHelloWatchMin || c.localReadClosed.Load() || c.peerEOF.Load() ||
 		c.transferIOFailed() || c.ongoingWrites.Load() != 0 || !x.mu.TryLock() {
 		return
 	}
@@ -53,7 +58,7 @@ func (c *routeScopedTCPConn) observePostHelloEnd() {
 	now := time.Now()
 	blocked := now.Sub(began)
 	up, down := c.upload.Load(), c.download.Load()
-	if blocked < 4*time.Second || blocked > 15*time.Second || up == 0 || up > 4096 || down == 0 || down > 16<<10 {
+	if blocked < postHelloWatchMin || blocked > 15*time.Second || up == 0 || up > 4096 || down == 0 || down > 16<<10 {
 		return
 	}
 	c.postHelloEnd.CompareAndSwap(nil, &scopedPostHelloEnd{at: now, up: up, down: down, blocked: blocked, abandoned: make(chan struct{})})

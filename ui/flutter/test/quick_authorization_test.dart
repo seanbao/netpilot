@@ -329,7 +329,7 @@ void main() {
             expect(tester.widget<Text>(_key('grant-reviewed-crossing')).data,
                 contains(zh ? '禁止跨边界比较' : 'comparison is off'));
             expect(tester.widget<Text>(_key('grant-reviewed-hedge')).data,
-                contains(zh ? '竞速关闭' : 'racing is off'));
+                contains(zh ? '竞速关闭' : 'racing are off'));
             expect(_key('grant-confirm').hitTestable(), findsOneWidget);
             await editor.closeReview(tester);
           }
@@ -389,6 +389,22 @@ void main() {
               contains(zh ? '可比较直连' : 'allows DIRECT'));
           expect(tester.widget<Text>(_key('grant-reviewed-hedge')).data,
               contains(zh ? '最多两条授权线路' : 'up to two authorized paths'));
+          final notice =
+              tester.widget<Text>(_key('grant-reviewed-hedge')).data!;
+          expect(
+              notice,
+              contains(zh
+                  ? '命中 MATCH 的普通 TCP 连接在符合条件时可并行建连'
+                  : 'parallel TCP setup'));
+          expect(
+              notice,
+              contains(
+                  zh ? '备选代理可见目标' : 'backup proxy can see the destination'));
+          expect(
+              notice,
+              contains(zh
+                  ? '应用请求只发一次'
+                  : 'Only the winner carries application data'));
           final guarantee =
               tester.widget<Text>(_key('grant-reviewed-guarantee')).data!;
           for (final term in zh
@@ -570,7 +586,7 @@ void main() {
     expect(t.widget<Text>(_key('grant-reviewed-scope')).data,
         contains('UDP · IPv4'));
     expect(t.widget<Text>(_key('grant-reviewed-hedge')).data,
-        contains('racing is off'));
+        contains('racing are off'));
     expect(store.creates, 0);
   });
 
@@ -628,7 +644,7 @@ void main() {
         _intent(within: true, toDirect: true, probe: true));
     expect(_key('grant-reviewed-background'), findsOneWidget);
     expect(t.widget<Text>(_key('grant-reviewed-hedge')).data,
-        contains('racing is off'));
+        contains('racing are off'));
     expect(client.previews, 2);
     expect(client.sends, 0);
   });

@@ -620,6 +620,8 @@ func validScopedSelection(v RuntimeEnhancementTargetSelectionFacts) bool {
 		return false
 	}
 	switch v.ActualAttemptLane {
+	case "tcp_connect_race":
+		return v.RankBasis == string(routing.RoutePlanReasonOriginalPreferred) && v.ComparisonIdentitySHA256 == "" && v.TrialIdentitySHA256 == ""
 	case "tls_hello_race":
 		return v.ComparisonIdentitySHA256 == "" && v.TrialIdentitySHA256 == ""
 	case "rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline":

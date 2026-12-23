@@ -45,7 +45,7 @@ func (e *runtimeEnhancementTargetLearningEntry) deliveryRun(q RuntimeEnhancement
 		if r == nil {
 			break
 		}
-		end := max(r.ObservedAtUnixMS, r.StartedAtUnixMS+int64(r.PayloadMS), r.shortObserved, r.interactionEnd)
+		end := max(r.deliveryEnd(r.PayloadMS), r.shortObserved, r.interactionEnd)
 		if end > now || i > 0 && (end >= recent[i-1].StartedAtUnixMS || recent[i-1].AttemptID == r.AttemptID) {
 			return deliveryRun{}
 		}
@@ -79,6 +79,9 @@ func (s selectionEvidence) adaptDeliveryPhase(t *runtimeScopedSelectionTicket, i
 		return
 	}
 	e := s.view.entries[t.key]
+	if e.applyBurstCosts(t, in, s.through) {
+		return
+	}
 	r := e.recentWork
 	if r.until <= s.through || e.bulkActivity != nil && e.bulkActivity.until > in.NowUnixMS {
 		return
@@ -98,6 +101,13 @@ func (s selectionEvidence) adaptDeliveryPhase(t *runtimeScopedSelectionTicket, i
 // never a body, a content length, a normalized RTT or a new speed prior.
 type deliveryTail struct {
 	closedMS, bytes uint32
+}
+
+// An authenticated tail extends the interval during which another
+// transfer shared the path. It never inflates the measured milestone.
+// A later prefix on that same stream is also positive evidence of overlap.
+func (r *runtimeScopedResponseStart) deliveryEnd(ms uint32) int64 {
+	return max(r.ObservedAtUnixMS, r.StartedAtUnixMS+int64(max(ms, r.InitialDataMS, r.PayloadMS, r.tail.closedMS)))
 }
 
 // An out-of-order progress callback can leave MissingWindows sticky even
@@ -231,7 +241,10 @@ func (e *runtimeEnhancementTargetLearningEntry) preserveMeasuredDelivery(p *shor
 		return false
 	}
 	var end int64
-	var won bool
+	// Keep the witness independently of the bounded response sample ring.
+	// Losing that ring entry must neither grant nor revoke a visit.
+	won := e.deliveryAnchor.current(win, p.primary, p.now, e.responseCut(p.primary.CandidateIdentity))
+	startup := true
 	for i := range rows {
 		s := &rows[i]
 		if s.CandidateIdentity != win.WinnerCandidateIdentity || s.explored || s.AttemptID == "" ||
@@ -242,6 +255,7 @@ func (e *runtimeEnhancementTargetLearningEntry) preserveMeasuredDelivery(p *shor
 		}
 		var ok bool
 		end, ok = s.progressingDelivery()
+		startup = startup && s.setupDominates()
 		if !ok || end > p.now {
 			return false
 		}
@@ -262,7 +276,10 @@ func (e *runtimeEnhancementTargetLearningEntry) preserveMeasuredDelivery(p *shor
 			return false
 		}
 	}
-	return won
+	// Sustained fast body delivery alone does not justify repeatedly paying
+	// for slow startup on a finite, short segment. Allow just the usual
+	// budgeted comparison after a coherent run, not on a single slow block.
+	return won && !startup
 }
 
 // A small transfer can cross both byte milestones, stop making progress,

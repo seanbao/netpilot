@@ -10,13 +10,17 @@ import (
 // never waits for another target's ranking or publication. Exact pointer CAS
 // rejects copies, double consumption and a stale release after slot reuse.
 type runtimeScopedSelectionStore struct {
-	pacer     trialPacer
-	openings  [maxRuntimeEnhancementTargetPairs]atomic.Pointer[tcpOpeningBatch]
-	next      atomic.Uint32
-	tickets   [maxRuntimeEnhancementTargetPairs]atomic.Pointer[RuntimeEnhancementTargetSelectionTicket]
-	clock     atomic.Int64
-	epoch     atomic.Uint64
-	reclaimAt atomic.Int64
+	pacer              trialPacer
+	plainDials         plainDialBudget
+	networkPredictions [2]atomic.Int64
+	namePredictions    [64]atomic.Int64
+	comparisons        [256]atomic.Int64
+	openings           [maxRuntimeEnhancementTargetPairs]atomic.Pointer[tcpOpeningBatch]
+	next               atomic.Uint32
+	tickets            [maxRuntimeEnhancementTargetPairs]atomic.Pointer[RuntimeEnhancementTargetSelectionTicket]
+	clock              atomic.Int64
+	epoch              atomic.Uint64
+	reclaimAt          atomic.Int64
 
 	// Prior reads are independent of ticket admission. Only the last step
 	// of an authenticated adoption serializes capacity and replacement.

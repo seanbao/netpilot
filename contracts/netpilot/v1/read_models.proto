@@ -875,6 +875,7 @@ enum RuntimeSelectionDetail {
   RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED = 26;
   RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED = 27;
   RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT = 28;
+  RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE = 29;
 }
 
 message RuntimeRouteDecision {
@@ -1873,6 +1874,38 @@ message AndroidVpnDataPlaneDiagnostics {
   AndroidVpnServiceDiagnosticsBinding service_binding = 17;
 }
 
+// One local observation, without addresses, request contents, or route identities.
+// Counters describe the listener lifetime, not the success of individual requests.
+message AndroidVpnContinuitySample {
+  int64 sampled_unix_ms = 1;
+  int64 started_unix_ms = 2;
+  bool reader_supported = 3;
+  bool reader_exited = 4;
+  bool tcp_accept_exited = 5;
+  uint32 read_failures = 6;
+  uint32 tcp_accept_failures = 7;
+  uint64 read_batches = 8;
+  bool awaiting_underlay = 9;
+  bool awaiting_plan = 10;
+  int64 underlay_changes = 11;
+  int64 handoff_expired = 12;
+  int64 handoff_resumed = 13;
+  int64 wake_refreshes = 14;
+  int64 dns_udp_received = 15;
+  int64 dns_udp_written = 16;
+  int64 dns_udp_deadlines = 17;
+  int64 dns_udp_write_errors = 18;
+  int64 dns_udp_handoff_failed = 19;
+  int64 dns_udp_server_failure = 20;
+}
+
+// The last stopped listener is sampled before shutdown. It is retained only
+// in the same process, never used to decide whether the current VPN is ready.
+message AndroidVpnContinuityDiagnostics {
+  AndroidVpnContinuitySample current = 1;
+  AndroidVpnContinuitySample previous = 2;
+}
+
 message AndroidHostDiagnostics {
   AndroidOsDiagnostics os = 1;
   AndroidDeviceDiagnostics device = 2;
@@ -1882,6 +1915,7 @@ message AndroidHostDiagnostics {
   PointerInputDiagnostics previous_native_input = 6;
   repeated AndroidApplicationExitInfo recent_application_exits = 7;
   AndroidVpnDataPlaneDiagnostics vpn_data_plane = 8;
+  AndroidVpnContinuityDiagnostics vpn_continuity = 9;
 }
 
 enum HostDiagnosticSection {

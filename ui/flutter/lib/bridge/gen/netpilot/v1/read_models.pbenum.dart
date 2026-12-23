@@ -935,6 +935,9 @@ class RuntimeSelectionDetail extends $pb.ProtobufEnum {
   static const RuntimeSelectionDetail RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT =
       RuntimeSelectionDetail._(
           28, _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT');
+  static const RuntimeSelectionDetail
+      RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE = RuntimeSelectionDetail._(29,
+          _omitEnumNames ? '' : 'RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE');
 
   static const $core.List<RuntimeSelectionDetail> values =
       <RuntimeSelectionDetail>[
@@ -967,6 +970,7 @@ class RuntimeSelectionDetail extends $pb.ProtobufEnum {
     RUNTIME_SELECTION_DETAIL_HISTORY_PAUSED,
     RUNTIME_SELECTION_DETAIL_HISTORY_EXPIRED,
     RUNTIME_SELECTION_DETAIL_HISTORY_CONTEXT,
+    RUNTIME_SELECTION_DETAIL_TCP_CONNECT_RACE,
   ];
 
   static final $core.Map<$core.int, RuntimeSelectionDetail> _byValue =

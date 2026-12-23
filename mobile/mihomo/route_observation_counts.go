@@ -101,6 +101,7 @@ func (c *routeObservationCounts) addTo(stats map[string]int64) {
 	stats["tcpBackgroundProxy"] = c.backgroundProxy.Load()
 	appservice.AppendLearningCounts(stats)
 	sing_tun.AppendUnderlayCounts(stats)
+	sing_tun.AppendDNSRelayCounts(stats)
 	tunnel.AppendSelectionReviewCounts(stats)
 	statistic.DefaultManager.AppendEngineConnectionCounts(stats)
 	stats["learningTerminalOutsideWindow"] = c.terminalOutsideWindow.Load()

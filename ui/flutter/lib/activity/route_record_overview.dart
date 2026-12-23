@@ -2,6 +2,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
+import '../design/route_colors.dart';
 import '../app_strings.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
@@ -99,13 +100,14 @@ class RouteRecordOverview extends StatelessWidget {
         attempt.selection.rankBasis != 'target_transfer_preferred') {
       exit = targetRouteChain(context, attempt.adapterChain);
     }
+    final colors = Theme.of(context).colorScheme;
     final accent = old
-        ? NetPilotTheme.graphMuted
+        ? colors.onSurfaceVariant
         : failed || udp?.quicInitialTimedOut == true
-            ? NetPilotTheme.caution
+            ? colors.routeWarning
             : kind != null || handshake
-                ? NetPilotTheme.selectedRoute
-                : NetPilotTheme.navigation;
+                ? colors.routeSelection
+                : colors.routeProxy;
     final heading = old
         ? text('已过期的连接记录', 'Expired connection record')
         : failed
@@ -136,22 +138,22 @@ class RouteRecordOverview extends StatelessWidget {
             Icons.bolt_rounded,
             'ServerHello',
             '${(race.clientHelloToServerHelloUs.toInt() / 1000).toStringAsFixed(1)} ms',
-            NetPilotTheme.selectedRoute,
+            colors.routeSelection,
             key: ValueKey('scoped-tls-hello-race:${entry.id}')),
       if (udp != null && udp.firstReplyElapsedMs > 0)
         _Reading(Icons.timer_outlined, text('首包回应', 'First reply'),
-            '${udp.firstReplyElapsedMs} ms', NetPilotTheme.selectedRoute),
+            '${udp.firstReplyElapsedMs} ms', colors.routeSelection),
       if (measured || udp != null && !udp.setupFailed) ...[
         _Reading(
             Icons.arrow_downward_rounded,
             text('接收', 'Received'),
             _bytes(measured ? attempt.downloadBytes : udp!.facts.receivedBytes),
-            NetPilotTheme.navigation),
+            colors.routeProxy),
         _Reading(
             Icons.arrow_upward_rounded,
             text('发送', 'Sent'),
             _bytes(measured ? attempt.uploadBytes : udp!.facts.sentBytes),
-            NetPilotTheme.healthy),
+            colors.routeDirect),
       ]
     ];
     final note = switch (kind) {
@@ -188,7 +190,6 @@ class RouteRecordOverview extends StatelessWidget {
         text('读取时授权失效', 'Permission no longer valid at read'),
       if (record.sourceCurrent == false) text('来源已变化', 'Source changed'),
     ].join(' · ');
-    final colors = Theme.of(context).colorScheme;
     return Container(
       key: ValueKey('route-overview:${entry.id}'),
       decoration: BoxDecoration(
@@ -200,7 +201,7 @@ class RouteRecordOverview extends StatelessWidget {
             colors: [
               Color.alphaBlend(accent.withValues(alpha: .065),
                   colors.surfaceContainerLowest),
-              NetPilotTheme.graphBlue,
+              colors.routeWash,
               colors.surfaceContainerLowest,
             ]),
       ),
@@ -234,8 +235,8 @@ class RouteRecordOverview extends StatelessWidget {
                             fontWeight: FontWeight.w800))),
               ]),
               Text(time,
-                  style: const TextStyle(
-                      color: NetPilotTheme.graphMuted,
+                  style: TextStyle(
+                      color: colors.onSurfaceVariant,
                       fontSize: 12,
                       fontWeight: FontWeight.w600)),
             ]),
@@ -269,7 +270,7 @@ class RouteRecordOverview extends StatelessWidget {
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
-                      ?.copyWith(color: NetPilotTheme.brandDeep, height: 1.5))),
+                      ?.copyWith(color: colors.onSurface, height: 1.5))),
         if (status.isNotEmpty)
           Padding(
               padding: const EdgeInsets.only(top: 9),
@@ -277,7 +278,7 @@ class RouteRecordOverview extends StatelessWidget {
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
-                      ?.copyWith(color: NetPilotTheme.graphMuted))),
+                      ?.copyWith(color: colors.onSurfaceVariant))),
       ]),
     );
   }
@@ -301,11 +302,12 @@ class _RoutePair extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     Widget node(String label, String value, Color color) =>
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(label,
-              style: const TextStyle(
-                  fontSize: 12, color: NetPilotTheme.graphMuted, height: 1.3)),
+              style: TextStyle(
+                  fontSize: 12, color: colors.onSurfaceVariant, height: 1.3)),
           const SizedBox(height: 4),
           Text(value,
               style: TextStyle(
@@ -315,7 +317,7 @@ class _RoutePair extends StatelessWidget {
                   fontWeight: FontWeight.w800)),
         ]);
     final start = node(targetText(context, '原配置出口', 'Original route'), original,
-        NetPilotTheme.graphInk);
+        colors.onSurface);
     if (exit == null) return start;
     final end = node(exitLabel, exit!, accent);
     return LayoutBuilder(builder: (context, box) {
@@ -387,6 +389,7 @@ class _Readings extends StatelessWidget {
   final List<_Reading> values;
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     Widget tile(_Reading r) => Column(
             key: r.key,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -396,16 +399,16 @@ class _Readings extends StatelessWidget {
                 const SizedBox(width: 3),
                 Flexible(
                     child: Text(r.label,
-                        style: const TextStyle(
-                            color: NetPilotTheme.graphMuted,
+                        style: TextStyle(
+                            color: colors.onSurfaceVariant,
                             fontSize: 11,
                             height: 1.4,
                             fontWeight: FontWeight.w600))),
               ]),
               const SizedBox(height: 4),
               Text(r.value,
-                  style: const TextStyle(
-                      color: NetPilotTheme.graphInk,
+                  style: TextStyle(
+                      color: colors.onSurface,
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
                       height: 1.25)),
@@ -413,7 +416,7 @@ class _Readings extends StatelessWidget {
     return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: .87),
+            color: colors.surfaceContainerLow,
             borderRadius: BorderRadius.circular(12)),
         child: LayoutBuilder(builder: (context, box) {
           final scale = MediaQuery.textScalerOf(context);
@@ -425,8 +428,8 @@ class _Readings extends StatelessWidget {
                   const SizedBox(width: 5),
                   Expanded(
                       child: Text(r.label,
-                          style: const TextStyle(
-                              color: NetPilotTheme.graphMuted, fontSize: 12))),
+                          style: TextStyle(
+                              color: colors.onSurfaceVariant, fontSize: 12))),
                   const SizedBox(width: 6),
                   Flexible(
                       child: Text(r.value,
@@ -443,7 +446,7 @@ class _Readings extends StatelessWidget {
                     margin: const EdgeInsets.symmetric(horizontal: 6),
                     width: 1,
                     height: 38,
-                    color: NetPilotTheme.hairline),
+                    color: colors.outlineVariant),
               Expanded(
                   flex: i == 0 && values.length == 3 ? 12 : 10, child: tile(r))
             ]

@@ -5019,11 +5019,11 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             persistence_source = (
                 "func (s *stateStore) writeLockedFrom(before *stateFile, updates ...interactionRow) error {\n"
                 "  if s.coreState != nil {\n"
-                "    return s.writeCoreStateLockedFrom(before, updates)\n"
+                "    return s.writeCoreStateLockedFrom(before, updates...)\n"
                 "  }\n"
                 "  return s.backend.Commit(encoded, s.committedSnapshot)\n"
                 "}\n"
-                "func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates []interactionRow) error {\n"
+                "func (s *stateStore) writeCoreStateLockedFrom(before *stateFile, updates ...interactionRow) error {\n"
                 "  s.ensureProfileContentBlobsLocked()\n"
                 "  return s.coreState.Commit(\n"
                 "}\n"
@@ -9905,10 +9905,12 @@ void _wireRuntimeCoordinators() {
     refresh: _runtimeRefresh,
   );
 }
-Future<void> refreshRuntimeData() {
+Future<void> refreshRuntimeData({bool reportFailure = true}) {
   return _runtimeRefreshAction.refresh(
     currentOperation: () => _operation,
-    applyOperation: (operation) => _commit(() => _operation = operation),
+    applyOperation: (operation) {
+      if (reportFailure) _commit(() => _operation = operation);
+    },
   );
 }
 """,
@@ -10013,9 +10015,18 @@ late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
             ),
             (
                 "ui/flutter/lib/home/home_controller_runtime_actions.dart",
-                "applyOperation: (operation) => "
-                "_commit(() => _operation = operation),",
-                "applyOperation: (_) => _notify(),",
+                "_commit(() => _operation = operation);",
+                "_notify();",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_runtime_actions.dart",
+                "if (reportFailure) ",
+                "",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_runtime_actions.dart",
+                "bool reportFailure = true",
+                "bool reportFailure = false",
             ),
             (
                 "ui/flutter/lib/home/home_controller.dart",
@@ -12202,6 +12213,10 @@ class HomeController {
     if (!identical(_operationCoordinator.state, value)) {
       _runtimeApplyOperationOwner = null;
     }
+    _replaceOperation(value);
+  }
+
+  void _replaceOperation(UiOperationState value) {
     _operationCoordinator.replaceState(value);
   }
 
@@ -12211,7 +12226,7 @@ class HomeController {
       );
 
   void _claimRuntimeApplyOperation(UiOperationState value) {
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = _operation;
   }
 
@@ -12227,7 +12242,7 @@ class HomeController {
       _runtimeApplyOperationOwner = null;
       return false;
     }
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = retainOwner ? _operation : null;
     return true;
   }
@@ -12236,7 +12251,7 @@ class HomeController {
     UiOperationState value,
   ) {
     final preserveOwner = _ownsRuntimeApplyOperation;
-    _operationCoordinator.replaceState(value);
+    _replaceOperation(value);
     _runtimeApplyOperationOwner = preserveOwner ? _operation : null;
   }
 
@@ -12401,6 +12416,17 @@ void _observeRuntimeApply(TunnelStatusView status, {Object? readCommitOwner,}) {
         self.assertEqual(check_sources(sources), [])
 
         mutations = (
+            (
+                "ui/flutter/lib/home/home_controller.dart",
+                "_replaceOperation(value);",
+                "_operationCoordinator.replaceState(value);",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller_profile_actions.dart",
+                "_operation = _operation.showBridgeError(error);",
+                "_operation = _operation.showBridgeError(error);"
+                " _replaceOperation(other);",
+            ),
             (
                 "ui/flutter/lib/home/home_controller.dart",
                 "UiOperationState? _runtimeApplyOperationOwner;",
@@ -18329,7 +18355,18 @@ class AppOperationCoordinator {
             "ui/flutter/lib/home/home_controller.dart": """
 final _operationCoordinator = AppOperationCoordinator();
 set _operation(UiOperationState value) {
+  _replaceOperation(value);
+}
+void _replaceOperation(UiOperationState value) {
   _operationCoordinator.replaceState(value);
+  _operationErrorTimer = Timer(duration, () {
+    dismissOperationError(error);
+  });
+}
+void dismissOperationError(UiMessage owner) {
+  if (_disposed || !identical(_operation.error, owner)) return;
+  _commit(() => _replaceOperationPreservingRuntimeApplyOwner(
+      _operation.clearMessages()));
 }
 """,
         }
@@ -18351,6 +18388,21 @@ set _operation(UiOperationState value) {
         self.assertEqual(check_sources(sources), [])
 
         mutations = (
+            (
+                "ui/flutter/lib/home/home_controller.dart",
+                "_replaceOperation(value);",
+                "_operationCoordinator.replaceState(value);",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller.dart",
+                "!identical(_operation.error, owner)",
+                "false",
+            ),
+            (
+                "ui/flutter/lib/home/home_controller.dart",
+                "_replaceOperationPreservingRuntimeApplyOwner(",
+                "_replaceOperation(",
+            ),
             (
                 "ui/flutter/lib/app_operation_coordinator.dart",
                 "!identical(_state.notice, value.notice)",

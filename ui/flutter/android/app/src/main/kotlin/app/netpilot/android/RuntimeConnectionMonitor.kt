@@ -91,6 +91,7 @@ internal class RuntimeConnectionMonitor(
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
     private val onStallObserved: (RuntimeConnectionSnapshot) -> Unit = {},
+    private val liveViewVisible: () -> Boolean = { true },
     private val onNotificationSpeedTick: (Boolean) -> Unit = {},
     private val resolveConnectionOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)? = null,
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
@@ -906,7 +907,9 @@ internal class RuntimeConnectionMonitor(
         // The independent target-evidence wake covers native target/DNS facts when there are no
         // active Mihomo connections (including failed dials). A real connection event requests
         // an immediate drain so learning is not delayed until the next wake.
-        scheduleTargetEvidenceDrain()
+        // Pure byte progress does not imply a pending DNS or dial report.
+        // Keep the independent loss/capture sweep and every live pending hint.
+        scheduleTargetEvidenceDrain(force = snapshots.any { it.closed || it.state == "new" })
         eventCount.addAndGet(snapshots.size.toLong())
         val current = presentation?.takeIf { it === currentPresentation() }
         val captured = snapshots.map {
@@ -914,11 +917,11 @@ internal class RuntimeConnectionMonitor(
             if (flow.stallFallbackRecorded) flow.copy(stallPresentation = current) else flow
         }
         if (current != null) rememberRoutePlanOutcome(captured, current)
-        rememberConnectionSnapshots(captured)
+        val deferProgress = rememberConnectionSnapshots(captured, !liveViewVisible())
         // Realtime connection visibility is a runtime invariant, not a logging
         // preference. Core separates this complete lifecycle from policy-gated
         // durable history and learning evidence.
-        enqueueConnectionSnapshots(captured)
+        enqueueConnectionSnapshots(captured, deferProgress)
     }
 
     override fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) {
@@ -934,7 +937,7 @@ internal class RuntimeConnectionMonitor(
 
     override fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? {
         if (!active) return null
-        val traffic = JSONObject(Mihomo.trafficJSON())
+        val traffic = JSONObject(Mihomo.trafficRatesJSON())
         val snapshots = synchronized(connectionSnapshotLock) {
             unsettledConnectionSnapshots.values.toList()
         }
@@ -961,8 +964,8 @@ internal class RuntimeConnectionMonitor(
         }
     }
 
-    private fun enqueueConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
-        when (eventBuffer.offer(snapshots)) {
+    private fun enqueueConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>, deferProgress: Boolean) {
+        when (eventBuffer.offer(snapshots, deferProgress)) {
             RuntimeEventBufferOffer.ScheduleDrain -> scheduleEventDrain()
             RuntimeEventBufferOffer.Coalesced,
             RuntimeEventBufferOffer.CompactedCapacity,
@@ -1100,6 +1103,11 @@ internal class RuntimeConnectionMonitor(
 
         snapshots.forEachIndexed { i, snapshot ->
             if (observations[i].reason != STALL_FALLBACK_RECORDED) return@forEachIndexed
+            if (snapshots.any { it.hasReplyAfter(snapshot) } ||
+                synchronized(connectionSnapshotLock) {
+                    unsettledConnectionSnapshots.values.any { it.hasReplyAfter(snapshot) }
+                }
+            ) return@forEachIndexed
             val now = nowMs()
             val custody = snapshot.flowNetworkCustody
             val presentation = snapshot.stallPresentation ?: return@forEachIndexed
@@ -1125,6 +1133,17 @@ internal class RuntimeConnectionMonitor(
                 AndroidRuntimeMonitorTelemetryKind.Event,
                 "runtime planning snapshot did not cover the reported Core state",
             )
+            return
+        }
+        // OP118 above owns every close, including one-way datagrams. There
+        // is no host-specific probe, suspect to clear, or metric to compute
+        // for a send-only UDP batch without a recorded candidate failure.
+        // Still verify the route catalog, authority and renewal deadline.
+        if (closedSnapshots.all(RuntimeConnectionSnapshot::isPassiveUdpUpload)) {
+            if (isTelemetryClaimCurrent(claim)) {
+                scheduleRoutePlanSnapshotInstall(initial, claim, fromObservation = true)
+                NetpilotLog.setLevel(initial.policy.logLevel)
+            }
             return
         }
         // One OP123 for the policy and all distinct hosts. On conflict, no
@@ -1330,20 +1349,26 @@ internal class RuntimeConnectionMonitor(
         return reportedCoreStateVersion
     }
 
-    private fun rememberConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
-        synchronized(connectionSnapshotLock) {
-            snapshots.forEach { snapshot ->
-                val key = snapshot.eventKey()
-                // Reinsert so bounded eviction follows the newest connection activity.
-                unsettledConnectionSnapshots.remove(key)
-                unsettledConnectionSnapshots[key] = snapshot
+    private fun rememberConnectionSnapshots(
+        snapshots: List<RuntimeConnectionSnapshot>,
+        background: Boolean,
+    ): Boolean = synchronized(connectionSnapshotLock) {
+        var deferProgress = background
+        snapshots.forEach { snapshot ->
+            val key = snapshot.eventKey()
+            if (deferProgress && !snapshot.canCoalesceProgress(unsettledConnectionSnapshots[key])) {
+                deferProgress = false
             }
-            while (unsettledConnectionSnapshots.size > MAX_TRACKED_CONNECTIONS) {
-                val eldest = unsettledConnectionSnapshots.keys.firstOrNull() ?: break
-                unsettledConnectionSnapshots.remove(eldest)
-                skippedEventCount.incrementAndGet()
-            }
+            // Reinsert so bounded eviction follows the newest connection activity.
+            unsettledConnectionSnapshots.remove(key)
+            unsettledConnectionSnapshots[key] = snapshot
         }
+        while (unsettledConnectionSnapshots.size > MAX_TRACKED_CONNECTIONS) {
+            val eldest = unsettledConnectionSnapshots.keys.firstOrNull() ?: break
+            unsettledConnectionSnapshots.remove(eldest)
+            skippedEventCount.incrementAndGet()
+        }
+        deferProgress
     }
 
     private fun settleReportedConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
@@ -1457,7 +1482,7 @@ internal class RuntimeConnectionMonitor(
         handle?.cancelAndAwait(telemetryStopTimeoutMs)
     }
 
-    private fun scheduleTargetEvidenceDrain(force: Boolean = true) {
+    private fun scheduleTargetEvidenceDrain(force: Boolean) {
         if (artifactOwner == null || currentTelemetryLease() == null) return
         val dnsPump = dnsEvidencePump
         if (dnsPump != null && (force || dnsPump.status().pendingItems > 0 ||
@@ -2764,3 +2789,22 @@ internal fun runtimePathForTag(
     }
     return AndroidRuntimePath("proxy_group", normalizedTag)
 }
+
+// A hidden UI can combine adjacent progress updates on an already two-way
+// flow. Preserve first replies, one-way stall boundaries, terminal events,
+// transfer trials and anomalous windows at the original polling cadence.
+internal fun RuntimeConnectionSnapshot.canCoalesceProgress(previous: RuntimeConnectionSnapshot?): Boolean =
+    state == "active" && !closed && !stallFallbackRecorded && download > 0L && upload > 0L &&
+        routeTransferTrialIdentitySHA256.isEmpty() && transferWindowIssue.isEmpty() &&
+        previous != null && !previous.closed && previous.download > 0L && previous.upload > 0L &&
+        download >= previous.download && upload >= previous.upload &&
+        (download > previous.download || upload > previous.upload) &&
+        previous.outbound == outbound && previous.routePlanGeneration == routePlanGeneration &&
+        previous.routeTransferTrialIdentitySHA256.isEmpty() && previous.transferWindowIssue.isEmpty()
+
+internal fun RuntimeConnectionSnapshot.isPassiveUdpUpload(): Boolean =
+    closed && network == "udp" && upload > 0L && download == 0L &&
+        !stallFallbackRecorded && routePlanFailedAdapters.isEmpty() &&
+        routeTransferTrialIdentitySHA256.isEmpty() && routeChangeReason != "fallback" &&
+        routeSelectionBasis != "fallback" && routeSelectionBasis != "exploration" &&
+        transferWindowIssue.isEmpty() && routeAttemptBindingIssue.isEmpty()

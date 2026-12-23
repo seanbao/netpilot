@@ -435,6 +435,52 @@ public  final class AndroidHostDiagnostics extends
     
   }
 
+  public static final int VPN_CONTINUITY_FIELD_NUMBER = 9;
+  private app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics vpnContinuity_;
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   */
+  @java.lang.Override
+  public boolean hasVpnContinuity() {
+    return vpnContinuity_ != null;
+  }
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   */
+  @java.lang.Override
+  public app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics getVpnContinuity() {
+    return vpnContinuity_ == null ? app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics.getDefaultInstance() : vpnContinuity_;
+  }
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   */
+  private void setVpnContinuity(app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics value) {
+    value.getClass();
+  vpnContinuity_ = value;
+    
+    }
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   */
+  @java.lang.SuppressWarnings({"ReferenceEquality"})
+  private void mergeVpnContinuity(app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics value) {
+    value.getClass();
+  if (vpnContinuity_ != null &&
+        vpnContinuity_ != app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics.getDefaultInstance()) {
+      vpnContinuity_ =
+        app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics.newBuilder(vpnContinuity_).mergeFrom(value).buildPartial();
+    } else {
+      vpnContinuity_ = value;
+    }
+    
+  }
+  /**
+   * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+   */
+  private void clearVpnContinuity() {  vpnContinuity_ = null;
+    
+  }
+
   public static app.netpilot.contract.v1.AndroidHostDiagnostics parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -968,6 +1014,53 @@ public  final class AndroidHostDiagnostics extends
       return this;
     }
 
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    @java.lang.Override
+    public boolean hasVpnContinuity() {
+      return instance.hasVpnContinuity();
+    }
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    @java.lang.Override
+    public app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics getVpnContinuity() {
+      return instance.getVpnContinuity();
+    }
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    public Builder setVpnContinuity(app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics value) {
+      copyOnWrite();
+      instance.setVpnContinuity(value);
+      return this;
+      }
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    public Builder setVpnContinuity(
+        app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics.Builder builderForValue) {
+      copyOnWrite();
+      instance.setVpnContinuity(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    public Builder mergeVpnContinuity(app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics value) {
+      copyOnWrite();
+      instance.mergeVpnContinuity(value);
+      return this;
+    }
+    /**
+     * <code>.netpilot.v1.AndroidVpnContinuityDiagnostics vpn_continuity = 9;</code>
+     */
+    public Builder clearVpnContinuity() {  copyOnWrite();
+      instance.clearVpnContinuity();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:netpilot.v1.AndroidHostDiagnostics)
   }
   @java.lang.Override
@@ -994,10 +1087,11 @@ public  final class AndroidHostDiagnostics extends
             "recentApplicationExits_",
             app.netpilot.contract.v1.AndroidApplicationExitInfo.class,
             "vpnDataPlane_",
+            "vpnContinuity_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0001\u0000\u0001\t\u0002\t\u0003\u100c\u0000" +
-              "\u0004\t\u0005\t\u0006\t\u0007\u001b\b\t";
+              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0001\u0000\u0001\t\u0002\t\u0003\u100c\u0000" +
+              "\u0004\t\u0005\t\u0006\t\u0007\u001b\b\t\t\t";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       // fall through

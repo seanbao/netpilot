@@ -593,12 +593,12 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
     try:
         try:
             from scripts.targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
+                Protocol, HistoricalPreVPNContinuityProtocol, HistoricalPreTCPConnectProtocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
                 HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         except ModuleNotFoundError:
             from targetlab.verify_scoped_authority_fair20_report import (
-                Protocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
+                Protocol, HistoricalPreVPNContinuityProtocol, HistoricalPreTCPConnectProtocol, HistoricalPrePacingProtocol, HistoricalPreContextProtocol, HistoricalPreStartupCheckProtocol, HistoricalPreHandshakeProtocol, HistoricalPreRaceSkipProtocol, HistoricalPreDirectFamilyProtocol, HistoricalPreSelectionDetailProtocol, HistoricalPreMonitorBatchProtocol, HistoricalPreTLSRaceProtocol,
                 HistoricalPreLiveSelectorsProtocol, HistoricalPreSelectorOverridesProtocol, HistoricalPreRouteSourceProtocol, HistoricalPreTrustedLANSubscriptionProtocol, HistoricalPreSubscriptionCheckProtocol, HistoricalPreProfileIntroductionProtocol, HistoricalPreAddressLookupProtocol, HistoricalPreDraftMetadataProtocol, HistoricalPreReceiptProtocol, HistoricalP11Protocol, HistoricalOwnerCycleProtocol, HistoricalAuthorityProtocol, HistoricalSixCountProtocol, b64,
             )
         repo = Path(__file__).resolve().parents[1]
@@ -609,6 +609,8 @@ def _owned_cycle_source(side: dict[str, Any], checkpoint: dict[str, Any], slot: 
             "sha256:" + reader.SCHEMA_SHA: (reader, descriptor)
             for reader, descriptor in (
                 (Protocol, repo / "contracts/netpilot/v1/schema.pb"),
+                (HistoricalPreVPNContinuityProtocol, historical / "pre-vpn-continuity-224c.schema.pb"),
+                (HistoricalPreTCPConnectProtocol, historical / "pre-tcp-connect-ca80.schema.pb"),
                 (HistoricalPrePacingProtocol, historical / "pre-trial-pacing-5d3f.schema.pb"),
                 (HistoricalPreContextProtocol, historical / "pre-selection-context-0f26.schema.pb"),
                 (HistoricalPreStartupCheckProtocol, historical / "pre-startup-check-08f7.schema.pb"),

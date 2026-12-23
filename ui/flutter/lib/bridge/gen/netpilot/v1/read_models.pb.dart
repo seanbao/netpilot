@@ -22744,6 +22744,490 @@ class AndroidVpnDataPlaneDiagnostics extends $pb.GeneratedMessage {
   AndroidVpnServiceDiagnosticsBinding ensureServiceBinding() => $_ensure(16);
 }
 
+/// One local observation, without addresses, request contents, or route identities.
+/// Counters describe the listener lifetime, not the success of individual requests.
+class AndroidVpnContinuitySample extends $pb.GeneratedMessage {
+  factory AndroidVpnContinuitySample({
+    $fixnum.Int64? sampledUnixMs,
+    $fixnum.Int64? startedUnixMs,
+    $core.bool? readerSupported,
+    $core.bool? readerExited,
+    $core.bool? tcpAcceptExited,
+    $core.int? readFailures,
+    $core.int? tcpAcceptFailures,
+    $fixnum.Int64? readBatches,
+    $core.bool? awaitingUnderlay,
+    $core.bool? awaitingPlan,
+    $fixnum.Int64? underlayChanges,
+    $fixnum.Int64? handoffExpired,
+    $fixnum.Int64? handoffResumed,
+    $fixnum.Int64? wakeRefreshes,
+    $fixnum.Int64? dnsUdpReceived,
+    $fixnum.Int64? dnsUdpWritten,
+    $fixnum.Int64? dnsUdpDeadlines,
+    $fixnum.Int64? dnsUdpWriteErrors,
+    $fixnum.Int64? dnsUdpHandoffFailed,
+    $fixnum.Int64? dnsUdpServerFailure,
+  }) {
+    final $result = create();
+    if (sampledUnixMs != null) {
+      $result.sampledUnixMs = sampledUnixMs;
+    }
+    if (startedUnixMs != null) {
+      $result.startedUnixMs = startedUnixMs;
+    }
+    if (readerSupported != null) {
+      $result.readerSupported = readerSupported;
+    }
+    if (readerExited != null) {
+      $result.readerExited = readerExited;
+    }
+    if (tcpAcceptExited != null) {
+      $result.tcpAcceptExited = tcpAcceptExited;
+    }
+    if (readFailures != null) {
+      $result.readFailures = readFailures;
+    }
+    if (tcpAcceptFailures != null) {
+      $result.tcpAcceptFailures = tcpAcceptFailures;
+    }
+    if (readBatches != null) {
+      $result.readBatches = readBatches;
+    }
+    if (awaitingUnderlay != null) {
+      $result.awaitingUnderlay = awaitingUnderlay;
+    }
+    if (awaitingPlan != null) {
+      $result.awaitingPlan = awaitingPlan;
+    }
+    if (underlayChanges != null) {
+      $result.underlayChanges = underlayChanges;
+    }
+    if (handoffExpired != null) {
+      $result.handoffExpired = handoffExpired;
+    }
+    if (handoffResumed != null) {
+      $result.handoffResumed = handoffResumed;
+    }
+    if (wakeRefreshes != null) {
+      $result.wakeRefreshes = wakeRefreshes;
+    }
+    if (dnsUdpReceived != null) {
+      $result.dnsUdpReceived = dnsUdpReceived;
+    }
+    if (dnsUdpWritten != null) {
+      $result.dnsUdpWritten = dnsUdpWritten;
+    }
+    if (dnsUdpDeadlines != null) {
+      $result.dnsUdpDeadlines = dnsUdpDeadlines;
+    }
+    if (dnsUdpWriteErrors != null) {
+      $result.dnsUdpWriteErrors = dnsUdpWriteErrors;
+    }
+    if (dnsUdpHandoffFailed != null) {
+      $result.dnsUdpHandoffFailed = dnsUdpHandoffFailed;
+    }
+    if (dnsUdpServerFailure != null) {
+      $result.dnsUdpServerFailure = dnsUdpServerFailure;
+    }
+    return $result;
+  }
+  AndroidVpnContinuitySample._() : super();
+  factory AndroidVpnContinuitySample.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory AndroidVpnContinuitySample.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'AndroidVpnContinuitySample',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aInt64(1, _omitFieldNames ? '' : 'sampledUnixMs')
+    ..aInt64(2, _omitFieldNames ? '' : 'startedUnixMs')
+    ..aOB(3, _omitFieldNames ? '' : 'readerSupported')
+    ..aOB(4, _omitFieldNames ? '' : 'readerExited')
+    ..aOB(5, _omitFieldNames ? '' : 'tcpAcceptExited')
+    ..a<$core.int>(
+        6, _omitFieldNames ? '' : 'readFailures', $pb.PbFieldType.OU3)
+    ..a<$core.int>(
+        7, _omitFieldNames ? '' : 'tcpAcceptFailures', $pb.PbFieldType.OU3)
+    ..a<$fixnum.Int64>(
+        8, _omitFieldNames ? '' : 'readBatches', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..aOB(9, _omitFieldNames ? '' : 'awaitingUnderlay')
+    ..aOB(10, _omitFieldNames ? '' : 'awaitingPlan')
+    ..aInt64(11, _omitFieldNames ? '' : 'underlayChanges')
+    ..aInt64(12, _omitFieldNames ? '' : 'handoffExpired')
+    ..aInt64(13, _omitFieldNames ? '' : 'handoffResumed')
+    ..aInt64(14, _omitFieldNames ? '' : 'wakeRefreshes')
+    ..aInt64(15, _omitFieldNames ? '' : 'dnsUdpReceived')
+    ..aInt64(16, _omitFieldNames ? '' : 'dnsUdpWritten')
+    ..aInt64(17, _omitFieldNames ? '' : 'dnsUdpDeadlines')
+    ..aInt64(18, _omitFieldNames ? '' : 'dnsUdpWriteErrors')
+    ..aInt64(19, _omitFieldNames ? '' : 'dnsUdpHandoffFailed')
+    ..aInt64(20, _omitFieldNames ? '' : 'dnsUdpServerFailure')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  AndroidVpnContinuitySample clone() =>
+      AndroidVpnContinuitySample()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  AndroidVpnContinuitySample copyWith(
+          void Function(AndroidVpnContinuitySample) updates) =>
+      super.copyWith(
+              (message) => updates(message as AndroidVpnContinuitySample))
+          as AndroidVpnContinuitySample;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static AndroidVpnContinuitySample create() => AndroidVpnContinuitySample._();
+  AndroidVpnContinuitySample createEmptyInstance() => create();
+  static $pb.PbList<AndroidVpnContinuitySample> createRepeated() =>
+      $pb.PbList<AndroidVpnContinuitySample>();
+  @$core.pragma('dart2js:noInline')
+  static AndroidVpnContinuitySample getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<AndroidVpnContinuitySample>(create);
+  static AndroidVpnContinuitySample? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get sampledUnixMs => $_getI64(0);
+  @$pb.TagNumber(1)
+  set sampledUnixMs($fixnum.Int64 v) {
+    $_setInt64(0, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasSampledUnixMs() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSampledUnixMs() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $fixnum.Int64 get startedUnixMs => $_getI64(1);
+  @$pb.TagNumber(2)
+  set startedUnixMs($fixnum.Int64 v) {
+    $_setInt64(1, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasStartedUnixMs() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearStartedUnixMs() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.bool get readerSupported => $_getBF(2);
+  @$pb.TagNumber(3)
+  set readerSupported($core.bool v) {
+    $_setBool(2, v);
+  }
+
+  @$pb.TagNumber(3)
+  $core.bool hasReaderSupported() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearReaderSupported() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.bool get readerExited => $_getBF(3);
+  @$pb.TagNumber(4)
+  set readerExited($core.bool v) {
+    $_setBool(3, v);
+  }
+
+  @$pb.TagNumber(4)
+  $core.bool hasReaderExited() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearReaderExited() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.bool get tcpAcceptExited => $_getBF(4);
+  @$pb.TagNumber(5)
+  set tcpAcceptExited($core.bool v) {
+    $_setBool(4, v);
+  }
+
+  @$pb.TagNumber(5)
+  $core.bool hasTcpAcceptExited() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearTcpAcceptExited() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.int get readFailures => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set readFailures($core.int v) {
+    $_setUnsignedInt32(5, v);
+  }
+
+  @$pb.TagNumber(6)
+  $core.bool hasReadFailures() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearReadFailures() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.int get tcpAcceptFailures => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set tcpAcceptFailures($core.int v) {
+    $_setUnsignedInt32(6, v);
+  }
+
+  @$pb.TagNumber(7)
+  $core.bool hasTcpAcceptFailures() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearTcpAcceptFailures() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $fixnum.Int64 get readBatches => $_getI64(7);
+  @$pb.TagNumber(8)
+  set readBatches($fixnum.Int64 v) {
+    $_setInt64(7, v);
+  }
+
+  @$pb.TagNumber(8)
+  $core.bool hasReadBatches() => $_has(7);
+  @$pb.TagNumber(8)
+  void clearReadBatches() => $_clearField(8);
+
+  @$pb.TagNumber(9)
+  $core.bool get awaitingUnderlay => $_getBF(8);
+  @$pb.TagNumber(9)
+  set awaitingUnderlay($core.bool v) {
+    $_setBool(8, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasAwaitingUnderlay() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearAwaitingUnderlay() => $_clearField(9);
+
+  @$pb.TagNumber(10)
+  $core.bool get awaitingPlan => $_getBF(9);
+  @$pb.TagNumber(10)
+  set awaitingPlan($core.bool v) {
+    $_setBool(9, v);
+  }
+
+  @$pb.TagNumber(10)
+  $core.bool hasAwaitingPlan() => $_has(9);
+  @$pb.TagNumber(10)
+  void clearAwaitingPlan() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $fixnum.Int64 get underlayChanges => $_getI64(10);
+  @$pb.TagNumber(11)
+  set underlayChanges($fixnum.Int64 v) {
+    $_setInt64(10, v);
+  }
+
+  @$pb.TagNumber(11)
+  $core.bool hasUnderlayChanges() => $_has(10);
+  @$pb.TagNumber(11)
+  void clearUnderlayChanges() => $_clearField(11);
+
+  @$pb.TagNumber(12)
+  $fixnum.Int64 get handoffExpired => $_getI64(11);
+  @$pb.TagNumber(12)
+  set handoffExpired($fixnum.Int64 v) {
+    $_setInt64(11, v);
+  }
+
+  @$pb.TagNumber(12)
+  $core.bool hasHandoffExpired() => $_has(11);
+  @$pb.TagNumber(12)
+  void clearHandoffExpired() => $_clearField(12);
+
+  @$pb.TagNumber(13)
+  $fixnum.Int64 get handoffResumed => $_getI64(12);
+  @$pb.TagNumber(13)
+  set handoffResumed($fixnum.Int64 v) {
+    $_setInt64(12, v);
+  }
+
+  @$pb.TagNumber(13)
+  $core.bool hasHandoffResumed() => $_has(12);
+  @$pb.TagNumber(13)
+  void clearHandoffResumed() => $_clearField(13);
+
+  @$pb.TagNumber(14)
+  $fixnum.Int64 get wakeRefreshes => $_getI64(13);
+  @$pb.TagNumber(14)
+  set wakeRefreshes($fixnum.Int64 v) {
+    $_setInt64(13, v);
+  }
+
+  @$pb.TagNumber(14)
+  $core.bool hasWakeRefreshes() => $_has(13);
+  @$pb.TagNumber(14)
+  void clearWakeRefreshes() => $_clearField(14);
+
+  @$pb.TagNumber(15)
+  $fixnum.Int64 get dnsUdpReceived => $_getI64(14);
+  @$pb.TagNumber(15)
+  set dnsUdpReceived($fixnum.Int64 v) {
+    $_setInt64(14, v);
+  }
+
+  @$pb.TagNumber(15)
+  $core.bool hasDnsUdpReceived() => $_has(14);
+  @$pb.TagNumber(15)
+  void clearDnsUdpReceived() => $_clearField(15);
+
+  @$pb.TagNumber(16)
+  $fixnum.Int64 get dnsUdpWritten => $_getI64(15);
+  @$pb.TagNumber(16)
+  set dnsUdpWritten($fixnum.Int64 v) {
+    $_setInt64(15, v);
+  }
+
+  @$pb.TagNumber(16)
+  $core.bool hasDnsUdpWritten() => $_has(15);
+  @$pb.TagNumber(16)
+  void clearDnsUdpWritten() => $_clearField(16);
+
+  @$pb.TagNumber(17)
+  $fixnum.Int64 get dnsUdpDeadlines => $_getI64(16);
+  @$pb.TagNumber(17)
+  set dnsUdpDeadlines($fixnum.Int64 v) {
+    $_setInt64(16, v);
+  }
+
+  @$pb.TagNumber(17)
+  $core.bool hasDnsUdpDeadlines() => $_has(16);
+  @$pb.TagNumber(17)
+  void clearDnsUdpDeadlines() => $_clearField(17);
+
+  @$pb.TagNumber(18)
+  $fixnum.Int64 get dnsUdpWriteErrors => $_getI64(17);
+  @$pb.TagNumber(18)
+  set dnsUdpWriteErrors($fixnum.Int64 v) {
+    $_setInt64(17, v);
+  }
+
+  @$pb.TagNumber(18)
+  $core.bool hasDnsUdpWriteErrors() => $_has(17);
+  @$pb.TagNumber(18)
+  void clearDnsUdpWriteErrors() => $_clearField(18);
+
+  @$pb.TagNumber(19)
+  $fixnum.Int64 get dnsUdpHandoffFailed => $_getI64(18);
+  @$pb.TagNumber(19)
+  set dnsUdpHandoffFailed($fixnum.Int64 v) {
+    $_setInt64(18, v);
+  }
+
+  @$pb.TagNumber(19)
+  $core.bool hasDnsUdpHandoffFailed() => $_has(18);
+  @$pb.TagNumber(19)
+  void clearDnsUdpHandoffFailed() => $_clearField(19);
+
+  @$pb.TagNumber(20)
+  $fixnum.Int64 get dnsUdpServerFailure => $_getI64(19);
+  @$pb.TagNumber(20)
+  set dnsUdpServerFailure($fixnum.Int64 v) {
+    $_setInt64(19, v);
+  }
+
+  @$pb.TagNumber(20)
+  $core.bool hasDnsUdpServerFailure() => $_has(19);
+  @$pb.TagNumber(20)
+  void clearDnsUdpServerFailure() => $_clearField(20);
+}
+
+/// The last stopped listener is sampled before shutdown. It is retained only
+/// in the same process, never used to decide whether the current VPN is ready.
+class AndroidVpnContinuityDiagnostics extends $pb.GeneratedMessage {
+  factory AndroidVpnContinuityDiagnostics({
+    AndroidVpnContinuitySample? current,
+    AndroidVpnContinuitySample? previous,
+  }) {
+    final $result = create();
+    if (current != null) {
+      $result.current = current;
+    }
+    if (previous != null) {
+      $result.previous = previous;
+    }
+    return $result;
+  }
+  AndroidVpnContinuityDiagnostics._() : super();
+  factory AndroidVpnContinuityDiagnostics.fromBuffer($core.List<$core.int> i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromBuffer(i, r);
+  factory AndroidVpnContinuityDiagnostics.fromJson($core.String i,
+          [$pb.ExtensionRegistry r = $pb.ExtensionRegistry.EMPTY]) =>
+      create()..mergeFromJson(i, r);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'AndroidVpnContinuityDiagnostics',
+      package: const $pb.PackageName(_omitMessageNames ? '' : 'netpilot.v1'),
+      createEmptyInstance: create)
+    ..aOM<AndroidVpnContinuitySample>(1, _omitFieldNames ? '' : 'current',
+        subBuilder: AndroidVpnContinuitySample.create)
+    ..aOM<AndroidVpnContinuitySample>(2, _omitFieldNames ? '' : 'previous',
+        subBuilder: AndroidVpnContinuitySample.create)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.deepCopy] instead. '
+      'Will be removed in next major version')
+  AndroidVpnContinuityDiagnostics clone() =>
+      AndroidVpnContinuityDiagnostics()..mergeFromMessage(this);
+  @$core.Deprecated('Using this can add significant overhead to your binary. '
+      'Use [GeneratedMessageGenericExtensions.rebuild] instead. '
+      'Will be removed in next major version')
+  AndroidVpnContinuityDiagnostics copyWith(
+          void Function(AndroidVpnContinuityDiagnostics) updates) =>
+      super.copyWith(
+              (message) => updates(message as AndroidVpnContinuityDiagnostics))
+          as AndroidVpnContinuityDiagnostics;
+
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  static AndroidVpnContinuityDiagnostics create() =>
+      AndroidVpnContinuityDiagnostics._();
+  AndroidVpnContinuityDiagnostics createEmptyInstance() => create();
+  static $pb.PbList<AndroidVpnContinuityDiagnostics> createRepeated() =>
+      $pb.PbList<AndroidVpnContinuityDiagnostics>();
+  @$core.pragma('dart2js:noInline')
+  static AndroidVpnContinuityDiagnostics getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<AndroidVpnContinuityDiagnostics>(
+          create);
+  static AndroidVpnContinuityDiagnostics? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  AndroidVpnContinuitySample get current => $_getN(0);
+  @$pb.TagNumber(1)
+  set current(AndroidVpnContinuitySample v) {
+    $_setField(1, v);
+  }
+
+  @$pb.TagNumber(1)
+  $core.bool hasCurrent() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearCurrent() => $_clearField(1);
+  @$pb.TagNumber(1)
+  AndroidVpnContinuitySample ensureCurrent() => $_ensure(0);
+
+  @$pb.TagNumber(2)
+  AndroidVpnContinuitySample get previous => $_getN(1);
+  @$pb.TagNumber(2)
+  set previous(AndroidVpnContinuitySample v) {
+    $_setField(2, v);
+  }
+
+  @$pb.TagNumber(2)
+  $core.bool hasPrevious() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearPrevious() => $_clearField(2);
+  @$pb.TagNumber(2)
+  AndroidVpnContinuitySample ensurePrevious() => $_ensure(1);
+}
+
 class AndroidHostDiagnostics extends $pb.GeneratedMessage {
   factory AndroidHostDiagnostics({
     AndroidOsDiagnostics? os,
@@ -22754,6 +23238,7 @@ class AndroidHostDiagnostics extends $pb.GeneratedMessage {
     PointerInputDiagnostics? previousNativeInput,
     $core.Iterable<AndroidApplicationExitInfo>? recentApplicationExits,
     AndroidVpnDataPlaneDiagnostics? vpnDataPlane,
+    AndroidVpnContinuityDiagnostics? vpnContinuity,
   }) {
     final $result = create();
     if (os != null) {
@@ -22779,6 +23264,9 @@ class AndroidHostDiagnostics extends $pb.GeneratedMessage {
     }
     if (vpnDataPlane != null) {
       $result.vpnDataPlane = vpnDataPlane;
+    }
+    if (vpnContinuity != null) {
+      $result.vpnContinuity = vpnContinuity;
     }
     return $result;
   }
@@ -22817,6 +23305,9 @@ class AndroidHostDiagnostics extends $pb.GeneratedMessage {
     ..aOM<AndroidVpnDataPlaneDiagnostics>(
         8, _omitFieldNames ? '' : 'vpnDataPlane',
         subBuilder: AndroidVpnDataPlaneDiagnostics.create)
+    ..aOM<AndroidVpnContinuityDiagnostics>(
+        9, _omitFieldNames ? '' : 'vpnContinuity',
+        subBuilder: AndroidVpnContinuityDiagnostics.create)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('Using this can add significant overhead to your binary. '
@@ -22943,6 +23434,20 @@ class AndroidHostDiagnostics extends $pb.GeneratedMessage {
   void clearVpnDataPlane() => $_clearField(8);
   @$pb.TagNumber(8)
   AndroidVpnDataPlaneDiagnostics ensureVpnDataPlane() => $_ensure(7);
+
+  @$pb.TagNumber(9)
+  AndroidVpnContinuityDiagnostics get vpnContinuity => $_getN(8);
+  @$pb.TagNumber(9)
+  set vpnContinuity(AndroidVpnContinuityDiagnostics v) {
+    $_setField(9, v);
+  }
+
+  @$pb.TagNumber(9)
+  $core.bool hasVpnContinuity() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearVpnContinuity() => $_clearField(9);
+  @$pb.TagNumber(9)
+  AndroidVpnContinuityDiagnostics ensureVpnContinuity() => $_ensure(8);
 }
 
 class HostDiagnosticCollectionIssue extends $pb.GeneratedMessage {

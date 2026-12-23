@@ -13,6 +13,232 @@ import org.junit.Test
 
 class AndroidPhysicalUnderlayCoordinatorTest {
     @Test
+    fun exhaustedBindingKeepsTheStartGatePausedUntilFreshRouteAndDnsBothCommit() {
+        for (dns in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            val finishes = mutableListOf<Boolean>()
+            var starts = 0
+            val recovery = AndroidUnderlaySelfHealCoordinator(
+                scheduler = RecordingRetryScheduler(),
+                nowMs = { 1_000L },
+                captureConnectionClose = { null },
+                isSessionLive = { true },
+                recordEvent = events::add,
+                pauseNewStarts = {
+                    starts++
+                    val finish: (Boolean) -> Unit = { finishes += it }
+                    finish
+                },
+            )
+            val f = Fixture(selfHeal = recovery)
+            f.attachWifi()
+            val coordinator = f.coordinator
+            try {
+                coordinator.requestWakeRecovery()
+                assertNull(f.registration.wake)
+                f.invalidated(2, 101, AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+                val failure = IllegalStateException("must not be logged")
+                if (dns) f.effects.dnsFailure = failure else f.effects.underlayFailure = failure
+                f.ready(3, 101, "wifi")
+                coordinator.requestWakeRecovery()
+                assertNull(f.registration.wake)
+                f.scheduler.runNext()
+                assertNull(f.registration.wake)
+                f.scheduler.runNext()
+                assertEquals(1, f.registration.posts)
+                assertEquals(1, starts)
+                assertNull(coordinator.currentRouteLease(f.owner))
+                val stage = if (dns) "DNS_PUBLICATION_FAILED" else "UNDERLAY_APPLY_FAILED"
+                assertEquals(listOf(
+                    "underlay_invalidated reason=BLOCKED",
+                    "underlay_unbound reason=RETRY_EXHAUSTED stage=$stage",
+                ), events)
+                repeat(8) { coordinator.requestWakeRecovery() }
+                assertEquals(1, f.registration.posts)
+                assertTrue(checkNotNull(f.registration.wake).invoke())
+                assertNull(coordinator.currentRouteLease(f.owner))
+                assertTrue(finishes.isEmpty())
+                f.effects.dnsFailure = null
+                f.effects.underlayFailure = null
+                f.invalidated(4, null, AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK)
+                f.ready(5, 101, "wifi", listOf("192.0.2.54"))
+                assertEquals(5L, coordinator.currentRouteLease(f.owner)?.key?.networkRevision)
+                assertEquals("dns:101:192.0.2.54", f.effects.events.last())
+                assertEquals(listOf(true), finishes)
+                assertEquals(listOf(
+                    "underlay_wake_route result=retrying", "underlay_wake_route result=restored",
+                ), events.takeLast(2))
+                coordinator.requestWakeRecovery()
+                assertEquals(1, f.registration.posts)
+            } finally {
+                coordinator.stopAndAwait()
+            }
+        }
+    }
+
+    @Test
+    fun onlyExhaustionOnTheSameUnboundRevisionConsumesTheWakeOnce() {
+        for (race in listOf("success", "superseded", "retired", "inactive", "exhausted")) {
+            var live = true
+            val recovery = AndroidUnderlaySelfHealCoordinator(
+                RecordingRetryScheduler(), { 0L }, { null }, { live }, {},
+            )
+            val f = Fixture(selfHeal = recovery)
+            f.attachWifi()
+            try {
+                f.invalidated(2, 101, AndroidPhysicalNetworkInvalidationReason.LOST)
+                f.effects.dnsFailure = IllegalStateException()
+                f.ready(3, 101, "wifi")
+                f.scheduler.runNext()
+                repeat(4) { f.coordinator.requestWakeRecovery() }
+                assertEquals(0, f.registration.posts)
+                when (race) {
+                    "success" -> f.effects.dnsFailure = null
+                    "superseded" -> {
+                        f.ready(4, 101, "wifi")
+                        f.scheduler.runNext()
+                    }
+                    "retired" -> f.coordinator.retireSelfHeal()
+                    "inactive" -> live = false
+                }
+                f.scheduler.runNext()
+                assertEquals(race, if (race == "exhausted") 1 else 0, f.registration.posts)
+                if (race == "success") {
+                    assertEquals(3L, f.coordinator.currentRouteLease(f.owner)?.key?.networkRevision)
+                }
+                if (race == "exhausted") {
+                    assertTrue(checkNotNull(f.registration.wake).invoke())
+                    f.ready(4, 101, "wifi")
+                    f.scheduler.runNext()
+                    f.scheduler.runNext()
+                    assertNull(f.coordinator.currentRouteLease(f.owner))
+                    assertEquals(1, f.registration.posts)
+                }
+            } finally {
+                f.coordinator.stopAndAwait()
+            }
+        }
+    }
+
+    @Test
+    fun oneWakeDuringFirstPublicationIsDeferredUntilTheExactRetryExhausts() {
+        for (fails in listOf(false, true)) {
+            val recovery = AndroidUnderlaySelfHealCoordinator(
+                RecordingRetryScheduler(), { 0L }, { null }, { true }, {},
+            )
+            val f = Fixture(selfHeal = recovery)
+            f.attachWifi()
+            try {
+                f.invalidated(2, 101, AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+                var calls = 0
+                f.effects.onDns = {
+                    if (++calls == 1) f.coordinator.requestWakeRecovery()
+                    if (fails) Result.failure(IllegalStateException()) else Result.success(Unit)
+                }
+                f.ready(3, 101, "wifi")
+                assertEquals(0, f.registration.posts)
+                if (fails) {
+                    f.scheduler.runNext()
+                    assertEquals(0, f.registration.posts)
+                    f.scheduler.runNext()
+                    assertEquals(1, f.registration.posts)
+                } else {
+                    assertEquals(3L, f.coordinator.currentRouteLease(f.owner)?.key?.networkRevision)
+                }
+            } finally {
+                f.coordinator.stopAndAwait()
+            }
+        }
+    }
+
+    @Test
+    fun reobservationCoalescesAdjacentBroadcastsButNotTheNextWakeAfterDeepSleep() {
+        var elapsed = 0L
+        val recovery = AndroidUnderlaySelfHealCoordinator(
+            RecordingRetryScheduler(), { elapsed }, { null }, { true }, {},
+        )
+        // The fixture holds nanoTime constant, just as a suspended CPU can.
+        val f = Fixture(selfHeal = recovery)
+        f.attachWifi()
+        try {
+            f.invalidated(2, 101, AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+            f.coordinator.requestWakeRecovery()
+            assertTrue(checkNotNull(f.registration.wake).invoke())
+            elapsed = 1_999L
+            f.coordinator.requestWakeRecovery()
+            assertEquals(1, f.registration.posts)
+            elapsed += TimeUnit.HOURS.toMillis(8)
+            f.coordinator.requestWakeRecovery()
+            assertEquals(2, f.registration.posts)
+            assertTrue(checkNotNull(f.registration.wake).invoke())
+            assertNull(f.coordinator.currentRouteLease(f.owner))
+        } finally {
+            f.coordinator.stopAndAwait()
+        }
+    }
+
+    @Test
+    fun blockedOrLostRouteRechecksAreFencedByLiveSessionAndSourceRevision() {
+        for (race in listOf("recovered", "replaced", "retired", "stopped", "inactive", "rejected")) {
+            var live = true
+            val events = mutableListOf<String>()
+            val recovery = AndroidUnderlaySelfHealCoordinator(
+                RecordingRetryScheduler(), { 0L }, { null }, { live }, events::add,
+            )
+            val f = Fixture(selfHeal = recovery)
+            f.attachWifi()
+            try {
+                f.invalidated(2, 101, AndroidPhysicalNetworkInvalidationReason.LOST)
+                f.coordinator.requestWakeRecovery()
+                val check = checkNotNull(f.registration.wake)
+                when (race) {
+                    "recovered" -> f.ready(3, 101, "wifi")
+                    "replaced" -> f.invalidated(3, 202, AndroidPhysicalNetworkInvalidationReason.BLOCKED)
+                    "retired" -> f.coordinator.retireSelfHeal()
+                    "stopped" -> f.coordinator.stopAndAwait()
+                    "inactive" -> live = false
+                    "rejected" -> f.registration.canRegister = false
+                }
+                assertFalse(check())
+                assertFalse(events.any { it.contains("retrying") || it.contains("restored") })
+                if (race == "rejected") {
+                    assertEquals("underlay_wake_route result=rejected", events.last())
+                    f.registration.canRegister = true
+                    f.coordinator.requestWakeRecovery()
+                    assertTrue(checkNotNull(f.registration.wake).invoke())
+                    assertNull(f.coordinator.currentRouteLease(f.owner))
+                    f.coordinator.requestWakeRecovery()
+                    assertEquals(2, f.registration.posts)
+                }
+            } finally {
+                f.coordinator.stopAndAwait()
+            }
+        }
+    }
+
+    @Test
+    fun exhaustedCandidateWithRestoredPreviousLeaseNeverReplacesAHealthyListener() {
+        val recovery = AndroidUnderlaySelfHealCoordinator(
+            RecordingRetryScheduler(), { 0L }, { null }, { true }, {},
+        )
+        val f = Fixture(selfHeal = recovery)
+        f.attachWifi()
+        try {
+            f.effects.onDns = { key ->
+                if (key.networkRevision == 2L) Result.failure(IllegalStateException()) else Result.success(Unit)
+            }
+            f.ready(2, 101, "wifi", listOf("192.0.2.54"))
+            f.scheduler.runNext()
+            f.scheduler.runNext()
+            f.coordinator.requestWakeRecovery()
+            assertNull(f.registration.wake)
+            assertEquals(1L, f.coordinator.currentRouteLease(f.owner)?.key?.networkRevision)
+        } finally {
+            f.coordinator.stopAndAwait()
+        }
+    }
+
+    @Test
     fun anUnusableCellularCandidateDoesNotRetireDownloadsWhenTheSameWifiReturns() {
         val scheduler = RecordingRetryScheduler()
         var captures = 0
@@ -869,6 +1095,15 @@ class AndroidPhysicalUnderlayCoordinatorTest {
         var unregisterFailure: Throwable? = null
         var registerCount = 0
         var unregisterCount = 0
+        var posts = 0
+        var canRegister = true
+        var wake: (() -> Boolean)? = null
+
+        override fun reobserveOnWake(admit: () -> Boolean, complete: (Boolean) -> Unit): Boolean {
+            posts++
+            wake = { (admit() && canRegister).also(complete) }
+            return true
+        }
 
         override fun register() {
             registerCount += 1

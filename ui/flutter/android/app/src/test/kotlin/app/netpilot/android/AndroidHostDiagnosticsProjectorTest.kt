@@ -1,5 +1,7 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.AndroidVpnContinuityDiagnostics
+import app.netpilot.contract.v1.AndroidVpnContinuitySample
 import app.netpilot.contract.v1.UiTelemetryOwnerState
 import app.netpilot.contract.v1.UiTelemetryTerminalKind
 import org.junit.Assert.assertEquals
@@ -8,6 +10,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidHostDiagnosticsProjectorTest {
+    @Test
+    fun `previous listener can be exported while disconnected without implying an active VPN`() {
+        val sample = AndroidVpnContinuitySample.newBuilder()
+            .setAwaitingUnderlay(true)
+            .setHandoffExpired(7L)
+            .build()
+        val observation = AndroidActivityDiagnosticsObservation(
+            runtime = AndroidRuntimeDiagnosticsSnapshot(
+                app = null,
+                device = null,
+                batteryOptimizationIgnored = null,
+                processExits = null,
+                collectionFailures = emptyList(),
+            ),
+            flutter = null,
+            uiTelemetryOwner = null,
+            nativeInput = null,
+            mainLooper = null,
+            vpnDataPlane = null,
+            collectionFailures = emptyList(),
+            observedUnixMs = 1L,
+            vpnContinuity = AndroidVpnContinuityDiagnostics.newBuilder().setPrevious(sample).build(),
+        )
+        val projected = AndroidHostDiagnosticsProjector.project(observation).android
+        assertFalse(projected.hasVpnDataPlane())
+        assertFalse(projected.vpnContinuity.hasCurrent())
+        assertEquals(sample, projected.vpnContinuity.previous)
+        assertFalse(AndroidHostDiagnosticsProjector.project(observation.copy(vpnContinuity = null)).hasAndroid())
+    }
+
     @Test
     fun `telemetry owner remains typed even when Flutter persistence snapshot is unavailable`() {
         val activeTicket = AndroidActivityAsyncTicket(

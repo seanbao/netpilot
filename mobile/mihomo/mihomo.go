@@ -445,6 +445,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 			state.mu.Unlock()
 		}
 	}()
+	continuity := startContinuity()
 	result, err := create(options)
 	if !result.descriptorOwnershipTransferred {
 		closeErr := closeFileDescriptor(ownedFD)
@@ -472,6 +473,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 	// sing-tun wraps FileDescriptor in an os.File and owns it after New returns.
 	state.mu.Lock()
 	state.tun = result.listener
+	state.underlay.continuity = continuity
 	started = true
 	state.mu.Unlock()
 	// Config parsing and sing-tun startup create sizeable short-lived native
@@ -584,6 +586,7 @@ func stopTunLocked() {
 	// open dispatch after Stop has withdrawn its owner/DNS/binding.
 	state.mu.RLock()
 	startingListener := state.tun
+	stopped := sampleTunLocked()
 	state.mu.RUnlock()
 	if gated, ok := startingListener.(interface{ AbortStartupDispatch() }); ok {
 		gated.AbortStartupDispatch()
@@ -592,7 +595,13 @@ func stopTunLocked() {
 	clearInstalledRoutePlanSnapshot()
 	state.mu.Lock()
 	listener := state.tun
-	retireUnderlayLocked()
+	if stopped != nil {
+		lastStoppedTun = stopped
+	}
+	if u := state.underlay; u != nil && u.continuity != nil && u.continuity.retiring != nil {
+		lastStoppedTun = u.continuity.retiring
+	}
+	first, cutoff := retireUnderlayLocked()
 	state.tun = nil
 	state.mu.Unlock()
 	if listener != nil {
@@ -609,6 +618,7 @@ func stopTunLocked() {
 	tunnel.CloseRouteScopedUDPAssociations()
 	if listener != nil {
 		_ = listener.Close()
+		retireTunTransportPools(first, cutoff)
 	}
 	closeTrackedConnections()
 }
@@ -982,6 +992,24 @@ func connectionsJSON(sampleMemory bool) (string, error) {
 		Memory      *uint64                          `json:"memory,omitempty"`
 		NodeTraffic map[string]statistic.NodeTraffic `json:"nodeTraffic"`
 	}{Snapshot: snapshot, Memory: memory, NodeTraffic: snapshot.NodeTraffic})
+	return string(payload), err
+}
+
+// TrafficRatesJSON is the display path. Keep the full diagnostics map
+// and its captured history out of periodic callers, especially when idle.
+func TrafficRatesJSON() (string, error) {
+	if err := requireInitialized(); err != nil {
+		return "", err
+	}
+	upload, download := statistic.DefaultManager.Now()
+	session := statistic.DefaultManager.SessionTraffic()
+	payload, err := json.Marshal(struct {
+		Upload          int64 `json:"upload"`
+		Download        int64 `json:"download"`
+		ActiveCount     int64 `json:"activeCount"`
+		SessionUpload   int64 `json:"sessionUpload"`
+		SessionDownload int64 `json:"sessionDownload"`
+	}{upload, download, int64(statistic.DefaultManager.ActiveCount()), session.Upload, session.Download})
 	return string(payload), err
 }
 

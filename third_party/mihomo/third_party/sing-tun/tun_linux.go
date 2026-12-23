@@ -84,13 +84,13 @@ func (t *NativeTun) FrontHeadroom() int {
 	return 0
 }
 
+// Keep EBADFD distinct from os.ErrClosed. It describes the state of an
+// open device, not ownership of its descriptor. System and Mixed handle
+// retryable states with bounded backoff until the stack is retired.
 func (t *NativeTun) Read(p []byte) (n int, err error) {
 	if t.vnetHdr {
 		n, err = t.tunFile.Read(t.writeBuffer)
 		if err != nil {
-			if errors.Is(err, syscall.EBADFD) {
-				err = os.ErrClosed
-			}
 			return
 		}
 		var sizes [1]int

@@ -417,7 +417,7 @@ class TargetOperationPendingCard extends StatelessWidget {
                                           Text(
                                               '${text('直连 → 代理', 'DIRECT → proxy')}: ${pending.enhancementGrantPermissions.directToProxy}'),
                                           Text(
-                                              '${text('后台比较 / 握手竞速', 'Background comparison / handshake race')}: ${pending.enhancementGrantPermissions.backgroundHandshake} / ${pending.enhancementGrantPermissions.hedge}'),
+                                              '${text('后台比较 / 并发尝试', 'Background comparison / parallel attempts')}: ${pending.enhancementGrantPermissions.backgroundHandshake} / ${pending.enhancementGrantPermissions.hedge}'),
                                           Text(text(
                                               '这些是原审阅的历史信息，不是当前权限、执行或访问成功证明。恢复这里只查询原操作，不会重新授权。',
                                               'This is historical review metadata, not proof of current permission, execution or successful access. Recovery only queries the original action; it cannot grant permission again.')),

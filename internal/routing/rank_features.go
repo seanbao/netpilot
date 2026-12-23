@@ -163,6 +163,10 @@ func normalizeRankFeatures(
 	healthByPath rankHealthIndex,
 	metered bool,
 ) []normalizedFeatures {
+	return normalizeWithArrival(paths, healthByPath, metered, scopedRankOptions{})
+}
+func normalizeWithArrival(paths []BoundPathRef, healthByPath rankHealthIndex, metered bool, opts scopedRankOptions) []normalizedFeatures {
+	arrival := opts.arrival
 	result := make([]normalizedFeatures, len(paths))
 	if len(healthByPath) == 0 {
 		// All missing samples are neutral. Metered cost still depends on
@@ -181,7 +185,29 @@ func normalizeRankFeatures(
 	}
 	phase, later := coverage.phase()
 	completePhase := later >= 2 && later == coverage.starts
-	waiting := func(h PathHealth) uint32 {
+	// Compare only like phases. Never mix a handshake, a response burst
+	// and an unmeasured carrier on the same numeric scale.
+	matched := 0
+	if later < 2 && len(arrival) >= 2 {
+		for _, p := range paths {
+			h := healthByPath.get(pathIdentityOf(p))
+			if h.hasResponseStartTiming() && arrival[p] > 0 {
+				matched++
+			}
+		}
+	}
+	completeBurst := matched >= 2 && matched == coverage.starts
+	partialBurst := matched >= 2 && matched < coverage.starts
+	if opts.assessment != nil {
+		*opts.assessment = deliveryAssessment{burst: completeBurst, partialBurst: partialBurst, measured: completePhase, phase: phase}
+	}
+	waiting := func(path BoundPathRef, h PathHealth) uint32 {
+		if completeBurst {
+			if h.hasResponseStartTiming() {
+				return arrival[path]
+			}
+			return 0
+		}
 		// The later phase is comparable only after independent measurements
 		// on at least two eligible paths. Do not mix phases or assign a zero
 		// delay to unsampled paths.
@@ -202,7 +228,7 @@ func normalizeRankFeatures(
 		if health.EvidenceCount == 0 {
 			continue
 		}
-		latency.observe(uint64(waiting(health)))
+		latency.observe(uint64(waiting(path, health)))
 		throughput.observe(health.ThroughputEWMABPS)
 	}
 	latencyFeature := inverseNormalizedFeature
@@ -212,7 +238,7 @@ func normalizeRankFeatures(
 	for index, path := range paths {
 		identity := pathIdentityOf(path)
 		health, observed := healthByPath.lookup(identity)
-		wait := uint64(waiting(health))
+		wait := uint64(waiting(path, health))
 		result[index] = normalizedFeatures{
 			availability:   availabilityFeature(health, observed),
 			connectLatency: latencyFeature(wait, latency.low, latency.high, health.EvidenceCount > 0),
@@ -222,7 +248,17 @@ func normalizeRankFeatures(
 			throughput:     normalizedFeature(health.ThroughputEWMABPS, throughput.low, throughput.high, health.EvidenceCount > 0),
 		}
 	}
-	if later >= 2 && !completePhase {
+	if partialBurst {
+		// Incomplete coverage cannot change the global feature weights or
+		// compare an opaque arrival against a first-read duration. Only the
+		// paths with the same independently confirmed clock can trade slots.
+		reorderLatencySubset(paths, healthByPath, result, matched, func(p BoundPathRef, h PathHealth) uint32 {
+			if h.hasResponseStartTiming() {
+				return arrival[p]
+			}
+			return 0
+		})
+	} else if later >= 2 && !completePhase {
 		reorderCompletedLatencyFeatures(paths, healthByPath, result, phase, later)
 	}
 	// Refine only the paths measured at 512 KiB. Paths with first-byte
@@ -237,6 +273,12 @@ func normalizeRankFeatures(
 // downstream I/O. Only that subset can use the later exchange to change its
 // ordering. Missing terminal evidence therefore changes no other path's score.
 func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath rankHealthIndex, features []normalizedFeatures, phase deliveryPhase, count int) {
+	reorderLatencySubset(paths, healthByPath, features, count, func(_ BoundPathRef, h PathHealth) uint32 {
+		return phase.wait(h)
+	})
+}
+
+func reorderLatencySubset(paths []BoundPathRef, healthByPath rankHealthIndex, features []normalizedFeatures, count int, waiting func(BoundPathRef, PathHealth) uint32) {
 	type measured struct {
 		index   int
 		waiting uint32
@@ -246,7 +288,7 @@ func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath rankHeal
 	firstOnly := make([]uint16, 0, len(paths)-count)
 	for i, path := range paths {
 		h := healthByPath.get(pathIdentityOf(path))
-		if wait := phase.wait(h); wait > 0 {
+		if wait := waiting(path, h); wait > 0 {
 			mature = append(mature, measured{i, wait})
 			scores = append(scores, features[i].connectLatency)
 		} else if h.hasResponseStartTiming() {

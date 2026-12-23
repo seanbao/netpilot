@@ -663,6 +663,16 @@ func TestTrafficJSONHasStableCounters(t *testing.T) {
 	if err := json.Unmarshal([]byte(payload), &counters); err != nil {
 		t.Fatal(err)
 	}
+	rates, err := TrafficRatesJSON()
+	var light map[string]int64
+	if err != nil || json.Unmarshal([]byte(rates), &light) != nil || len(light) != 5 {
+		t.Fatalf("display counters %q: %v", rates, err)
+	}
+	for _, name := range []string{"upload", "download", "activeCount", "sessionUpload", "sessionDownload"} {
+		if n, ok := light[name]; !ok || n != counters[name] {
+			t.Fatalf("display mismatch for %s", name)
+		}
+	}
 	for _, key := range []string{"upload", "download", "uploadTotal", "downloadTotal", "sessionUpload", "sessionDownload"} {
 		if _, ok := counters[key]; !ok {
 			t.Fatalf("TrafficJSON omitted %q: %s", key, payload)
@@ -909,3 +919,27 @@ var (
 	_ func() (string, error)                           = TrafficJSON
 	_ func() (int32, error)                            = AvailablePort
 )
+
+// Both entry points serve Android. Keep the periodic one independent of
+// the number of opt-in diagnostic fields added over time.
+func BenchmarkTrafficDisplaySample(b *testing.B) {
+	state.mu.Lock()
+	previous := state.initialized
+	state.initialized = true
+	state.mu.Unlock()
+	b.Cleanup(func() { state.mu.Lock(); state.initialized = previous; state.mu.Unlock() })
+	for _, entry := range []struct {
+		name string
+		call func() (string, error)
+	}{{"diagnostics", TrafficJSON}, {"display", TrafficRatesJSON}} {
+		b.Run(entry.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				payload, err := entry.call()
+				if err != nil || payload == "" {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

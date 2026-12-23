@@ -277,3 +277,87 @@ func TestPendingWriterCannotBlockSelectionsOrPublishBeforeRetry(t *testing.T) {
 		t.Fatal("next choice missed the committed failure")
 	}
 }
+
+func TestLearningWriterRecoveryEdge(t *testing.T) {
+	svc, _, _, _, _, _ := enhancementLearningFixture(t)
+	defer svc.Close()
+	store := svc.stateStore()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	b := NewLearningBatch(1)
+	parent, spent := ShareLearningWriterBackoff(ctx, 50*time.Millisecond)
+	w := newLearningWriter(b.Submit(parent, 1), store, true)
+	store.mu.Lock()
+	err := w.lock(store)
+	wake := b.WriterReady()
+	if !errors.Is(err, context.DeadlineExceeded) || wake == nil || spent() == 0 {
+		store.mu.Unlock()
+		t.Fatalf("not scheduled %v", err)
+	}
+	select {
+	case <-wake:
+		store.mu.Unlock()
+		t.Fatal("spurious release")
+	default:
+	}
+	store.mu.Unlock()
+	select {
+	case <-wake:
+	case <-ctx.Done():
+		t.Fatal("did not wake")
+	}
+	if !store.mu.TryLock() {
+		t.Fatal("signal granted ownership")
+	}
+	store.mu.Unlock()
+	b.Submit(ctx, 1)
+	if b.WriterReady() != nil {
+		t.Fatal("reused wake")
+	}
+}
+func TestDeadlineMutexReleaseRace(t *testing.T) {
+	var lock deadlineMutex
+	for range 128 {
+		lock.Lock()
+		ready := make(chan (<-chan struct{}), 8)
+		for range cap(ready) {
+			go func() { ready <- lock.afterRelease() }()
+		}
+		lock.Unlock()
+		for range cap(ready) {
+			select {
+			case <-(<-ready):
+			case <-time.After(time.Second):
+				t.Fatal("lost release")
+			}
+		}
+		if lock.release.Load() != nil {
+			t.Fatal("retained listener")
+		}
+	}
+}
+
+func TestLearningWriterBeforeDrain(t *testing.T) {
+	s, _, _, _, _, _ := enhancementLearningFixture(t)
+	defer s.Close()
+	if s.LearningWriterRelease() != nil {
+		t.Fatal("idle writer parked")
+	}
+	store := s.stateStore()
+	store.mu.Lock()
+	hint := s.LearningWriterRelease()
+	other := s.LearningWriterRelease()
+	store.mu.Unlock()
+	if hint == nil || other != hint {
+		t.Fatal("did not share the same release")
+	}
+	select {
+	case <-hint:
+	default:
+		t.Fatal("waiting after release")
+	}
+	if !store.mu.TryLock() {
+		t.Fatal("signal took ownership")
+	}
+	store.mu.Unlock()
+}

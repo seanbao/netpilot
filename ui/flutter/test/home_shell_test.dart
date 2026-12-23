@@ -21,6 +21,50 @@ import 'support/control_v1_test_support.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  for (final viewport in [const Size(320, 640), const Size(880, 620)]) {
+    testWidgets(
+        'operation errors close or expire without clearing replacements at $viewport',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = viewport;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = HomeController(bridge: testNetPilotBridge());
+      Future<void> fail(String message) => c.runOperation(() async {
+            throw StateError(message);
+          });
+      await fail("first");
+      final original = c.state.operation.error!;
+      await tester.pumpWidget(_wrap(
+          language: AppLanguage.zh,
+          child: ListenableBuilder(
+              listenable: c,
+              builder: (context, _) => HomeShell(
+                  route: HomeRoute.home,
+                  page: const SizedBox(),
+                  operation: c.state.operation,
+                  onDismissOperationError: c.dismissOperationError,
+                  onRouteSelected: (_) {}))));
+      expect(find.text('操作未完成，请重试。'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('dismiss-operation-error')));
+      await tester.pumpAndSettle();
+      expect(c.state.operation.error, isNull);
+      await fail("second");
+      await tester.pump(const Duration(seconds: 6));
+      await fail("third");
+      c.dismissOperationError(original);
+      await tester.pump(const Duration(seconds: 3));
+      expect(c.state.operation.error?.detail, contains('third'));
+      await tester.pump(const Duration(seconds: 5));
+      expect(c.state.operation.error, isNull);
+      await fail("pending");
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+      await tester.pump(const Duration(seconds: 9));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('access and profiles advance only the visible session clock',
       (tester) async {
     tester.view.devicePixelRatio = 1;

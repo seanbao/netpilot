@@ -102,6 +102,8 @@ type RouteScopedTCPTransferWindow struct {
 // lets a trusted queue accept an event once; it is not routing permission.
 type RouteScopedTCPOutcome struct {
 	shortExchangeElapsed time.Duration
+	smallBurstWait       time.Duration
+	smallBurstBand       uint32
 	postHelloWait        time.Duration
 	postHelloReply       bool
 	initialDataWait      time.Duration
@@ -600,7 +602,7 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 	// An ordinary fallback must not inherit its predecessor's instruction.
 	sel := flow.facts.Selection
 	primary := sel.ActualAttemptLane == "rank_selected" && sel.RankSelectedCandidateIdentity == flow.facts.CandidateIdentity
-	if (primary || sel.ActualAttemptLane == "tls_hello_race") && isRouteScopedCoreTicket(p.selectionTicket) {
+	if (primary || sel.ActualAttemptLane == "tls_hello_race" || sel.ActualAttemptLane == "tcp_connect_race") && isRouteScopedCoreTicket(p.selectionTicket) {
 		fixed := requestedAddress != "" && requestedAddress == p.resolution.literalOrigin
 		mapped := p.resolution.DestinationIsFakeIP && p.resolution.HostSource == "fake_ip" && p.resolution.HostConfidence == "current_mapping"
 		if primary && p.helloReceipt == nil && (fixed || mapped) && p.resolution.Host != "" {
@@ -624,7 +626,7 @@ func newRouteScopedTCPFlow(p *routeScopedProxy, m *C.Metadata, conn C.Conn, dial
 			// for minutes. After an actual overlapping challenger win, the
 			// first post-handoff two-way exchange can establish availability
 			// before EOF. Never infer it from the handshake itself.
-			flow.reportColdWinner = flow.measureAfter > 0 && sel.ActualAttemptLane == "tls_hello_race" &&
+			flow.reportColdWinner = flow.measureAfter > 0 && (sel.ActualAttemptLane == "tls_hello_race" || sel.ActualAttemptLane == "tcp_connect_race") &&
 				sel.RankBasis == "original_rule_preferred" && sel.RankSelectedCandidateIdentity != "" &&
 				sel.RankSelectedCandidateIdentity != sel.SelectedCandidateIdentity
 			flow.preferBlock = flow.preferBlock || !primary
@@ -882,6 +884,7 @@ type routeScopedTCPConn struct {
 	firstReadAt                  atomic.Int64
 	firstReadEnd                 atomic.Int64
 	shortExchange                atomic.Pointer[scopedShortExchange]
+	smallBurst                   atomic.Pointer[scopedSmallBurst]
 	postHelloEnd                 atomic.Pointer[scopedPostHelloEnd]
 	openingEnded                 atomic.Int64  // write half-close offset, only when both counters still match
 	openingTotals                atomic.Uint64 // bounded upload/download pair, frozen together on a real read
@@ -1590,6 +1593,9 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 		}
 	}
 	if terminal {
+		if !closeFailed && !facts.TLSReplyExcluded && down < initialResponseBytes {
+			o.smallBurstWait, o.smallBurstBand = c.captureSmallBurst(now, up, down)
+		}
 		// A bidirectional reply and a quiet wait serve different purposes.
 		// Never turn either into clean-close or completed-download evidence.
 		if closeFailed && up > 0 && down > 0 && up <= 256<<10 && down <= 256<<10 && c.peerEOF.Load() &&
@@ -1613,7 +1619,7 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 		}
 		if !closeFailed && c.shortExchange.Load() != nil {
 			o.shortExchangeElapsed, o.postHelloReply = c.captureShortExchange(now, facts.Selection.RankBasis == "short_connection_exploration")
-			if end != nil && end.matches(now, up, down) && !c.transferIOFailed() {
+			if end != nil && end.blocked >= 4*time.Second && end.matches(now, up, down) && !c.transferIOFailed() {
 				o.postHelloWait = end.blocked
 			}
 		}
@@ -1668,6 +1674,18 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 			x.readSince.Store(int64(exchangeRead.Sub(c.flow.started)) + 1)
 		}
 	}
+	// A local consumer paused between reads must not charge that time to
+	// the remote path. Only time the bounded first burst, never bulk I/O.
+	burstRead := exchangeRead
+	reading := c.smallBurst.Load()
+	if reading != nil {
+		if !reading.reading.CompareAndSwap(false, true) {
+			c.smallBurst.Store(nil)
+			reading = nil
+		} else if burstRead.IsZero() {
+			burstRead = time.Now()
+		}
+	}
 	n, err := c.Conn.Read(b)
 	if firstRead {
 		c.endFirstRead()
@@ -1717,9 +1735,15 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 	}
 	if n > 0 {
 		total := c.download.Add(uint64(n))
+		if burst := c.smallBurst.Load(); burst != nil {
+			burst.observe(c, b[:n], total, burstRead, false)
+		}
 		c.observeBulkRead(n, total)
 		c.observeAdapterReturn()
 		c.observeProgress(false, false, total)
+	}
+	if reading != nil {
+		reading.reading.Store(false)
 	}
 	return n, err
 }
@@ -1746,6 +1770,9 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 		if offer := singleRecordClientHelloForName(b, host); offer != nil {
 			confirmedName = offer.matchesObservedName && offer.psks == 0
 			helloBytes = uint64(len(b))
+			if smallBurstOffer(offer) {
+				c.smallBurst.Store(&scopedSmallBurst{offer: offer, up: helloBytes, h2: offer.protocols["h2"]})
+			}
 			if singleStreamTLSOffer(*offer) {
 				c.shortExchange.Store(&scopedShortExchange{offer: offer})
 			}
@@ -1790,6 +1817,9 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 	}
 	if n > 0 {
 		total := c.upload.Add(uint64(n))
+		if burst := c.smallBurst.Load(); burst != nil && !firstWrite {
+			burst.observe(c, b[:n], total, time.Time{}, true)
+		}
 		if !firstWrite && total <= 4096 && c.flow != nil && c.download.Load() == 0 {
 			c.extendQuietWrite(n, total, time.Now())
 		}

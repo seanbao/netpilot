@@ -186,12 +186,12 @@
     ],
     "platform": "PLATFORM_ANDROID",
     "platformVersion": "Android 15",
-    "schemaFingerprint": "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1",
+    "schemaFingerprint": "sha256:cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25",
     "selectedProtocolVersion": 1
   },
   "protocolVersion": 1,
   "requestId": "req-negotiate-maximal",
-  "schemaFingerprint": "sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1",
+  "schemaFingerprint": "sha256:cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25",
   "traceContext": {
     "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-a2fb4a1d1a96d312-01",
     "tracestate": "netpilot=android"

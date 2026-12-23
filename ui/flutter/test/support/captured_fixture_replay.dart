@@ -63,9 +63,11 @@ const capturedFixtureFingerprint =
 // 3677 to d71f adds OP123 batch and display-only route evidence. Stripping
 // these fields, message and enum recovers the previous descriptor exactly.
 // c938 to f9c3 adds only the direct address-family explanation.
+// ca80 to 224c adds only RuntimeSelectionDetail.TCP_CONNECT_RACE (29).
+// 224c to cff2 adds only Android host VPN continuity diagnostics.
 // No captured request, response or operation closure is rewritten.
 const _targetFingerprint =
-    'sha256:ca80b13901e6ac7c187925b102fb08f0a25b8ec18d7e97f02428bd6580ad5ae1';
+    'sha256:cff21ae04dc8a11fcb8402e131eb69df189b895635ff34b6869da32096ac4e25';
 const _root = 'android/app/src/test/resources';
 const _bindings = <String, (String, Set<String>)>{
   'ordinary_datagram_six_current': (
