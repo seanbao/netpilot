@@ -1064,6 +1064,7 @@ func (o *ScopedEnhancementTCPOutcome) helloObservation(r *tunnel.RouteScopedTLSH
 		PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1],
 		WinnerCandidateIdentity: r.WinnerIdentity(), WinnerAttemptID: r.AttemptID(),
 		ClientHelloToServerHelloUS: uint64(wait.Microseconds()), ObservedAtUnixMS: r.CleanupAcknowledgedAt().UnixMilli(),
-		UnansweredLeadMS: r.UnansweredLead().Milliseconds(),
+		UnansweredLeadMS:     r.UnansweredLead().Milliseconds(),
+		PeerWaitLowerBoundMS: r.PeerWaitLowerBound().Milliseconds(),
 	}, t
 }

@@ -13,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 	"github.com/seanbao/netpilot/internal/model"
 )
 
 const (
+	runtimeHistoryBusyTimeout      = "PRAGMA busy_timeout = 10000"
 	runtimeHistoryDatabasePageSize = 4096
 	maxRuntimeHistoryDatabaseBytes = 128 * 1024 * 1024
 	// D3 co-locates runtime history, the current Core projection, and one exact
@@ -30,17 +32,19 @@ const (
 	maxCoreStateDatabaseBytes            = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes
 	maxRuntimeHistoryRecordPayloadBytes  = 1024 * 1024
 	maxRuntimeHistoryProfilePayloadBytes = 32 * 1024 * 1024
-	runtimeHistoryDatabaseSchemaVersion  = 9
+	runtimeHistoryDatabaseSchemaVersion  = 10
 )
 
 // Physical predecessor with the complete v4/v5 GC migration committed.
 const coreGCWitnessDatabaseSchemaVersion = 6
 const speedPriorDatabaseSchemaVersion = 7
 const targetEvidenceDatabaseSchemaVersion = 8
+const interactionDatabaseSchemaVersion = 9
 
 type sqliteRuntimeHistoryStore struct {
-	path string
-	db   *sql.DB
+	openingWriter sync.Mutex // Single optional writer. Close drains it before releasing the database.
+	path          string
+	db            *sql.DB
 }
 
 type sqliteQueryer interface {
@@ -124,7 +128,7 @@ func (store *sqliteRuntimeHistoryStore) initializeConnection() error {
 		}
 	}
 	pragmas := []string{
-		"PRAGMA busy_timeout = 10000",
+		runtimeHistoryBusyTimeout,
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA journal_mode = DELETE",
 		"PRAGMA synchronous = FULL",
@@ -237,7 +241,7 @@ CHECK (installed_generation > 0)`); err != nil {
 		}
 		schemaVersion = coreGCWitnessDatabaseSchemaVersion
 	}
-	if schemaVersion == coreGCWitnessDatabaseSchemaVersion || schemaVersion == speedPriorDatabaseSchemaVersion || schemaVersion == targetEvidenceDatabaseSchemaVersion {
+	if schemaVersion == coreGCWitnessDatabaseSchemaVersion || schemaVersion == speedPriorDatabaseSchemaVersion || schemaVersion == targetEvidenceDatabaseSchemaVersion || schemaVersion == interactionDatabaseSchemaVersion {
 		tx, err := store.beginWrite()
 		if err != nil {
 			return err
@@ -281,7 +285,7 @@ func upgradeCoreTables(tx *sql.Tx, physical int) error {
 	if physical == runtimeHistoryDatabaseSchemaVersion {
 		return nil
 	}
-	if physical != coreGCWitnessDatabaseSchemaVersion && physical != speedPriorDatabaseSchemaVersion && physical != targetEvidenceDatabaseSchemaVersion {
+	if physical != coreGCWitnessDatabaseSchemaVersion && physical != speedPriorDatabaseSchemaVersion && physical != targetEvidenceDatabaseSchemaVersion && physical != interactionDatabaseSchemaVersion {
 		return errors.New("core state: unexpected physical predecessor")
 	}
 	if physical < targetEvidenceDatabaseSchemaVersion {
@@ -291,6 +295,9 @@ func upgradeCoreTables(tx *sql.Tx, physical int) error {
 		}
 	}
 	if err := validateTargetEvidenceSchema(tx); err != nil {
+		return err
+	}
+	if err := createOpeningSchema(tx); err != nil {
 		return err
 	}
 	if err := createInteractionSchema(tx); err != nil {
@@ -360,7 +367,12 @@ func validateRuntimeHistorySQLiteSchema(db *sql.DB) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&physicalVersion); err != nil {
 		return err
 	}
-	if physicalVersion >= 9 {
+	if physicalVersion >= 10 {
+		if err := validateOpeningSchema(db); err != nil {
+			return err
+		}
+	}
+	if physicalVersion >= interactionDatabaseSchemaVersion {
 		if err := validateInteractionSchema(db); err != nil {
 			return err
 		}
@@ -933,6 +945,8 @@ func (store *sqliteRuntimeHistoryStore) Close() error {
 	if store == nil || store.db == nil {
 		return nil
 	}
+	store.openingWriter.Lock()
+	defer store.openingWriter.Unlock()
 	if err := store.db.Close(); err != nil {
 		return fmt.Errorf("runtime history: close database: %w", err)
 	}

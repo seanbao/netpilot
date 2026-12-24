@@ -178,6 +178,7 @@ func (t *runtimeScopedSelectionTicket) rankFirstDelivery(ctx context.Context, ra
 	}
 	input.PreviousRoutePlan = nil
 	input.InteractionWinner, input.InteractionAgainst = d.winner, d.against
+	t.historyRead.short = true
 	input.ValidUntilUnixMS = min(input.ValidUntilUnixMS, d.until)
 	r, err := ranker.Rank(input)
 	if err != nil || r.Plan.ReasonCode != routing.RoutePlanReasonInteractionHistory || len(r.OrderedCandidateIdentities) < 2 ||

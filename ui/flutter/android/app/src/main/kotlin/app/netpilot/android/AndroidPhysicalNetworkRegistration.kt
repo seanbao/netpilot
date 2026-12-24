@@ -64,6 +64,7 @@ internal data class AndroidPhysicalNetworkCapabilitiesChanged(
 internal data class AndroidPhysicalNetworkLinkPropertiesChanged(
     val networkHandle: Long,
     val linkProperties: AndroidPhysicalNetworkLinkProperties,
+    val learningLink: AndroidLearningLink? = null,
 ) : AndroidPhysicalNetworkCallbackEvent<Nothing>
 
 internal data class AndroidPhysicalNetworkLost(
@@ -103,7 +104,7 @@ internal class AndroidPhysicalNetworkCallbackDispatcher<NetworkValue : Any>(
             is AndroidPhysicalNetworkCapabilitiesChanged ->
                 reducer.onCapabilitiesChanged(event.networkHandle, event.capabilities)
             is AndroidPhysicalNetworkLinkPropertiesChanged ->
-                reducer.onLinkPropertiesChanged(event.networkHandle, event.linkProperties)
+                reducer.onLinkPropertiesChanged(event.networkHandle, event.linkProperties, event.learningLink)
             is AndroidPhysicalNetworkLost -> reducer.onLost(event.networkHandle)
             is AndroidPhysicalNetworkBlockedStatusChanged ->
                 reducer.onBlockedStatusChanged(event.networkHandle, event.blocked)
@@ -259,6 +260,7 @@ internal class AndroidPhysicalNetworkRegistration(
                     networkHandle = network.networkHandle,
                     sdkInt = sdkInt,
                 ),
+                learningLink = linkProperties.learningLink(sdkInt),
             )
             postEvent(event)
         }
@@ -503,7 +505,7 @@ internal class AndroidPhysicalNetworkRegistration(
     }
 }
 
-private fun NetworkCapabilities.toPhysicalNetworkCapabilities(
+internal fun NetworkCapabilities.toPhysicalNetworkCapabilities(
     sdkInt: Int,
 ): AndroidPhysicalNetworkCapabilities = AndroidPhysicalNetworkCapabilities(
     hasInternet = hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
@@ -529,13 +531,12 @@ private fun NetworkCapabilities.toPhysicalNetworkCapabilities(
     },
 )
 
-private fun LinkProperties.toPhysicalNetworkLinkProperties(
+internal fun LinkProperties.toPhysicalNetworkLinkProperties(
     bootIdentity: String?,
     networkHandle: Long,
     sdkInt: Int,
 ): AndroidPhysicalNetworkLinkProperties {
-    val unusable = OsConstants.IFA_F_DEPRECATED or OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED
-    val usable = linkAddresses.filter { it.flags and unusable == 0 }
+    val usable = usableAddresses()
     val addresses = usable.map { it.address }
     return AndroidPhysicalNetworkLinkProperties(
         interfaceName = interfaceName?.trim().orEmpty(),
@@ -552,3 +553,22 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties(
         stableUnderlaySHA256 = stableUnderlayProof(bootIdentity, networkHandle, sdkInt),
     )
 }
+
+private fun LinkProperties.usableAddresses() = linkAddresses.filter {
+    it.flags and (OsConstants.IFA_F_DEPRECATED or OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED) == 0
+}
+
+// Deliberately independent of the API 33 route-type requirement for strict continuity.
+// Read only immutable callback arguments, with no device location or Wi-Fi identifiers.
+internal fun LinkProperties.learningLink(sdk: Int): AndroidLearningLink = runCatching {
+    AndroidLearningLink.capture(
+        sdk = sdk,
+        addresses = usableAddresses().map { it.address to it.prefixLength },
+        gateways = routes.filter { it.isDefaultRoute }.mapNotNull { it.gateway }.filterNot { it.isAnyLocalAddress },
+        resolvers = dnsServers,
+        privateDNS = if (sdk >= Build.VERSION_CODES.P) {
+            if (isPrivateDnsActive) "active:${privateDnsServerName.orEmpty()}" else "inactive"
+        } else "unsupported",
+        sign = AndroidMihomoControllerSecrets::stableUnderlayProof,
+    )
+}.getOrElse { AndroidLearningLink.missing(sdk) }

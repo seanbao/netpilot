@@ -11,6 +11,7 @@ import (
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/resolver"
@@ -45,6 +46,7 @@ type Hysteria2 struct {
 // The gate belongs to this generation so a slow handshake on the old network
 // cannot stall a new one. Hysteria2.mu protects the gate, never network I/O.
 type hysteria2Session struct {
+	link       *transportstats.Session // Written and bound only by the serialized opener.
 	generation uint64
 	client     *hysteria2.Client
 	realm      *http.Client
@@ -117,6 +119,17 @@ func (h *Hysteria2) newSession(generation uint64) (*hysteria2Session, error) {
 		opts.RealmOptions = &ro
 	}
 	opts.Context, s.cancel = context.WithCancel(context.Background())
+	// A new underlying connection can be dialed inside a live sing-quic
+	// client. Pin the session returned by this exact open, including reconnects.
+	if dial := opts.QuicDialer; dial != nil && opts.RealmOptions == nil {
+		opts.QuicDialer = qtls.QuicDialerFunc(func(ctx context.Context, addr string, d qtls.PacketDialer, tc *tls.Config, qc *quic.Config, early bool) (net.PacketConn, *quic.Conn, error) {
+			pc, q, err := dial.DialContext(ctx, addr, d, tc, qc, early)
+			if err == nil {
+				s.link = transportstats.QUIC(q)
+			}
+			return pc, q, err
+		})
+	}
 	client, err := hysteria2.NewClient(opts)
 	if err != nil {
 		s.cancel()
@@ -253,7 +266,11 @@ func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (C.Co
 	if err != nil {
 		return nil, err
 	}
+	previous := s.link
 	c, err := s.client.DialConn(openCtx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
+	if err == nil {
+		s.link.Bind(ctx, previous == s.link)
+	}
 	if err = h.release(s, err); err != nil {
 		if c != nil {
 			_ = c.Close()
@@ -284,7 +301,11 @@ func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadat
 	if err != nil {
 		return nil, err
 	}
+	previous := s.link
 	pc, err := s.client.ListenPacket(openCtx)
+	if err == nil {
+		s.link.Bind(ctx, previous == s.link)
+	}
 	if err = h.release(s, err); err != nil {
 		if pc != nil {
 			_ = pc.Close()

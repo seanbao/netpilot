@@ -17,6 +17,7 @@ EXPECTED_DOCS = frozenset(
     {
         "README.md",
         "architecture.md",
+        "plain-tcp-opening.md",
         "product-capabilities.md",
         "smart-routing.md",
     }

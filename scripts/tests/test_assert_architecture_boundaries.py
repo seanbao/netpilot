@@ -5064,7 +5064,7 @@ class ArchitectureBoundaryTest(unittest.TestCase):
             core.write_text(core_source, encoding="utf-8")
             sqlite = appservice / "runtime_history_sqlite.go"
             sqlite_source = (
-                "const runtimeHistoryDatabaseSchemaVersion  = 9\n"
+                "const runtimeHistoryDatabaseSchemaVersion  = 10\n"
                 "const maxCoreStateDatabaseOverheadBytes = 1\n"
                 "const maxCore = 2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes + maxCoreStateDatabaseOverheadBytes\n"
                 "// CREATE TABLE IF NOT EXISTS core_state_meta\n"
@@ -5143,12 +5143,12 @@ class ArchitectureBoundaryTest(unittest.TestCase):
                     "coreStateSQLiteStorageSchema = 33",
                 ),
                 "previous_physical_schema": (
-                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 9", "runtimeHistoryDatabaseSchemaVersion  = 8"),
-                    "runtimeHistoryDatabaseSchemaVersion  = 9",
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 10", "runtimeHistoryDatabaseSchemaVersion  = 9"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 10",
                 ),
                 "future_physical_schema": (
-                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 9", "runtimeHistoryDatabaseSchemaVersion  = 10"),
-                    "runtimeHistoryDatabaseSchemaVersion  = 9",
+                    sqlite, sqlite_source.replace("runtimeHistoryDatabaseSchemaVersion  = 10", "runtimeHistoryDatabaseSchemaVersion  = 11"),
+                    "runtimeHistoryDatabaseSchemaVersion  = 10",
                 ),
                 "legacy_json_authority": (
                     persistence,

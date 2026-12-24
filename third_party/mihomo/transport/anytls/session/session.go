@@ -14,6 +14,7 @@ import (
 
 	"github.com/metacubex/mihomo/common/buf"
 	"github.com/metacubex/mihomo/common/pool"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/anytls/padding"
@@ -21,6 +22,7 @@ import (
 )
 
 type Session struct {
+	link     *transportstats.Session
 	conn     net.Conn
 	connLock sync.Mutex
 
@@ -57,6 +59,7 @@ func NewClientSession(conn net.Conn, _padding *atomic.Pointer[padding.PaddingFac
 	s := &Session{
 		conn:        conn,
 		isClient:    true,
+		link:        transportstats.TCP(conn),
 		sendPadding: true,
 		padding:     _padding,
 	}
@@ -258,7 +261,7 @@ func (s *Session) recvLoop() error {
 				delete(s.streams, sid)
 				s.streamLock.Unlock()
 				if ok {
-					stream.closeLocally()
+					_ = stream.finish(net.ErrClosed, false, hdr.Length() == 0 && s.isClient)
 				}
 			case cmdWaste:
 				if hdr.Length() > 0 {

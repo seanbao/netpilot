@@ -90,6 +90,7 @@ internal data class AndroidPhysicalNetworkReady<NetworkValue : Any>(
     val ipv6Available: Boolean = false,
     val stableUnderlaySHA256: String = "",
     val routingAddresses: Set<String> = emptySet(),
+    val learningLink: AndroidLearningLink? = null,
 ) : AndroidPhysicalNetworkUpdate<NetworkValue> {
     init {
         require(ownerGeneration > 0L) { "physical network owner generation must be positive" }
@@ -173,6 +174,7 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
         val handle: Long,
         var capabilities: AndroidPhysicalNetworkCapabilities? = null,
         var linkProperties: AndroidPhysicalNetworkLinkProperties? = null,
+        var learningLink: AndroidLearningLink? = null,
         var blocked: Boolean? = false,
     )
 
@@ -264,10 +266,14 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
     fun onLinkPropertiesChanged(
         networkHandle: Long,
         linkProperties: AndroidPhysicalNetworkLinkProperties,
+        learningLink: AndroidLearningLink? = null,
     ): AndroidPhysicalNetworkUpdate<NetworkValue>? = synchronized(lock) {
         if (!acceptingCallbacks) return@synchronized null
         val current = candidate?.takeIf { it.handle == networkHandle }
             ?: return@synchronized null
+        // Keep the latest hint for a future publication. A shadow measurement alone
+        // cannot cause a revision, notify observers or trigger a route transition.
+        current.learningLink = learningLink
         if (current.linkProperties == linkProperties) return@synchronized null
         current.linkProperties = linkProperties
         evaluateLocked(current)
@@ -398,6 +404,7 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
             ipv4Available = linkProperties.ipv4Available,
             ipv6Available = linkProperties.ipv6Available,
             routingAddresses = linkProperties.routingAddresses,
+            learningLink = current.learningLink,
             stableUnderlaySHA256 = AndroidStableUnderlayProof.bindCapabilities(
                 linkProof = linkProperties.stableUnderlaySHA256,
                 transport = capabilities.transport.name,

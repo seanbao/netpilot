@@ -538,6 +538,12 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if normal == v.hrr || normal && wait <= 0 || !normal && wait != 0 {
 				t.Fatal("incorrect ServerHello/HRR timing", wait, normal)
 			}
+			if (v.hrr || v.fastPrimary || writeFailure || lazyTimeout) && r.PeerWaitLowerBound() != 0 {
+				t.Fatal("serial, failed or retry participant created a peer wait")
+			}
+			if v.name == "TLS13" && r.PeerWaitLowerBound() < r.UnansweredLead()+r.DialDuration()+wait {
+				t.Fatal("censored wait did not include original dial, stagger and completed ServerHello")
+			}
 			if premature.Load() || r.CleanupAcknowledgedAt().After(ingress.inbound.first) || first.accepts.Load() != 1 || int(second.accepts.Load()) != index {
 				t.Fatal("cleanup/publication order or accepts", premature.Load(), first.accepts.Load(), second.accepts.Load())
 			}
@@ -891,7 +897,7 @@ func TestScopedTLSHelloThirdReplacesOnlyClosedTransport(t *testing.T) {
 			resp.Body.Close()
 			awaitHelloTest(t, f.done)
 			r := awaitHelloTest(t, p.receipts)
-			if r.UnansweredLead() != 0 {
+			if r.UnansweredLead() != 0 || r.PeerWaitLowerBound() != 0 {
 				t.Fatal("replacement was treated as a delayed normal pair")
 			}
 			if resp.StatusCode != http.StatusNoContent || len(resp.TLS.VerifiedChains) == 0 || requests.Load() != 1 ||

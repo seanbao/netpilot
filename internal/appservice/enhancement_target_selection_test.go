@@ -1133,6 +1133,22 @@ func testTLSHelloWinnerObservation(t *testing.T, winner int) {
 		t.Fatal("wrong attempt emitted evidence")
 	}
 	w.observation = observation
+	for _, bad := range []struct{ lead, bound int64 }{{-1, 1}, {1, -1}, {2, 1}, {1, 20}, {0, 2}} {
+		w.observation.UnansweredLeadMS, w.observation.PeerWaitLowerBoundMS = bad.lead, bad.bound
+		if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
+			t.Fatalf("invalid peer wait interval accepted: %+v", bad)
+		}
+	}
+	w.observation = observation
+	w.observation.UnansweredLeadMS, w.observation.PeerWaitLowerBoundMS = 1, 2
+	if winner == 1 {
+		observation = w.observation
+	} else {
+		if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
+			t.Fatal("replacement manufactured a peer wait")
+		}
+		w.observation = observation
+	}
 	r, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
 	if err != nil || r.Accepted != 1 {
 		t.Fatal(r, err)

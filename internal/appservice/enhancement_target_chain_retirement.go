@@ -467,6 +467,7 @@ func (l *RuntimeEnhancementTargetLearner) RetireTransferChains(ctx context.Conte
 		if !found {
 			entry.transfer = cloneScopedTransferState(entry.transfer)
 			entry.transfer.ChainRetirements = append(entry.transfer.ChainRetirements, retirement)
+			entry.openingRevision = nil
 			next.entries[guard.key] = entry
 			changed = true
 		}

@@ -167,6 +167,10 @@ func (e *runtimeEnhancementTargetLearningEntry) retainConfirmed(raw runtimeEnhan
 			if err != nil {
 				return false
 			}
+			// Dropping previously authenticated evidence also discards its
+			// in-flight shadow version. A rejected addition alone must
+			// preserve the complete original private projection.
+			e.openingRevision = nil
 			e.snapshot = current
 		}
 	}
@@ -196,11 +200,12 @@ func (e *runtimeEnhancementTargetLearningEntry) stored(key runtimeEnhancementLea
 // original source again on each side of I/O without cloning the entire
 // window history just to distinguish established flows from fresh attempts.
 type scopedAdmission struct {
-	w        RuntimeEnhancementTargetOutcomeWitness
-	lease    *RuntimeEnhancementExecutionLease
-	flow     *RuntimeEnhancementTargetFlow
-	order    string
-	datagram *scopedDatagramReceipt
+	transport *transportRecord
+	w         RuntimeEnhancementTargetOutcomeWitness
+	lease     *RuntimeEnhancementExecutionLease
+	flow      *RuntimeEnhancementTargetFlow
+	order     string
+	datagram  *scopedDatagramReceipt
 }
 
 func (a scopedAdmission) current(checks *learningSourceChecks) bool {

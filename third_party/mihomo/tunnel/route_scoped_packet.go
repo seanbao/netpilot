@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/component/nat"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/sniffer"
@@ -677,6 +678,7 @@ type routeScopedUDPFailedSetup struct {
 // Bidirectional receipts require a real full write and matching pre-DNAT
 // read. Setup failures have their own custody and never own an association.
 type RouteScopedUDPOutcome struct {
+	transport   transportstats.Sample
 	association *RouteScopedUDPAssociation
 	failedSetup *routeScopedUDPFailedSetup
 	facts       RouteScopedUDPOutcomeFacts
@@ -845,7 +847,7 @@ func listenRouteScopedPacket(parent context.Context, p *routeScopedProxy, m *C.M
 	}
 	generation := statistic.UnderlayGeneration()
 	started := time.Now()
-	pc, err := p.entry.ListenPacketContext(ctx, m)
+	pc, err := p.entry.ListenPacketContext(p.meterContext(ctx), m)
 	current := p.leafInvoked.Load() && p.allocationCurrent(ctx, m) && ctx.Err() == nil
 	if err != nil || pc == nil || !current {
 		if pc != nil {
@@ -888,6 +890,9 @@ func listenRouteScopedPacket(parent context.Context, p *routeScopedProxy, m *C.M
 		a.admitted = observer.AdmitRouteScopedUDPAssociation(a)
 	}
 	attempt := &routeScopedUDPAttempt{raw: pc, io: pc, association: a, samplingStopped: true}
+	if a.admitted {
+		attempt.meter = p.link.Promote()
+	}
 	if observer, ok := p.execution.permit.(interface {
 		RouteScopedUDPSamplingControl(*RouteScopedUDPAssociation) func() bool
 	}); ok && a.admitted {

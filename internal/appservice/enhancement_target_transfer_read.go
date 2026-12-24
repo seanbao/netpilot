@@ -873,7 +873,8 @@ type RuntimeEnhancementTLSHelloRace struct {
 	PrimaryCandidateIdentity, SecondaryCandidateIdentity, WinnerCandidateIdentity, WinnerAttemptID string
 	ClientHelloToServerHelloUS                                                                     uint64
 	ObservedAtUnixMS                                                                               int64
-	UnansweredLeadMS                                                                               int64 `json:"-"` // In-process lower bound only. Never restored from diagnostics.
+	UnansweredLeadMS                                                                               int64 `json:"-"` // Start offset of the later dial.
+	PeerWaitLowerBoundMS                                                                           int64 `json:"-"` // From the still silent dial to the winner's complete ServerHello. Zero if unknown.
 }
 
 func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhancementLearningKey, w RuntimeEnhancementTargetOutcomeWitness, f RuntimeEnhancementTargetOutcome, now int64) runtimeEnhancementTargetLearningEntry {
@@ -906,6 +907,15 @@ func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhanc
 		r.WinnerCandidateIdentity != f.CandidateIdentity || r.WinnerCandidateIdentity != ids[first] && r.WinnerCandidateIdentity != ids[second] ||
 		r.WinnerAttemptID != f.AttemptID || r.ObservedAtUnixMS < f.StartedAtUnixMS || r.ObservedAtUnixMS < p.issued || r.ObservedAtUnixMS >= p.until || r.ObservedAtUnixMS > now ||
 		(r.ClientHelloToServerHelloUS == 0) != retry || r.ClientHelloToServerHelloUS > 6_000_000 || e.lastTLSHelloRace != nil && r.ObservedAtUnixMS <= e.lastTLSHelloRace.ObservedAtUnixMS {
+		return e
+	}
+	// A cancellation cannot supply an actual loser RTT or a failure. Only
+	// an original pair has a meaningful start offset. The two rounded-down
+	// component durations cannot exceed their combined interval.
+	if r.PeerWaitLowerBoundMS != 0 && (retry || first != 0 || second != 1 || r.WinnerCandidateIdentity != ids[1] ||
+		r.UnansweredLeadMS <= 0 || r.UnansweredLeadMS > r.PeerWaitLowerBoundMS ||
+		r.PeerWaitLowerBoundMS-r.UnansweredLeadMS < int64(r.ClientHelloToServerHelloUS/1000) ||
+		r.PeerWaitLowerBoundMS > 6000 || r.PeerWaitLowerBoundMS > r.ObservedAtUnixMS-p.issued+1) {
 		return e
 	}
 	// Only the two competing sockets count. Participation alone says

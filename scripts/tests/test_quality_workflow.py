@@ -339,6 +339,7 @@ class QualityWorkflowContractTest(unittest.TestCase):
         ):
             for packages in (
                 "./common/queue ./common/singledo ./component/fakeip ./component/profile/cachefile",
+                "./common/transportstats ./transport/tuic/v4 ./transport/tuic/v5",
                 "./dns ./component/resolver",
                 "./component/http ./component/proxydialer",
                 "./listener/sing_tun",

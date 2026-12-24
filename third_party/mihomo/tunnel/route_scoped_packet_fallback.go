@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/pool"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/sniffer"
 	C "github.com/metacubex/mihomo/constant"
@@ -45,6 +46,7 @@ func routeScopedQUICInitialTimeout() time.Duration {
 // Each attempt keeps its own peer receipt, byte counters and monitor tracker.
 // Only the scoped ingress association and its DNS pin span a replacement.
 type routeScopedUDPAttempt struct {
+	meter       *transportstats.Stream
 	raw, io     C.PacketConn
 	association *RouteScopedUDPAssociation
 	tracker     statistic.Tracker
@@ -146,6 +148,7 @@ func (a *routeScopedUDPAttempt) closeTrackedSocket() (bool, error) {
 	closed := false
 	a.closeOnce.Do(func() {
 		closed = true
+		a.meter.End()
 		a.closeErr = a.raw.Close()
 		a.association.closedAt.Store(time.Now().UnixMilli())
 		if a.tracker != nil {
@@ -183,7 +186,9 @@ func (a *routeScopedUDPAttempt) matchedOutcome(initialState string) *RouteScoped
 	if a.association.MatchedOutcome() != nil || a.sent == 0 || a.received == 0 {
 		return nil
 	}
+	sample := a.meter.Sample(time.Now())
 	outcome := a.outcome("datagram_bidirectional", initialState, a.sent, a.received)
+	outcome.transport = sample
 	if a.ordinal == 1 && !a.fallbackUsed && (initialState == sniffer.QUICInitialV1 || initialState == sniffer.QUICInitialV2) {
 		outcome.progress = &scopedQUICProgress{}
 		a.opening = &scopedQUICOpening{signal: outcome.progress}

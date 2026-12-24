@@ -68,6 +68,7 @@ type runtimeTargetTransferProgress struct {
 }
 
 type runtimeTargetTransferStream struct {
+	timing timingBins // Anonymous phase buckets follow the same publication fence as this cursor.
 	// The first reply, a later byte crossing and EOF belong to one connection.
 	// Stage the debit alongside its cursor so a batch cannot sponsor two trials.
 	responseOfferIssued bool

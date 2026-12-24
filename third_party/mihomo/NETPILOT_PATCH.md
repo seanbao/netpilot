@@ -16,6 +16,12 @@
 
 ## NetPilot extension boundaries
 
+### 真实出站传输观测
+
+`common/transportstats` 在 Linux 和 Android 读取真实 TCP 出站套接字的 `TCP_INFO`。Hysteria2、TUIC v4/v5 与 AnyTLS 的客户端在实际分配流时绑定共享会话。只有选中的作用域内连接可将分离的数值交给原有回执链。连接级计数按区间结算，同一会话的 TCP 流和 UDP 关联共用一秒采样上限。未知套接字不产生 RTT 分数。更新 quic-go 后需要复核默认 RTT、丢包计数回退和远端停止发送的语义。
+
+`route_scoped_transport.go` 识别相同 QUIC 流的远端零码停止、非零重置以及 AnyTLS 客户端收到的独立空 FIN。完整会话关闭不能代替该帧。原始读写和关闭结果继续返回调用者。只有完整下行结束、没有并发写和 I/O 异常的流可以交给 Core 重新核对短交付。已授权 TLS 比较沿用原有的计时器和并发预算。独立复核通过后，Core 可让稳定代理多保留 10 毫秒的起跑时间。
+
 ### RoutePlan data-plane seam
 
 在 Mihomo 完成原生规则匹配之后、正式发出应用层业务字节之前，`constant/metadata.go`、`tunnel/tunnel.go`、`tunnel/route_resolution.go` 与 `tunnel/route_dial.go` 消费由 Go Core 下发的不可变 `RoutePlanSnapshot`：

@@ -23,6 +23,8 @@ type selectionReviewTotals struct {
 	siblingControl, siblingPilot                siblingRaceTotals
 	siblingDeferred                             atomic.Int64
 	tcpHelloOverlapWrites, tcpHelloOverlapBytes atomic.Int64
+	tlsStream, tlsHtwo, tlsPSK                  tlsStreamTotals
+	tlsPeerBound                                tlsTimeTotal
 	tcpInteractionHistory                       atomic.Int64
 	tcpPlainDialDirectWon, tcpPlainDialProxyWon atomic.Int64
 	// Mutually exclusive subsets of unsupported. Neither an unknown type
@@ -218,6 +220,52 @@ func countSelectionReview(m *C.Metadata, network C.NetWork, selectedDirect bool)
 }
 
 func AppendSelectionReviewCounts(dst map[string]int64) {
+	dst["tcpTransportDeferred"] = transportDeferred.Load()
+	dst["tcpTransportControlIdle"] = transportControl.idle.Load()
+	dst["tcpTransportControlPrimary"] = transportControl.primary.Load()
+	dst["tcpTransportControlStandby"] = transportControl.standby.Load()
+	dst["tcpTransportControlOther"] = transportControl.other.Load()
+	dst["tcpTransportControlDirect"] = transportControl.direct.Load()
+	dst["tcpTransportControlOverlapWrites"] = transportControl.writes.Load()
+	dst["tcpTransportControlOverlapBytes"] = transportControl.bytes.Load()
+	dst["tcpTransportControlHandoffMicros"] = transportControl.handoffMicros.Load()
+	dst["tcpTransportPilotIdle"] = transportPilot.idle.Load()
+	dst["tcpTransportPilotPrimary"] = transportPilot.primary.Load()
+	dst["tcpTransportPilotStandby"] = transportPilot.standby.Load()
+	dst["tcpTransportPilotOther"] = transportPilot.other.Load()
+	dst["tcpTransportPilotDirect"] = transportPilot.direct.Load()
+	dst["tcpTransportPilotOverlapWrites"] = transportPilot.writes.Load()
+	dst["tcpTransportPilotOverlapBytes"] = transportPilot.bytes.Load()
+	dst["tcpTransportPilotHandoffMicros"] = transportPilot.handoffMicros.Load()
+	dst["tcpTLSHtwoObserved"] = reviews.tlsHtwo.observed.Load()
+	dst["tcpTLSHtwoFirst"] = reviews.tlsHtwo.phase[tlsFirst].count.Load()
+	dst["tcpTLSHtwoFirstMicros"] = reviews.tlsHtwo.phase[tlsFirst].micros.Load()
+	dst["tcpTLSHtwoBlock"] = reviews.tlsHtwo.phase[tlsBlock].count.Load()
+	dst["tcpTLSHtwoBlockMicros"] = reviews.tlsHtwo.phase[tlsBlock].micros.Load()
+	dst["tcpTLSHtwoPayload"] = reviews.tlsHtwo.phase[tlsPayload].count.Load()
+	dst["tcpTLSHtwoPayloadMicros"] = reviews.tlsHtwo.phase[tlsPayload].micros.Load()
+	dst["tcpTLSHtwoLongWait"] = reviews.tlsHtwo.phase[tlsLongWait].count.Load()
+	dst["tcpTLSHtwoLongWaitMicros"] = reviews.tlsHtwo.phase[tlsLongWait].micros.Load()
+	dst["tcpTLSPSKObserved"] = reviews.tlsPSK.observed.Load()
+	dst["tcpTLSPSKFirst"] = reviews.tlsPSK.phase[tlsFirst].count.Load()
+	dst["tcpTLSPSKFirstMicros"] = reviews.tlsPSK.phase[tlsFirst].micros.Load()
+	dst["tcpTLSPSKBlock"] = reviews.tlsPSK.phase[tlsBlock].count.Load()
+	dst["tcpTLSPSKBlockMicros"] = reviews.tlsPSK.phase[tlsBlock].micros.Load()
+	dst["tcpTLSPSKPayload"] = reviews.tlsPSK.phase[tlsPayload].count.Load()
+	dst["tcpTLSPSKPayloadMicros"] = reviews.tlsPSK.phase[tlsPayload].micros.Load()
+	dst["tcpTLSPSKLongWait"] = reviews.tlsPSK.phase[tlsLongWait].count.Load()
+	dst["tcpTLSPSKLongWaitMicros"] = reviews.tlsPSK.phase[tlsLongWait].micros.Load()
+	dst["tcpTLSStreamObserved"] = reviews.tlsStream.observed.Load()
+	dst["tcpTLSStreamFirst"] = reviews.tlsStream.phase[tlsFirst].count.Load()
+	dst["tcpTLSStreamFirstMicros"] = reviews.tlsStream.phase[tlsFirst].micros.Load()
+	dst["tcpTLSStreamBlock"] = reviews.tlsStream.phase[tlsBlock].count.Load()
+	dst["tcpTLSStreamBlockMicros"] = reviews.tlsStream.phase[tlsBlock].micros.Load()
+	dst["tcpTLSStreamPayload"] = reviews.tlsStream.phase[tlsPayload].count.Load()
+	dst["tcpTLSStreamPayloadMicros"] = reviews.tlsStream.phase[tlsPayload].micros.Load()
+	dst["tcpTLSStreamLongWait"] = reviews.tlsStream.phase[tlsLongWait].count.Load()
+	dst["tcpTLSStreamLongWaitMicros"] = reviews.tlsStream.phase[tlsLongWait].micros.Load()
+	dst["tcpTLSPeerBound"] = reviews.tlsPeerBound.count.Load()
+	dst["tcpTLSPeerBoundMicros"] = reviews.tlsPeerBound.micros.Load()
 	dst["tcpHelloOpening"] = reviews.tcpHelloOpening.Load()
 	dst["tcpHelloFollowup"] = reviews.tcpHelloFollowup.Load()
 	dst["tcpSiblingDeferred"] = reviews.siblingDeferred.Load()

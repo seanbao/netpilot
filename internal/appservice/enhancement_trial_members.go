@@ -70,7 +70,7 @@ func (v *runtimeEnhancementTargetLearningView) untriedCost(key runtimeEnhancemen
 // a previous target's decision. Keep confirmation and active target history
 // in their original positions. The per-opening rotation remains in charge.
 func (t *runtimeScopedSelectionTicket) orderChallengers(v *runtimeEnhancementTargetLearningView, e *runtimeEnhancementTargetLearningEntry, ids []string, now int64) []string {
-	if len(ids) < 2 || v == nil || v.baseline == nil {
+	if len(ids) < 2 || (v == nil || v.baseline == nil) && t.transport == nil {
 		return ids
 	}
 	q := t.facts.Query
@@ -92,6 +92,12 @@ func (t *runtimeScopedSelectionTicket) orderChallengers(v *runtimeEnhancementTar
 			}
 			if best < 0 || hint.preferableTo(cost) {
 				best, cost = i, hint
+				if t.transport != nil {
+					t.transport.promoted, t.transport.displaced = "", ""
+				}
+			} else if hint == cost && t.transportPrefers(id, ids[best], now) {
+				t.transport.promoted, t.transport.displaced = id, ids[best]
+				best = i
 			}
 			break
 		}

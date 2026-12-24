@@ -95,7 +95,7 @@ func (v *runtimeEnhancementTargetLearningView) recordEvictions(orders []string, 
 	v.discardThrough = now
 }
 
-func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, now int64, admitted []scopedAdmission) {
+func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, now int64, admitted []scopedAdmission) (expired, evictions int64) {
 	pairs := 0
 	for key, entry := range view.entries {
 		// Histories are immutable. A short-lived read projection must detach
@@ -124,6 +124,7 @@ func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, no
 		alive := now < entry.udpTransfer.until() || len(entry.recordedAdoptions()) != 0 || len(entry.datagramAttempts) != 0 || entry.transfer != nil && now < entry.transfer.Decision.ValidUntilUnixMS+defaultTransferDecisionTTLMS
 		if !alive && !slices.ContainsFunc(raw.Records, func(r routing.TargetEvidenceRecord) bool { return r.Summary.ValidUntilUnixMS > now }) {
 			delete(view.entries, key)
+			expired++
 			continue
 		}
 		pairs += scopedEvidencePairCount(&raw)
@@ -168,4 +169,5 @@ func pruneEnhancementLearningView(view *runtimeEnhancementTargetLearningView, no
 		}
 	}
 	view.recordEvictions(evicted, now)
+	return expired, int64(len(evicted))
 }

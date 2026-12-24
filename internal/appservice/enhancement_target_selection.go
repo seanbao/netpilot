@@ -195,6 +195,10 @@ type RuntimeEnhancementTargetSelectionTicket struct {
 }
 
 type runtimeScopedSelectionTicket struct {
+	transport         *transportPredictions
+	shadow            string
+	shadowCounted     atomic.Bool
+	historyRead       historyRead
 	pacingCost        bool
 	historyHold       string
 	phase             string
@@ -966,6 +970,15 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	}
 	speed := seal.transferHistory(&input, health, source)
 	input.SpeedPriors = speed.pairs
+	if input.ProfileFallbackProtocol == routing.TargetTCP && input.ColdOriginalIdentity != "" && parallel &&
+		(source.unseen || source.empty) && len(input.SpeedPriors) == 0 && input.PreviousRoutePlan == nil &&
+		p.collection.private.planning.Behavior.PrefersInteraction() && p.collection.private.catalog.shortExplorationAllowed(lease, facts.Query) {
+		// A truly unseen target has no entry in the health projection.
+		// Read the same scoped store directly, keeping existing target-history
+		// and bulk lookups independent.
+		seal.forecastTransport(p.cache.view.Load(), now)
+		seal.transport.through = through
+	}
 	ranked, measurement, err := seal.rankWithMeasurements(checkCtx, ranker, input, health, source)
 	if len(input.ArrivalCosts) > 0 && !ranked.ArrivalApplied() {
 		seal.phase = ""
@@ -1007,6 +1020,9 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	}
 	short := measurement.offer
 	until := min(ranked.Plan.ValidUntilUnixMS, input.ValidUntilUnixMS)
+	if s := seal.transport; s != nil && s.promoted != "" && len(ranked.OrderedCandidateIdentities) > 1 && ranked.OrderedCandidateIdentities[1] == s.promoted {
+		until = min(until, s.find(s.promoted).until, s.find(s.displaced).until)
+	}
 	if short != nil {
 		until = min(until, short.until)
 	}
@@ -1044,6 +1060,7 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 				e.pacedReplyDue(sealed.OrderedCandidateIdentities[0], input.Health, now)
 	}
 	seal.speedKeys, seal.speedView, seal.until = speedKeys, speedView, until
+	forecast, observing := seal.shadowForecast(now)
 	if !ticket.CurrentWithContext(checkCtx) {
 		setReason("ticket_current")
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
@@ -1054,11 +1071,16 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
 	if final < issued || final >= until || seal.retired.Load() || !seal.registryCurrent() || checkCtx.Err() != nil ||
-		!seal.currentPublication(p.cache.view.Load()) {
+		!seal.currentPublication(p.cache.view.Load()) || !seal.transportOrderCurrent(p.cache.view.Load(), final) {
 		setReason("ticket_current")
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
+	if observing {
+		seal.publishShadow(forecast)
+	}
+	seal.publishTransport()
 	seal.preparing.Store(false)
+	funnel.issued(seal, input.ProfileFallbackProtocol)
 	if seal.revisit && seal.interaction != nil {
 		learningCounts.revisitRanked.Add(1)
 	}
@@ -1512,6 +1534,7 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 	if len(t.speedKeys) > 0 {
 		p.core.usedSpeedPriors(t.speedView, t.speedKeys, finalNow)
 	}
+	funnel.adopted(t, facts.Selection.ActualAttemptLane)
 	return true, nil
 }
 

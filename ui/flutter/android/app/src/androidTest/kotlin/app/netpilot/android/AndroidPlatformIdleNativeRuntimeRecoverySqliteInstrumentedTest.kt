@@ -150,6 +150,95 @@ class AndroidPlatformIdleNativeRuntimeRecoverySqliteInstrumentedTest {
     }
 
     @Test
+    fun openStartReceiptBlocksExpiryUntilNativeSettlement() {
+        // Use the file-backed production store so reopening runs the full schema check
+        // before a replacement process can retire the old receipt.
+        for (dispatch in listOf(false, true)) {
+            val name = "platform-open-start-${UUID.randomUUID()}.db"
+            val file = AndroidSqlitePlatformStateStore.databaseFile(context, name)
+            var store = AndroidSqlitePlatformStateStore.open(context, name)
+            try {
+                val initial = activeAuthority()
+                store.installIfAbsent(AndroidPlatformStateAuthorityInstall(
+                    initial, listOf(AndroidPlatformArtifactContentWrite(DESCRIPTOR.content, CONFIG.toByteArray())),
+                ))
+                val activation = store.activateProcess(EPOCH, PROCESS_STARTED, "runtime:activated")
+                val detached = requireNotNull(AndroidPlatformNativeRuntimeDetachedFence.from(activation.state, EPOCH))
+                val restore = restoreCommit(initial, detached)
+                assertTrue(store.commit(restore) is AndroidPlatformStateCommitResult.Committed)
+                val ready = restore.authority
+                val claimTime = PROCESS_STARTED + 100
+                val expiry = claimTime + AndroidPlatformOutboxClaimLeasePolicy.PRODUCTION_NATIVE_LEASE_DURATION_MS
+                val change = AndroidHostDurableAggregatePolicy.claimEffect(
+                    ready.host, ready.host.effectHistories.values.single().single().effectID,
+                    EPOCH.leaseOwner(), expiry, claimTime,
+                )
+                val claim = requireNotNull(change.claim)
+                val current = ready.copy(host = change.next)
+                assertTrue(store.commit(AndroidPlatformStateAuthorityCommit(
+                    change.expectedVersion, change.expectedArtifactFence, current,
+                )) is AndroidPlatformStateCommitResult.Committed)
+                val service = AndroidPlatformNativeRuntimeServiceIdentity(EPOCH, 1)
+                val attached = store.attachService(service, detached.resourceRevision, claimTime + 1, "service:attach")
+                    as AndroidPlatformNativeRuntimeStoreWriteResult.Applied
+                val foreground = store.publishForeground(
+                    service, true, attached.value.resourceRevision, claimTime + 2, "service:foreground",
+                ) as AndroidPlatformNativeRuntimeStoreWriteResult.Applied
+                val revision = foreground.value.resourceRevision
+                val key = AndroidPlatformNativeRuntimeReceiptKey.forClaim(claim, EPOCH, service.serviceGeneration)
+                val registered = AndroidPlatformNativeRuntimeReceipt(
+                    key, AndroidPlatformNativeRuntimeReceiptPhase.Registered,
+                    resourceRevision = revision, recordedUnixMs = claimTime + 3, externalWitnessID = "service:register",
+                )
+                assertTrue(store.register(claim, registered, revision) is AndroidPlatformNativeRuntimeStoreWriteResult.Applied)
+                if (dispatch) {
+                    assertTrue(store.beginDispatch(key, revision, claimTime + 4, "service:dispatch")
+                        is AndroidPlatformNativeRuntimeStoreWriteResult.Applied)
+                }
+                val open = requireNotNull(store.readReceipt(key))
+                val proof = AndroidHostCommandEffectProof(
+                    proofID = AndroidPlatformHostCommandIdentityPolicy.proofID(claim, AndroidHostCommandEffectProofOutcome.Unknown),
+                    claim = claim, outcome = AndroidHostCommandEffectProofOutcome.Unknown,
+                    observedUnixMs = expiry, externalWitnessID = "test:expired-start", detail = "Start lease expired",
+                )
+                val expired = AndroidPlatformStateAuthorityTransitionPolicy.expireNativeStartToUnknown(
+                    current, proof, materialization(requireNotNull(current.tunnelSession), requireNotNull(claim.desiredSession)), expiry,
+                ) as AndroidPlatformStateAuthorityTransition.Commit
+                assertEquals(
+                    AndroidPlatformStateCommitResult.Conflict(current.hostStateVersion),
+                    store.commitFromExpectedAuthority(current, expired.transaction),
+                )
+                store.close()
+                store = AndroidSqlitePlatformStateStore.open(context, name)
+                assertEquals(current, store.load())
+                assertEquals(open, store.readReceipt(key))
+                assertEquals(null, store.readProof(key))
+                if (dispatch) {
+                    // A late native completion is still allowed to seal the original dispatch.
+                    val terminal = open.copy(
+                        phase = AndroidPlatformNativeRuntimeReceiptPhase.Unknown,
+                        resourceRevision = open.resourceRevision + 1, recordedUnixMs = expiry + 1,
+                        externalWitnessID = "service:cancelled", detail = "cancelled during startup",
+                    )
+                    assertTrue(store.completeDispatch(key, open.resourceRevision, terminal)
+                        is AndroidPlatformNativeRuntimeStoreWriteResult.Applied)
+                } else {
+                    // Keeping the expired claim confers no right to begin native work.
+                    assertTrue(store.beginDispatch(key, revision, expiry, "service:late")
+                        is AndroidPlatformNativeRuntimeStoreWriteResult.Conflict)
+                    val replacement = AndroidPlatformNativeRuntimeProcessEpoch("pe1:${"b".repeat(64)}")
+                    assertEquals(1, store.activateProcess(replacement, expiry + 1, "runtime:replacement").runtimeLostReceipts)
+                }
+                assertTrue(store.commit(expired.transaction) is AndroidPlatformStateCommitResult.Committed)
+                assertEquals(expired.transaction.authority, store.load())
+            } finally {
+                store.close()
+                SQLiteDatabase.deleteDatabase(file)
+            }
+        }
+    }
+
+    @Test
     fun exactDetachedFenceAtomicallyCommitsOneReadyRestore() = withDatabase { db, authorityAccess ->
         val current = activeAuthority()
         install(db, authorityAccess, current)

@@ -209,7 +209,7 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
         ) {
             return false
         }
-        requireCandidateRetainsInFlightEffects(currentRows.host.effects, rows)
+        if (!candidateRetainsInFlightEffects(currentRows.host.effects, rows)) return false
         val completeArtifactWrites = completeArtifactWrites(rows, artifactWrites)
 
         val reclaimArtifacts = lifecycle.requiresArtifactReclaimBeforeWrites(completeArtifactWrites)
@@ -349,24 +349,31 @@ internal class AndroidPlatformStateAuthoritySqliteDataAccess(
      * Claimed and Unknown effects own unresolved external outcomes; compaction may remove them only
      * after a proof transition first makes the same durable effect terminal or safely Ready.
      */
-    private fun requireCandidateRetainsInFlightEffects(
+    private fun candidateRetainsInFlightEffects(
         currentEffects: List<AndroidHostDurableSqlEffectRow>,
         rows: AndroidPlatformStateAuthoritySqlRows,
-    ) {
-        val candidateEffects = rows.host.effects.associateBy(
-            AndroidHostDurableSqlEffectRow::effectID,
-            { effect -> effect.inFlightIdentity() },
-        )
-        // The complete predecessor was read and validated under this transaction before any
-        // dependent rows changed. Re-reading Claimed/Unknown rows cannot add another observation.
-        if (currentEffects.any { effect ->
-                (effect.state == AndroidHostCommandEffectState.Claimed.wireValue ||
-                    effect.state == AndroidHostCommandEffectState.Unknown.wireValue) &&
-                    candidateEffects[effect.effectID] != effect.inFlightIdentity()
+    ): Boolean {
+        val candidateEffects = rows.host.effects.associateBy(AndroidHostDurableSqlEffectRow::effectID)
+        for (effect in currentEffects) {
+            val claimed = effect.state == AndroidHostCommandEffectState.Claimed.wireValue
+            if (!claimed && effect.state != AndroidHostCommandEffectState.Unknown.wireValue) continue
+            val next = candidateEffects[effect.effectID]
+            if (next?.inFlightIdentity() != effect.inFlightIdentity()) {
+                invalid("platform authority candidate deletes an in-flight Host effect")
             }
-        ) {
-            invalid("platform authority candidate deletes an in-flight Host effect")
+            // Expiry alone cannot close a native operation. Registration and dispatch can
+            // advance independently of HostStateVersion. Keep the exact claim intact until
+            // completion, Service retirement or process activation seals the receipt.
+            if (claimed && next != effect && database.rawQuery(
+                    "SELECT 1 FROM native_runtime_receipts WHERE effect_id = ? " +
+                        "AND phase IN ('registered', 'dispatching') LIMIT 1",
+                    arrayOf(effect.effectID),
+                ).use { it.moveToFirst() }
+            ) {
+                return false
+            }
         }
+        return true
     }
 
     private fun AndroidHostDurableSqlEffectRow.inFlightIdentity() = InFlightEffectIdentity(

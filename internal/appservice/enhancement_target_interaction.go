@@ -460,6 +460,7 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 		in.TransferCollectionPreference != nil || in.TransferTrialPreference != nil || in.TransferComparison != nil {
 		return
 	}
+	t.historyRead.cold = true
 	v := p.core.interactions.Load()
 	// A single authorized standby cannot be reordered. It can still get a
 	// timing suggestion on this exact cold TLS comparison in either direction.
@@ -504,6 +505,7 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 	} else {
 		keys, ok = p.interactionLookup(t.key, q, now, canTime || canMap || len(in.BackupChallengers) >= 2)
 		if ok {
+			t.historyRead.exactLookup = true
 			row = v.exact[keys.key]
 		}
 	}
@@ -600,6 +602,7 @@ func (t *runtimeScopedSelectionTicket) applyInteraction(in *routing.ScopedNative
 		in.ValidUntilUnixMS = min(in.ValidUntilUnixMS, row.firstChoiceUntil())
 		t.interaction = row
 		t.revisit = short
+		t.historyRead.exact, t.historyRead.session = !short, short
 		return
 	}
 	// Older exact and independently corroborated sibling hints only move

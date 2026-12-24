@@ -29,7 +29,17 @@ type Stream struct {
 
 // The first close owns cleanup and publishes one immutable reason to
 // concurrent readers and writers, including a FIN from the receive loop.
-type streamClose struct{ err error }
+type streamClose struct {
+	err     error
+	peerFIN bool
+}
+
+// PeerFIN is true only if the first close was the peer's empty FIN frame
+// for this exact stream. A whole session shutdown uses the same read error.
+func (s *Stream) PeerFIN() bool {
+	ended := s.closed.Load()
+	return ended != nil && ended.peerFIN
+}
 
 // newStream initiates a Stream struct
 func newStream(id uint32, sess *Session) *Stream {
@@ -73,15 +83,15 @@ func (s *Stream) Close() error {
 
 // closeLocally does not echo a FIN to the remote peer.
 func (s *Stream) closeLocally() {
-	_ = s.finish(net.ErrClosed, false)
+	_ = s.finish(net.ErrClosed, false, false)
 }
 
 func (s *Stream) closeWithError(err error) error {
-	return s.finish(err, true)
+	return s.finish(err, true, false)
 }
 
-func (s *Stream) finish(reason error, notify bool) error {
-	if !s.closed.CompareAndSwap(nil, &streamClose{reason}) {
+func (s *Stream) finish(reason error, notify, peerFIN bool) error {
+	if !s.closed.CompareAndSwap(nil, &streamClose{reason, peerFIN}) {
 		return s.closed.Load().err
 	}
 	_ = s.pipeR.Close()

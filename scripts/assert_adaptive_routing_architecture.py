@@ -409,7 +409,11 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
     timer = compact(_go_function_body(code(comparison), "openingTimer"))
     if (not timer.startswith("ifr.stagger!=scopedTLSOpeningDelay||len(r.actors)<2{returnr.stagger,nil}")
             or "if!ok||!isRouteScopedCoreTicket(t){returnr.stagger,nil}" not in timer
-            or "if!suggested{returnr.stagger,nil}ifpilot{if!siblingPilotBudget.take(time.Since(siblingPilotStart))"
+            or "if!suggested{iflink,ok:=t.(interface{TransportTLSOpening()(bool,bool)});ok{"
+               "ifproposed,treatment:=link.TransportTLSOpening();proposed{if!treatment{returnr.stagger,&transportControl}"
+               "if!transportPilotBudget.take(time.Since(siblingPilotStart)){transportDeferred.Add(1)returnr.stagger,nil}"
+               "return2*scopedTLSOpeningDelay,&transportPilot}}returnr.stagger,nil}"
+               "ifpilot{if!siblingPilotBudget.take(time.Since(siblingPilotStart))"
                "{reviews.siblingDeferred.Add(1)returnr.stagger,nil}returnsiblingOpeningDelay,&reviews.siblingPilot}"
                "returnr.stagger,&reviews.siblingControl" not in timer
             or "delay:=r.staggervarcomparison*siblingRaceTotalsif!r.connectOnly{delay,comparison=r.openingTimer()}" not in run

@@ -17,6 +17,9 @@ type siblingTimingBudget [8]atomic.Int64
 
 var siblingPilotStart = time.Now()
 var siblingPilotBudget siblingTimingBudget
+var transportPilotBudget siblingTimingBudget
+var transportPilot, transportControl siblingRaceTotals
+var transportDeferred atomic.Int64
 
 func (b *siblingTimingBudget) take(elapsed time.Duration) bool {
 	for i := range b {
@@ -39,6 +42,20 @@ func (r *scopedTLSRace) openingTimer() (time.Duration, *siblingRaceTotals) {
 	}
 	suggested, pilot := reviewer.SiblingTLSOpening()
 	if !suggested {
+		// Reuse the same two actors, deadline and comparison accounting.
+		// Higher-specificity sibling proposals (including controls) win.
+		if link, ok := t.(interface{ TransportTLSOpening() (bool, bool) }); ok {
+			if proposed, treatment := link.TransportTLSOpening(); proposed {
+				if !treatment {
+					return r.stagger, &transportControl
+				}
+				if !transportPilotBudget.take(time.Since(siblingPilotStart)) {
+					transportDeferred.Add(1)
+					return r.stagger, nil
+				}
+				return 2 * scopedTLSOpeningDelay, &transportPilot
+			}
+		}
 		return r.stagger, nil
 	}
 	if pilot {

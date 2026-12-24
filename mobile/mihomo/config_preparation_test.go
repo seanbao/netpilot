@@ -237,3 +237,46 @@ func TestGlobalCancelReachesReservedPreparationBeforeJNI(t *testing.T) {
 		t.Fatalf("successor cancelled: %v", err)
 	}
 }
+
+func TestCandidateWarmupDeadlineCancelsWholePreparation(t *testing.T) {
+	home, previous := C.Path.HomeDir(), inner.GetTunnel()
+	if err := Init(t.TempDir(), t.TempDir(), new(preparationPlatform)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown(); inner.New(previous); C.SetHomeDir(home) })
+	requested, disconnected := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- struct{}{}
+		<-r.Context().Done()
+		disconnected <- struct{}{}
+	}))
+	defer server.Close()
+	conf := testConfigWithController("127.0.0.1:19090", "info")
+	slow := conf + fmt.Sprintf("rule-providers:\n  slow: {type: http, behavior: domain, format: text, url: %q, path: ./rules/slow}\n", server.URL+"/private?token=fake")
+	owner := NewConfigPreparation()
+	defer owner.CancelConfigPreparation()
+	if err := owner.prepareWithin(slow, 750*time.Millisecond); err != context.DeadlineExceeded {
+		t.Fatal("expected only a redacted deadline error", err)
+	}
+	select {
+	case <-requested:
+	default:
+		t.Fatal("provider was never requested")
+	}
+	select {
+	case <-disconnected:
+	case <-time.After(time.Second):
+		t.Fatal("timed out provider still running")
+	}
+	if owner.ctx.Err() != nil || preparations.ready != nil {
+		t.Fatal("deadline cancelled owner or left a candidate")
+	}
+	if err := owner.PrepareCandidateConfig(conf); err != nil {
+		t.Fatal("subsequent preparation unavailable", err)
+	}
+	ops, err := candidateForApply(owner.ctx, conf, owner)
+	if err != nil || ops == nil {
+		t.Fatal("warmup cancellation leaked into candidate consumption", err)
+	}
+	_ = executor.DiscardConfig(ops)
+}

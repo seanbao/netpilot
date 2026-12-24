@@ -15,6 +15,8 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         self.assertRegex(literals, r'\A\s*(?:"[a-zA-Z]+",\s*)+\Z')
         fields = re.findall(r'"([a-zA-Z]+)"', literals)
         learning = (ROOT / "internal/appservice/enhancement_learning_counts.go").read_text()
+        learning += (ROOT / "internal/appservice/learning_shadow.go").read_text()
+        learning += (ROOT / "internal/appservice/transport_counts.go").read_text()
         native = (ROOT / "mobile/mihomo/route_observation_counts.go").read_text()
         review = (ROOT / "third_party/mihomo/tunnel/route_selection_counts.go").read_text()
         underlay = (ROOT / "third_party/mihomo/listener/sing_tun/underlay_handoff.go").read_text()
@@ -47,7 +49,7 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
         expected_src = (ROOT / "mobile/mihomo/route_observation_counts_test.go").read_text()
         expected = expected_src.split("expected := []string{", 1)[1].split("}", 1)[0]
         self.assertCountEqual(fields, re.findall(r'"([a-zA-Z]+)"', expected))
-        self.assertEqual(len(fields), 284)
+        self.assertEqual(len(fields), 497)
         self.assertIn("sing_tun.AppendDNSRelayCounts(stats)", native)
         self.assertEqual({name for name in fields if name.startswith("dnsUdp")}, {
             "dnsUdpEntries", "dnsUdpStartupRejected", "dnsUdpStartupMicros", "dnsUdpQueuedMicros",
@@ -113,7 +115,18 @@ class RoutingDiagnosticsContractTest(unittest.TestCase):
                               ["dnsHost" + stage + "Micros" for stage in
                                ("Bootstrap", "Establish", "Commit", "Attach", "Load", "Select", "Listen", "Switch")])
         self.assertIn('AndroidDnsHandoffTimings.process.snapshot().forEach { (name, count) ->', dump)
-        self.assertEqual(re.findall(r'writer\.[^\n]+', dump), ['writer.println("$name=$count")'] * 2)
+        network = (ROOT / "ui/flutter/android/app/src/main/kotlin/app/netpilot/android/AndroidNetworkLearning.kt").read_text()
+        self.assertCountEqual(re.findall(r'"(learningHost[A-Za-z]+)"', network),
+                              ["learningHost" + key for key in (
+                                  "Ready", "ProofPresent", "ProofUnsupported", "ProofUnavailable", "ProofStable",
+                                  "ProofChanged", "HandleChanged", "CapabilitiesChanged", "OtherChanged",
+                                  "EnvironmentUnavailable", "EnvironmentCold", "EnvironmentMatch", "EnvironmentWeak",
+                                  "BridgeFailures")] +
+                              ["learningHost" + group + key for group in ("Wifi", "Cellular", "Other")
+                               for key in ("Ready", "EnvironmentUnavailable", "EnvironmentCold",
+                                           "EnvironmentMatch", "EnvironmentWeak")])
+        self.assertIn('AndroidNetworkLearning.process.snapshot().forEach { (name, count) ->', dump)
+        self.assertEqual(re.findall(r'writer\.[^\n]+', dump), ['writer.println("$name=$count")'] * 3)
         self.assertIn('appservice.AppendLearningCounts(stats)', native)
         self.assertIn('tunnel.AppendSelectionReviewCounts(stats)', native)
 

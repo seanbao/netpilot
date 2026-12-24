@@ -101,11 +101,12 @@ func coreStateTransactionMayHaveCommitted(err error) bool {
 }
 
 type sqliteCoreStateStore struct {
-	evidence     atomic.Pointer[targetEvidenceImage]
-	priors       speedPriorStore
-	interactions atomic.Pointer[interactionView]
-	history      *sqliteRuntimeHistoryStore
-	gcClock      func() time.Time // Private test clock; production witnesses use the transaction wall clock.
+	openingVetoes atomic.Pointer[openingVetoes]
+	evidence      atomic.Pointer[targetEvidenceImage]
+	priors        speedPriorStore
+	interactions  atomic.Pointer[interactionView]
+	history       *sqliteRuntimeHistoryStore
+	gcClock       func() time.Time // Private test clock; production witnesses use the transaction wall clock.
 }
 
 type coreStateDatabaseMetadata struct {
@@ -511,6 +512,7 @@ func (store *sqliteCoreStateStore) ResetFromRecovery(
 		"core_state_recovery",
 		"core_speed_prior",
 		"core_interaction_prior",
+		"core_opening_prior",
 		"core_target_evidence",
 	} {
 		if _, err := tx.Exec("DELETE FROM " + table); err != nil {
@@ -1710,6 +1712,7 @@ func requireEmptyCoreStateRows(queryer sqliteQueryer) error {
 		"core_mutation_gc_witnesses",
 		"core_speed_prior",
 		"core_interaction_prior",
+		"core_opening_prior",
 		"core_target_evidence",
 	} {
 		var count int

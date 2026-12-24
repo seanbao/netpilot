@@ -208,6 +208,9 @@ func applySpeedPriorClockReset(tx *sql.Tx, reset *speedPriorClockReset) error {
 	if _, err := tx.Exec("DELETE FROM core_speed_prior WHERE observed_ms > ?", reset.cutoff); err != nil {
 		return err
 	}
+	if _, err := tx.Exec("DELETE FROM core_opening_prior WHERE observed_ms > ?", reset.cutoff); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM core_interaction_prior WHERE observed_ms > ?", reset.cutoff); err != nil {
 		return err
 	}
@@ -527,7 +530,7 @@ func deleteContradictedSpeedPriors(tx *sql.Tx, before, after *runtimeEnhancement
 
 func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after stateFile, lineage string, interactions *interactionChanges) (*speedPriorView, error) {
 	view := s.priors.view.Load()
-	if view != nil && len(view.rows) == 0 && interactions.before != nil && len(interactions.before.exact) == 0 {
+	if view != nil && len(view.rows) == 0 && interactions.before != nil && len(interactions.before.exact) == 0 && len(interactions.before.openings) == 0 {
 		return nil, nil
 	}
 	changed, err := deleteContradictedSpeedPriors(tx, before.RuntimeScopedTargetCache, after.RuntimeScopedTargetCache)
@@ -550,10 +553,13 @@ func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after st
 		if err := removeSpeed(where, args...); err != nil {
 			return err
 		}
+		if err := interactions.forgetOpenings(tx, where, args...); err != nil {
+			return err
+		}
 		return interactions.forget(tx, where, args...)
 	}
 	for id := range before.Profiles {
-		if view != nil && view.profiles[id] == 0 && !interactions.before.has(id) {
+		if view != nil && view.profiles[id] == 0 && !interactions.before.has(id) && (interactions.before == nil || interactions.before.openingProfiles[id] == 0) {
 			continue
 		}
 		next, err := profileConfigurationRevision(after, id, lineage)

@@ -13,6 +13,11 @@ import (
 
 const candidateLifetime = time.Minute
 
+// The Android start owner has a finite lifetime. Limit all provider waves
+// for one candidate together, rather than restarting a timeout for each URL.
+// This deadline ends at preparation; it must not cancel a later LoadConfig.
+const candidateWarmupLimit = 30 * time.Second
+
 type preparedCandidate struct {
 	owner   *ConfigPreparation
 	key     [sha256.Size]byte
@@ -142,7 +147,19 @@ func (p *ConfigPreparation) CancelConfigPreparation() {
 }
 
 func (p *ConfigPreparation) PrepareCandidateConfig(yaml string) error {
-	return prepareCandidateConfig(p.ctx, yaml, p)
+	return p.prepareWithin(yaml, candidateWarmupLimit)
+}
+
+func (p *ConfigPreparation) prepareWithin(yaml string, budget time.Duration) error {
+	ctx, cancel := context.WithTimeout(p.ctx, budget)
+	defer cancel()
+	err := prepareCandidateConfig(ctx, yaml, p)
+	// Interrupted provider errors can join source URLs and credentials.
+	// Only the closed context reason may cross the host boundary.
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
 }
 
 // LoadConfig consumes only this owner's exact candidate. An expired or revoked

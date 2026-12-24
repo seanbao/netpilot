@@ -13,6 +13,7 @@ import (
 // TLS/HTTP/application success or permission. Only the trusted native facade
 // supplies it, with the original actor/attempt/flow and chain custody.
 type RuntimeEnhancementResponseStartTiming struct {
+	lateInteraction                                                   bool // All short gates passed except the prompt first-byte-to-close interval.
 	mappedAddress                                                     string
 	mappedName                                                        bool
 	burst                                                             deliveryBurst
@@ -93,6 +94,10 @@ func (s *runtimeScopedResponseStart) deliveredBy(event *routing.TargetObservatio
 }
 
 func scopedResponseStartTiming(w RuntimeEnhancementTargetOutcomeWitness, facts RuntimeEnhancementTargetOutcome) (value RuntimeEnhancementResponseStartTiming, ok bool) {
+	return scopedResponseWithTransport(w, facts, transportReceipt(w, facts))
+}
+
+func scopedResponseWithTransport(w RuntimeEnhancementTargetOutcomeWitness, facts RuntimeEnhancementTargetOutcome, receipt RuntimeTransportObservation) (value RuntimeEnhancementResponseStartTiming, ok bool) {
 	defer func() {
 		if recover() != nil {
 			value, ok = RuntimeEnhancementResponseStartTiming{}, false
@@ -151,12 +156,13 @@ func scopedResponseStartTiming(w RuntimeEnhancementTargetOutcomeWitness, facts R
 	}
 	s := facts.Selection
 	value.mappedAddress, value.mappedName = "", false
-	value.interactionEnd, value.delayedClose = 0, 0
+	value.interactionEnd, value.delayedClose, value.lateInteraction = 0, 0, false
 	if s != nil && (s.ActualAttemptLane == "rank_selected" || s.ActualAttemptLane == "tls_hello_race" || s.ActualAttemptLane == "tcp_connect_race") &&
 		facts.Trial == nil && s.TrialIdentitySHA256 == "" && s.ComparisonIdentitySHA256 == "" &&
 		facts.UploadBytes < 64<<10 && facts.DownloadBytes < 64<<10 &&
-		responseMeasurementAllowed(facts) && qualifiesShortResponse(value.StartedAtUnixMS, value.FinishedAtUnixMS, facts) {
-		if facts.ObservedAtUnixMS-value.FinishedAtUnixMS <= promptExchangeMS {
+		receipt.interactionAllowed(facts) && qualifiesShortResponse(value.StartedAtUnixMS, value.FinishedAtUnixMS, facts) {
+		value.lateInteraction = facts.ObservedAtUnixMS-value.FinishedAtUnixMS > promptExchangeMS
+		if !value.lateInteraction {
 			value.interactionEnd = facts.ObservedAtUnixMS
 			if s.ActualAttemptLane == "rank_selected" && facts.DestinationIsFakeIP && facts.OriginAddress == "" &&
 				s.SelectedCandidateIdentity == value.CandidateIdentity && currentMappedName(facts.Query) {

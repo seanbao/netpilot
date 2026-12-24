@@ -71,10 +71,13 @@ func (r *interactionRow) valid() bool {
 // Read-only after publication. A ticket holds only the exact row it used.
 // An unrelated learning commit cannot invalidate an opening on another host.
 type interactionView struct {
-	exact    map[string]*interactionRow
-	related  map[string][]*interactionRow
-	profiles map[string]int
-	latest   int64
+	openingLatest   int64
+	openingProfiles map[string]int
+	openings        map[string]*openingPrior
+	exact           map[string]*interactionRow
+	related         map[string][]*interactionRow
+	profiles        map[string]int
+	latest          int64
 }
 
 func (v *interactionView) has(profile string) bool {
@@ -131,10 +134,15 @@ func (s *sqliteCoreStateStore) dropFutureInteractions(now int64) {
 }
 
 func (v *interactionView) through(now int64) *interactionView {
-	if v == nil || v.latest <= now {
+	if v == nil || max(v.latest, v.openingLatest) <= now {
 		return v
 	}
 	fresh := emptyInteractionView()
+	for _, r := range v.openings {
+		if r.observed <= now {
+			fresh.addOpening(r)
+		}
+	}
 	for _, r := range v.exact {
 		if r.observed <= now {
 			fresh.add(r)
@@ -152,8 +160,13 @@ func (s *sqliteCoreStateStore) publishInteractions(c interactionChanges) {
 		s.interactions.Store(c.next.through(s.priors.reset.cutoff))
 		return
 	}
-	s.priors.clock = max(s.priors.clock, c.next.latest)
+	s.priors.clock = max(s.priors.clock, c.next.latest, c.next.openingLatest)
 	s.interactions.Store(c.next)
+	shadowCounts.stored.Add(c.stored)
+	shadowCounts.strengthened.Add(c.strengthened)
+	shadowCounts.withdrawn.Add(c.withdrawn)
+	funnel.historySaved.Add(c.exactSaved)
+	funnel.historyWithdrawn.Add(c.exactWithdrawn)
 }
 
 func loadInteractionView(tx *sql.Tx) (*interactionView, error) {
@@ -174,25 +187,47 @@ func loadInteractionView(tx *sql.Tx) (*interactionView, error) {
 		}
 		v.add(r)
 	}
-	return v, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return v, loadOpenings(tx, v)
 }
 
 // Share the passive qualification transaction, including clear and revoke.
 // Stage only changed rows, with no SQL work or additional lock on a dial.
 type interactionChanges struct {
-	before, next *interactionView
+	before, next                    *interactionView
+	openingsCloned, exactCloned     bool
+	stored, strengthened, withdrawn int64
+	exactSaved, exactWithdrawn      int64
 }
 
 func (c *interactionChanges) mutable() *interactionView {
 	if c.next == nil {
-		if c.before == nil || len(c.before.exact) == 0 {
+		if c.before == nil {
 			c.next = emptyInteractionView()
 		} else {
-			c.next = &interactionView{exact: maps.Clone(c.before.exact), related: maps.Clone(c.before.related), profiles: maps.Clone(c.before.profiles), latest: c.before.latest}
+			next := *c.before
+			c.next = &next
+		}
+	}
+	if !c.exactCloned {
+		if c.next.exact == nil {
+			c.next.exact = make(map[string]*interactionRow)
+			c.next.related = make(map[string][]*interactionRow)
+			c.next.profiles = make(map[string]int)
+		} else {
+			c.next.exact = maps.Clone(c.next.exact)
+			c.next.related = maps.Clone(c.next.related)
+			c.next.profiles = maps.Clone(c.next.profiles)
 			for key, rows := range c.next.related {
 				c.next.related[key] = slices.Clip(rows)
 			}
 		}
+		c.exactCloned = true
 	}
 	return c.next
 }
@@ -253,6 +288,15 @@ func (c *interactionChanges) apply(tx *sql.Tx, updates []interactionRow) error {
 		// An adverse receipt withdraws the previous preference. It never
 		// establishes its opposite or fabricates a latency.
 		if r.winner == "" {
+			view := c.next
+			if view == nil {
+				view = c.before
+			}
+			if view != nil {
+				if old := view.exact[r.key]; old != nil && old.observed <= r.observed {
+					c.exactWithdrawn++
+				}
+			}
 			if err := c.forget(tx, "key_hash=? AND observed_ms<=?", r.key, r.observed); err != nil {
 				return err
 			}
@@ -272,6 +316,7 @@ func (c *interactionChanges) apply(tx *sql.Tx, updates []interactionRow) error {
 		}
 		v.remove(r.key)
 		v.add(r)
+		c.exactSaved++
 		latest = max(latest, r.observed)
 	}
 	if latest == 0 {

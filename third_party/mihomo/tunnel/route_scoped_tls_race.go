@@ -51,7 +51,8 @@ type scopedTLSAttempt struct {
 
 	dialStarted, dialFinished, helloWritten time.Time
 	firstDown                               time.Time
-	overlappedPeer                          bool
+	cancelledAt                             time.Time // coordinator stopped an exchange that was still pending
+	overlappedPeer, helloSent               bool
 	overlapBytes                            int
 	response                                scopedServerHello
 }
@@ -123,6 +124,9 @@ func (a *scopedTLSAttempt) stopAndJoin() error {
 		return nil
 	}
 	a.mu.Lock()
+	if !a.connectOnly && !a.finished && !a.stopped {
+		a.cancelledAt = time.Now()
+	}
 	a.cancel()
 	a.stopped = true
 	a.closeLocked()
@@ -189,6 +193,7 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 	if err = writeSealedClientHello(ctx, a, socket, hello); err != nil {
 		return err
 	}
+	a.helloSent = true
 	a.response, err = readScopedServerHello(a, &hello.offer)
 	if err != nil {
 		return err
@@ -231,7 +236,12 @@ func (r *scopedTLSRace) start(parent context.Context, index int, peer *scopedTLS
 		} else if err == nil {
 			err = a.exchange(ctx, hello)
 		}
+		ended := time.Now()
 		a.mu.Lock()
+		if !a.cancelledAt.IsZero() && (ended.Before(a.cancelledAt) || err == nil || parent.Err() != nil ||
+			errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, C.ErrScopedExecutionRevoked)) {
+			a.cancelledAt = time.Time{}
+		}
 		failedExchange := !a.stopped && parent.Err() == nil && err != nil && !a.dialStarted.IsZero() &&
 			!errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, C.ErrScopedExecutionRevoked) && !errors.Is(err, context.Canceled)
 		a.fatalAlert = failedExchange && errors.Is(err, errScopedTLSFatalAlert)
@@ -457,6 +467,12 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	// Only the committed stream can publish timing. Losers, alerts and
 	// failed client handoffs have no promoted flow or response-start sample.
 	if conn.flow != nil && !winner.firstDown.Before(winner.helloWritten) {
+		if !winner.response.retry {
+			conn.beginTLSPhases(&hello.offer, len(winner.response.wire))
+			if receipt.PeerWaitLowerBound() > 0 && conn.canCountTLSPhases() {
+				reviews.tlsPeerBound.add(receipt.PeerWaitLowerBound())
+			}
+		}
 		conn.recordResponseWaiting(winner.firstDown)
 		// The same observation as serial TLS, after the sole live path
 		// has already been selected. A losing hello can never count.

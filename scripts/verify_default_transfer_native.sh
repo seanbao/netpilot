@@ -23,7 +23,7 @@ CGO_ENABLED=1 go test "${transfer_tests[@]}" -timeout=5m ./mobile/mihomo \
 # Compare first TLS handoffs, independent new hostnames and the first
 # ordinary request after reopening the on-disk store in both directions.
 CGO_ENABLED=1 go test "${transfer_tests[@]}" -timeout=4m ./mobile/mihomo \
-    -run '^TestScoped(FirstInteraction|ConcurrentFirstTLS|ConcurrentBackupCoverage|FirstPlainRequestAfterRestart|SiblingTLSOpening|SiblingTLSLive)$'
+    -run '^TestScoped(FirstInteraction|ConcurrentFirstTLS|ConcurrentBackupCoverage|FirstPlainRequestAfterRestart|SiblingTLSOpening|SiblingTLSLive|OpeningShadow|TransportLearning)$'
 # The independent optional TLS authorization uses real certificates and has
 # its own cancellation and rate-limit cases, with no external DNS or data.
 CGO_ENABLED=1 go test "${transfer_tests[@]}" -timeout=3m ./mobile/mihomo \

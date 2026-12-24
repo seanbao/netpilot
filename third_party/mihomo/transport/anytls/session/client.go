@@ -67,6 +67,7 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
 	var err error
 
 	session = c.getIdleSession()
+	reused := session != nil
 	if session == nil {
 		session, err = c.createSession(ctx)
 	}
@@ -95,6 +96,7 @@ func (c *Client) CreateStream(ctx context.Context) (net.Conn, error) {
 		return nil, fmt.Errorf("failed to create stream: %w", err)
 	}
 
+	session.link.Bind(ctx, reused)
 	return stream, nil
 }
 

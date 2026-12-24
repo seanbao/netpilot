@@ -577,15 +577,16 @@ func routeAttemptFailureKind(err error) string {
 // Kept in process, separate from passive dial/response latency and adoption.
 // A retry request commits a connection but has no normal ServerHello wait.
 type RouteScopedTLSHelloReceipt struct {
-	source          RouteScopedExecutionPermit
-	ticket          RouteScopedTCPSelectionTicket
-	ids             [2]string
-	winner          string
-	attemptID       string
-	dial, helloWait time.Duration
-	unansweredLead  time.Duration
-	cleanup         time.Time
-	hedged, retry   bool
+	source                           RouteScopedExecutionPermit
+	ticket                           RouteScopedTCPSelectionTicket
+	ids                              [2]string
+	winner                           string
+	attemptID                        string
+	dial, helloWait                  time.Duration
+	unansweredLead                   time.Duration
+	peerWaitLowerBound               time.Duration
+	cleanup                          time.Time
+	hedged, retry, beatWrittenDirect bool
 }
 
 func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, winner *scopedTLSAttempt, ack time.Time) *RouteScopedTLSHelloReceipt {
@@ -603,6 +604,20 @@ func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, wi
 	}
 	if !v.retry {
 		v.helloWait = winner.response.complete.Sub(winner.helloWritten)
+		// A hedge can be recorded as soon as the second dial overlaps.
+		// Delaying DIRECT on future sites needs stronger evidence. Both
+		// original paths must have written the full hello without error
+		// before the proxy's verified answer. A late write during cleanup,
+		// a failed dial and a partial first reply do not qualify.
+		if len(attempts) == 2 && winner == attempts[0] && winner.helloSent &&
+			winner.actor.execution.direction == "proxy" && !winner.response.complete.After(ack) {
+			p, end := attempts[1], winner.response.complete
+			v.beatWrittenDirect = p.peer == winner && p.overlappedPeer && !p.replacement &&
+				p.actor.execution.direction == "direct" && p.helloSent && !p.canFallback() && !p.response.retry &&
+				!p.dialStarted.IsZero() && !p.helloWritten.Before(p.dialStarted) && p.helloWritten.Before(end) &&
+				(p.firstDown.IsZero() || p.firstDown.After(end)) &&
+				(!p.cancelledAt.Before(end) || p.verified && p.response.complete.After(end))
+		}
 		// Both workers have joined. Only the original, still silent dial
 		// can establish a lower bound. A fast refusal, partial reply, HRR
 		// or replacement has no such meaning. Never invent a loser RTT.
@@ -610,6 +625,16 @@ func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, wi
 			winner.peer == attempts[0] && !winner.peer.canFallback() && winner.peer.firstDown.IsZero() &&
 			!winner.peer.dialStarted.IsZero() && winner.dialStarted.After(winner.peer.dialStarted) {
 			v.unansweredLead = winner.dialStarted.Sub(winner.peer.dialStarted)
+			// The earlier dial was still outstanding when this complete
+			// ServerHello arrived. Cleanup and scheduler lag cannot extend
+			// the bound. It includes any time waiting for the proxy itself.
+			end := winner.response.complete
+			if !winner.helloWritten.Before(winner.dialStarted) && !end.Before(winner.helloWritten) && !end.After(ack) &&
+				!winner.peer.cancelledAt.Before(end) && v.unansweredLead >= time.Millisecond {
+				if bound := end.Sub(winner.peer.dialStarted); bound <= RouteScopedTCPOverallBudget {
+					v.peerWaitLowerBound = bound
+				}
+			}
 		}
 	}
 	return v
@@ -618,12 +643,14 @@ func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, wi
 func (RouteScopedTLSHelloReceipt) MarshalJSON() ([]byte, error) {
 	return nil, errRouteNativeBindingJSON
 }
-func (*RouteScopedTLSHelloReceipt) UnmarshalJSON([]byte) error       { return errRouteNativeBindingJSON }
-func (r *RouteScopedTLSHelloReceipt) CandidateIdentities() [2]string { return r.ids }
-func (r *RouteScopedTLSHelloReceipt) WinnerIdentity() string         { return r.winner }
-func (r *RouteScopedTLSHelloReceipt) AttemptID() string              { return r.attemptID }
-func (r *RouteScopedTLSHelloReceipt) DialDuration() time.Duration    { return r.dial }
-func (r *RouteScopedTLSHelloReceipt) UnansweredLead() time.Duration  { return r.unansweredLead }
+func (*RouteScopedTLSHelloReceipt) UnmarshalJSON([]byte) error          { return errRouteNativeBindingJSON }
+func (r *RouteScopedTLSHelloReceipt) CandidateIdentities() [2]string    { return r.ids }
+func (r *RouteScopedTLSHelloReceipt) WinnerIdentity() string            { return r.winner }
+func (r *RouteScopedTLSHelloReceipt) AttemptID() string                 { return r.attemptID }
+func (r *RouteScopedTLSHelloReceipt) DialDuration() time.Duration       { return r.dial }
+func (r *RouteScopedTLSHelloReceipt) UnansweredLead() time.Duration     { return r.unansweredLead }
+func (r *RouteScopedTLSHelloReceipt) BeatWrittenDirect() bool           { return r != nil && r.beatWrittenDirect }
+func (r *RouteScopedTLSHelloReceipt) PeerWaitLowerBound() time.Duration { return r.peerWaitLowerBound }
 func (r *RouteScopedTLSHelloReceipt) TLSHelloWait() (time.Duration, bool) {
 	return r.helloWait, !r.retry
 }

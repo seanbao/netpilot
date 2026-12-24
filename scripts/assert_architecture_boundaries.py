@@ -7111,7 +7111,7 @@ def check_core_state_sqlite_boundary(repository: Path) -> list[Violation]:
             "writeCoreMutationGCWitness(tx, gcDeletions, before, after, expectedVersion.Generation, targetVersion.Generation, targetVersion.Lineage, coreMutationGCNow(store))",
         ),
         "internal/appservice/runtime_history_sqlite.go": (
-            "runtimeHistoryDatabaseSchemaVersion  = 9",
+            "runtimeHistoryDatabaseSchemaVersion  = 10",
             "tx.Exec(coreMutationGCWitnessSchema)",
             "maxCoreStateDatabaseOverheadBytes",
             "2*maxStateSnapshotBytes + maxRuntimeHistoryDatabaseBytes +",

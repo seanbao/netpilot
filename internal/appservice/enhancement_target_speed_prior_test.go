@@ -388,6 +388,9 @@ func TestSpeedPriorConsentConfigurationAndResetDeleteDurably(t *testing.T) {
 			b := f.lease.Binding()
 			store := f.svc.stateStore()
 			db := store.coreState.history.db
+			opening := openingForTest(speedPriorHash(action), f.clock.Load()-200)
+			opening.profile, opening.grant, opening.target = b.ProfileID, b.RecordSHA256, speedPriorTargetHash(f.query.Target.Identity)
+			putOpeningForTest(t, store.coreState, opening)
 			before := store.coreState.priors.view.Load()
 			if len(before.rows) == 0 {
 				t.Fatal("missing durable comparison")
@@ -473,6 +476,9 @@ func TestSpeedPriorConsentConfigurationAndResetDeleteDurably(t *testing.T) {
 				want = len(sibling)
 			}
 			var count int
+			if err := db.QueryRow("SELECT count(*) FROM core_opening_prior").Scan(&count); err != nil || count != 0 {
+				t.Fatal("shadow history survived", count, err)
+			}
 			if err := db.QueryRow("SELECT count(*) FROM core_speed_prior").Scan(&count); err != nil || count != want || store.coreState.priors.view.Load() == before {
 				t.Fatal("durable removal", count, want, err)
 			}
@@ -484,6 +490,9 @@ func TestSpeedPriorConsentConfigurationAndResetDeleteDurably(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer newServiceWithStore(opened).Close()
+			if len(opened.coreState.interactions.Load().openings) != 0 {
+				t.Fatal("restart restored shadow row")
+			}
 			total := 0
 			for _, rows := range opened.coreState.priors.view.Load().rows {
 				total += len(rows)

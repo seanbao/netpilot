@@ -14,6 +14,7 @@ import (
 	atomic2 "github.com/metacubex/mihomo/common/atomic"
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/common/pool"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/common/xsync"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
@@ -38,6 +39,7 @@ type clientImpl struct {
 
 	quicConn  *quic.Conn
 	connMutex sync.Mutex
+	link      *transportstats.Session
 
 	openStreams atomic.Int64
 	closed      atomic.Bool
@@ -64,6 +66,7 @@ func (t *clientImpl) getQuicConn(ctx context.Context) (*quic.Conn, error) {
 	t.connMutex.Lock()
 	defer t.connMutex.Unlock()
 	if t.quicConn != nil {
+		t.link.Bind(ctx, true)
 		return t.quicConn, nil
 	}
 	quicConn, err := t.dialFn(ctx)
@@ -85,6 +88,8 @@ func (t *clientImpl) getQuicConn(ctx context.Context) (*quic.Conn, error) {
 	}()
 
 	t.quicConn = quicConn
+	t.link = transportstats.QUIC(quicConn)
+	t.link.Bind(ctx, false)
 	t.openStreams.Store(0)
 	return quicConn, nil
 }
@@ -240,6 +245,7 @@ func (t *clientImpl) forceClose(quicConn *quic.Conn, err error) {
 	if quicConn != nil {
 		if quicConn == t.quicConn {
 			t.quicConn = nil
+			t.link = nil
 		}
 	}
 	errStr := ""

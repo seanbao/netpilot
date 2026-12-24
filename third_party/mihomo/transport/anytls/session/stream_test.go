@@ -45,7 +45,7 @@ func TestRemoteFINWhileWriting(t *testing.T) {
 		if _, err := s.Write([]byte("after FIN")); !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("write after FIN: %v", err)
 		}
-		if !errors.Is(s.Close(), net.ErrClosed) || releases.Load() != 1 {
+		if s.PeerFIN() || !errors.Is(s.Close(), net.ErrClosed) || releases.Load() != 1 {
 			t.Fatal("second close replaced the remote reason or released twice")
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/common/transportstats"
 	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -1064,6 +1065,7 @@ func (s *RouteScopedSelection) applyWithTiming(m *C.Metadata, original C.Proxy, 
 }
 
 type routeScopedProxy struct {
+	link                   transportstats.Slot
 	C.Proxy                // Actual root identity; no clone or same-name global substitution.
 	execution              *RouteScopedExecution
 	entry                  C.Proxy
@@ -1416,7 +1418,7 @@ func (attempt *scopedTCPLeafAttempt) dial(ctx context.Context, p *routeScopedPro
 	}
 	adapterInvoked = true
 	m.UnderlayGeneration = statistic.UnderlayGeneration()
-	conn, err := p.entry.DialContext(ctx, m)
+	conn, err := p.entry.DialContext(p.meterContext(ctx), m)
 	if race != nil {
 		race.dialFinished = time.Now()
 		race.retain(conn)
@@ -1501,6 +1503,7 @@ func (p *routeScopedProxy) promoteTCPLeaf(m *C.Metadata, conn C.Conn, started ti
 	}
 	wrapped := &routeScopedTCPConn{Conn: conn, actor: p, metadata: m.Clone(), started: started, flow: flow}
 	if flow != nil {
+		wrapped.meter = p.promotedMeter(conn)
 		flow.responseConn.CompareAndSwap(nil, wrapped)
 	} else {
 		// This socket is already committed and has no observer to retry.

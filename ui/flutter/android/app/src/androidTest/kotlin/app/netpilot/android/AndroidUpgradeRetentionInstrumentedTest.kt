@@ -37,7 +37,7 @@ import org.junit.runner.RunWith
 class AndroidUpgradeRetentionInstrumentedTest {
     private companion object {
         const val EXPECTED_CORE_STORAGE_SCHEMA = 33
-        const val EXPECTED_PHYSICAL_SCHEMA = 9
+        const val EXPECTED_PHYSICAL_SCHEMA = 10
         const val MAX_PROFILE_BYTES = 1024 * 1024
         const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
         const val MAX_HISTORY_BYTES = 32L * 1024 * 1024
@@ -115,6 +115,10 @@ class AndroidUpgradeRetentionInstrumentedTest {
                 assertEquals(if (before && sourceSchema < 33) 0 else 1, row.getInt(0))
             }
             db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_interaction_prior'", null).use { row ->
+                check(row.moveToFirst())
+                assertEquals(if (before) 0 else 1, row.getInt(0))
+            }
+            db.rawQuery("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='core_opening_prior'", null).use { row ->
                 check(row.moveToFirst())
                 assertEquals(if (before) 0 else 1, row.getInt(0))
             }

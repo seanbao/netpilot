@@ -167,6 +167,7 @@ type RuntimeEnhancementTargetLearner struct {
 }
 
 type runtimeEnhancementTargetLearner struct {
+	shadowReviews            map[string]shadowReview // Owned by the serialized ingest lane.
 	serialRank, parallelRank atomic.Pointer[scopedRankProjection]
 	interactionScope         atomic.Pointer[interactionProjection]
 	core                     *sqliteCoreStateStore
@@ -199,6 +200,8 @@ type runtimeEnhancementLearningKey struct {
 }
 
 type runtimeEnhancementTargetLearningEntry struct {
+	openingRevision            *openingRevision // Live only. Never restored or used to rank a route.
+	coverageCounts             shortCoverageCounts
 	deliveryAnchor             *deliveryAnchor
 	burstCosts                 *burstCosts
 	recentWork                 deliveryRun
@@ -303,6 +306,7 @@ const (
 )
 
 type runtimeEnhancementTargetLearningView struct {
+	transport                  *transportHistory // Process-local egress intervals, never restored.
 	quicSetups                 []*quicRelaySetup
 	baseline                   *trialBaseline
 	revisits                   map[string]*interactionRevisit
@@ -1230,6 +1234,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 	var settledDatagrams []scopedDatagramSettlement
 	var udpChanges []RuntimeEnhancementTargetOutcomeWitness
 	var quicCounts quicLearningDeltas
+	var churn learningChurn
 	stagedFlows := map[*RuntimeEnhancementTargetFlow]*runtimeTargetTransferStream{}
 	stagedShort := map[*runtimeScopedTransferFlow]*runtimeShortExplorationOffer{}
 	if previous != nil && now < previous.observedAt {
@@ -1310,22 +1315,25 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			if timing, valid := scopedProxySetupTiming(w, facts); valid {
 				updated = retainScopedProxySetup(updated, timing, lease, facts.Query, now)
 			}
+			sensor := transportReceipt(w, facts)
 			stageShort := smallCompletedExchange(facts)
 			if ambiguousDeliveryTail(facts, stream) {
 				updated.withholdDelivery(facts)
 				stageShort = false
-			} else if timing, valid := scopedResponseStartTiming(w, facts); valid {
+			} else if timing, valid := scopedResponseWithTransport(w, facts, sensor); valid {
 				if stream.Progress.MissingWindows {
-					timing.interactionEnd, timing.delayedClose = 0, 0
+					timing.interactionEnd, timing.delayedClose, timing.lateInteraction = 0, 0, false
 					timing.burst = deliveryBurst{}
 				}
 				if facts.Kind == "transport_closed" && facts.DownloadBytes >= 512<<10 {
 					timing.tail = observedDeliveryTail(facts, timing.StartedAtUnixMS, stream.Progress)
 				}
 				observed := updated.retainResponseStart(timing, facts.Query, now)
+				stream.timing.observe(timing)
 				stageShort = stageShort || observed != measureNone || timing.postHelloCancel != nil
 			}
 			updated = retainTLSHelloRace(updated, key, w, facts, now)
+			churn.race(entry.lastTLSHelloRace, updated.lastTLSHelloRace, facts.StartedAtUnixMS)
 			updated.adopt(facts)
 			stagedFlows[flow] = stream
 			if !stream.responseOfferIssued && stageShort {
@@ -1338,14 +1346,17 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 				}
 			}
 			if stream.Progress.Terminal {
+				stream.timing.failed = facts.CloseFailed
 				writer.observeClose(w)
 				collectPassiveQualificationEvents(qualificationEvents, key, updated.snapshot, facts.AttemptID)
 				interactionSources[key] = facts.Query
 			}
+			updated.advanceOpening(key)
 			next.entries[key] = updated
 			changedFlowKeys[key] = struct{}{}
 			result.Accepted++
-			acceptedWitnesses = append(acceptedWitnesses, scopedAdmission{w: w, lease: lease, flow: facts.Flow, order: entry.order})
+			record := stageTransport(sensor, key, facts, flow.private.positiveUntil)
+			acceptedWitnesses = append(acceptedWitnesses, scopedAdmission{w: w, lease: lease, flow: facts.Flow, order: entry.order, transport: record})
 			continue
 		}
 		if !checks.collectionCurrent(p.collection) {
@@ -1511,7 +1522,9 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 		}
 		if protocol == routing.TargetTCP {
 			entry.observeShortAttempt(w, facts)
+			oldRace := entry.lastTLSHelloRace
 			entry = retainTLSHelloRace(entry, key, w, facts, now)
+			churn.race(oldRace, entry.lastTLSHelloRace, facts.StartedAtUnixMS)
 			if facts.Kind == "target_tcp_connected" && facts.Selection != nil && coldFallback(*facts.Selection) {
 				entry.fallbackConnect = &scopedFallbackConnect{facts.AttemptID, facts.CandidateIdentity, facts.Selection.SelectedCandidateIdentity}
 			}
@@ -1526,6 +1539,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 		} else {
 			if !retryDatagram {
 				entry = retainScopedDatagramAttempt(entry, key.Target, scopedDatagramAttemptFromExchange(datagram, event.ValidUntilUnixMS, facts.AdapterChain))
+				admission.transport = stageTransport(transportReceipt(w, facts), key, facts, event.ValidUntilUnixMS)
 			}
 			if established != nil || verifiedTimeout {
 				if established != nil && !retryDatagram {
@@ -1541,6 +1555,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 				}
 			}
 		}
+		entry.advanceOpening(key)
 		next.entries[key] = entry
 		result.Accepted++
 		acceptedWitnesses = append(acceptedWitnesses, admission)
@@ -1554,7 +1569,11 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			settledDatagrams = append(settledDatagrams, scopedDatagramSettlement{source: admission, key: key})
 		}
 	}
-	pruneEnhancementLearningView(next, now, acceptedWitnesses)
+	churn.added = int64(len(next.entries))
+	if previous != nil {
+		churn.added -= int64(len(previous.entries))
+	}
+	churn.expired, churn.evicted = pruneEnhancementLearningView(next, now, acceptedWitnesses)
 	if ctx.Err() != nil {
 		suspendScopedTransferWithdrawals(previous, next)
 		return RuntimeEnhancementTargetIngestResult{}, ErrRuntimeEnhancementTargetLearning
@@ -1689,6 +1708,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 		if !retained {
 			continue
 		}
+		funnel.progress(flow.private.stream.timing, stream.timing)
 		flow.private.stream = *stream
 		if stream.responseOfferIssued {
 			flow.private.shortRetry = nil
@@ -1700,6 +1720,7 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 			flow.private.shortRetry = nil
 			retireDurableScopedTransferFlow(p.cache, flow, now)
 			entry.completedPassive = sealCompletedPassiveHealth(entry, flow.private.facts.AttemptID, flow, now)
+			funnel.closed(&entry, flow.private, now)
 			next.entries[key] = entry
 		}
 	}
@@ -1738,9 +1759,15 @@ func (l *RuntimeEnhancementTargetLearner) ingest(ctx context.Context, witnesses 
 		}
 	}
 	next.indexDeliveries(previous, interactionSources, qualificationEvents, p.clock().UnixMilli())
+	next.indexTransport(previous, acceptedWitnesses, now)
 	p.cache.view.Store(next)
+	for _, a := range acceptedWitnesses {
+		observeShadowOutcome(a)
+	}
+	funnel.publish(churn)
 	quicCounts.publish()
 	settle(next)
+	p.recordOpenings(ctx, next, qualificationEvents, interactionSources)
 	return result, nil
 }
 

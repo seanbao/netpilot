@@ -23,7 +23,10 @@ NetPilot 在 Android、Ubuntu Linux 与 Windows 本地管理由你自行导入�
 - 导入的 YAML 配置正文、订阅来源元数据以及每份配置最多 **5 个**本地历史版本；
 - 选路策略偏好、细粒度智能选路授权记录、无损覆盖规则（Rule Overlays）与本地未提交草稿；
 - 隧道会话恢复状态，以及有容量与时效上限的近期连接观测、路径健康样本与本地诊断记录；
+- 在已授权的智能选路范围内，应用可从真实出站连接读取往返时延、波动、重传或丢包、拥塞窗口、复用情况及连接结束原因。内存中最多保留 128 条区间记录，沿用已有的网络、目标与线路标识，每条最多参与判断 90 秒。应用只在本机比较预测和后续交付，可能据此调整获准的备用线路顺序和握手竞速间隔。此功能不发送额外探测，不读取 HTTPS 明文，诊断计数不包含目标、节点名称或请求内容。
 - 短时复访只在当前运行的内存中使用，最多 64 条目标、授权上下文和线路的摘要及计时信息。每条从首次连接起最多参与选路 10 分钟，不另存明文地址或请求内容。
+- 为评估跨重连的预测结果，Android 在本机把网络类型、网络前缀、默认网关、DNS 顺序和 Private DNS 设置处理为带本地密钥保护的环境摘要，无需定位或读取 Wi-Fi 名称。独立的竞速记录表保存配置标识、目标和授权范围等摘要、竞速及交付次数、等待下界和平均耗时。该表不保存原始网络地址或请求内容，最多 2,048 行，记录最多有效 24 小时，后续写入时清除过期项。清除对应学习记录或撤销授权会删除相关记录。相似环境只供本地预测对照，不控制实际出口或发起额外连接。
+- 为核对预测与首选线路的分歧，每个学习器在内存中最多保留 64 条待核对记录，仅含目标上下文和两条线路的摘要及连接关闭时间，最多参与核对 24 小时。网络类型、TLS 客户端是否提议 HTTP/2 或预共享密钥（PSK）、长连接等待等诊断只汇总次数和耗时，不保存密钥内容。
 - 短交互比较保留配置标识、目标与线路摘要、响应耗时和有效期。该表不保存明文域名、IP 或请求正文。最多 4,096 条记录，最长参与选路 24 小时。清除对应学习记录时同步删除。
 - 界面语言等本地应用偏好。
 
@@ -88,7 +91,10 @@ Operational data lives exclusively inside Android app-private storage (with Andr
 - Imported YAML profile content, subscription metadata, and up to **5** retained versions per profile;
 - Routing policy settings, scoped smart-routing permissions, rule overlays, and local editing drafts;
 - Tunnel recovery state alongside bounded recent connection observations, path-health samples, and diagnostic records;
+- Within approved smart-routing rules, the app can read round-trip time, variation, retransmissions or losses, congestion window, reuse and closing status from real outbound connections. It keeps up to 128 intervals in memory under existing network, target and route identifiers. Each interval can influence decisions for up to 90 seconds. The app compares predictions with later deliveries locally and can adjust the order of eligible backups or the timing of an authorized handshake race. This adds no probes and reads no HTTPS plaintext. These diagnostic counters exclude destinations, node names and request contents.
 - Short-term return visits use up to 64 in-memory summaries of destination, authorization context, route hashes and timings. Each is eligible for at most 10 minutes from the first connection. No separate plaintext address or request content is retained for this purpose.
+- To evaluate predictions across reconnections, Android derives a locally keyed environment digest from transport, network prefixes, gateways, ordered DNS servers and private DNS settings. This requires no location or Wi-Fi name. A separate local table stores a profile identifier, scoped destination and permission digests, race and delivery counts, lower bounds on waiting time and timing averages. It stores no raw network addresses or request content. Up to 2,048 records remain eligible for at most 24 hours. Later writes prune expired records. Clearing the corresponding history or revoking permission removes related records. Similarity predictions have no control over route choice or extra connections.
+- When a prediction differs from the preferred route, each learner can hold up to 64 pending comparisons in memory. Each contains only digests of the destination context and the two routes plus the time the connection closed. Comparisons remain eligible for up to 24 hours. Diagnostics for network type, TLS client offers of HTTP/2 or pre-shared keys (PSK), and waits on long-lived connections use aggregate counts and timings. They retain no key material.
 - Short-interaction comparisons store a profile identifier, target and route hashes, timing bounds and expiry times. This table contains no plaintext hostnames, IP addresses or request bodies. Up to 4,096 records can inform routing for at most 24 hours. Clearing the corresponding learning history removes these records.
 - UI language and local display preferences.
 

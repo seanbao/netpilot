@@ -154,6 +154,13 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
         // No authority lock is held across controller or native calls. Callbacks read the
         // latest context again, so delayed delivery can never renew an earlier network.
+        val ready = source.update as? AndroidPhysicalNetworkReady<*>
+        val current = snapshot()
+        if (ready != null && current != null && current.androidNetworkGeneration == ready.ownerGeneration &&
+            current.revision == ready.revision
+        ) {
+            runCatching { AndroidNetworkLearning.process.observe(ready) }
+        }
         notifyChanged(notify)
     }
 

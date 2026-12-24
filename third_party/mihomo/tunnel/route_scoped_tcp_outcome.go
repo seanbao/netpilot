@@ -15,6 +15,7 @@ import (
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/common/transportstats"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/quic-go"
@@ -101,6 +102,8 @@ type RouteScopedTCPTransferWindow struct {
 // metadata, or decoding JSON cannot fabricate actual-attempt custody. Claim
 // lets a trusted queue accept an event once; it is not routing permission.
 type RouteScopedTCPOutcome struct {
+	transport            transportstats.Sample
+	terminalReason       string
 	shortExchangeElapsed time.Duration
 	smallBurstWait       time.Duration
 	smallBurstBand       uint32
@@ -845,6 +848,11 @@ func (p *routeScopedProxy) flushControlOutcomes() {
 // must not silently bypass actual byte custody. Lease fences remain allocation
 // and telemetry boundaries; they do not interrupt this established socket.
 type routeScopedTCPConn struct {
+	writeStoppedAfterDown atomic.Bool
+	meter                 *transportstats.Stream
+	beforeClose           sync.Once
+	finalTransport        transportstats.Sample
+	strictEOF             atomic.Bool
 	C.Conn
 	actor                        *routeScopedProxy
 	metadata                     *C.Metadata
@@ -885,6 +893,7 @@ type routeScopedTCPConn struct {
 	firstReadEnd                 atomic.Int64
 	shortExchange                atomic.Pointer[scopedShortExchange]
 	smallBurst                   atomic.Pointer[scopedSmallBurst]
+	tlsPhases                    atomic.Pointer[scopedTLSPhases]
 	postHelloEnd                 atomic.Pointer[scopedPostHelloEnd]
 	openingEnded                 atomic.Int64  // write half-close offset, only when both counters still match
 	openingTotals                atomic.Uint64 // bounded upload/download pair, frozen together on a real read
@@ -1234,6 +1243,14 @@ func (c *routeScopedTCPConn) captureResponseWaiting(readStarted, finished time.T
 	}
 	write := c.responseWrite.Load()
 	if write == nil || write.conn != c || write.finished.After(finished) {
+		// A fast reply can beat publication of the write proof. Preserve
+		// only the diagnostic read time, never a responseWaiting receipt.
+		if m := c.tlsPhases.Load(); m != nil && c.canCountTLSPhases() {
+			d := c.flow.started.Sub(c.flow.dialStarted) + time.Duration(c.firstReadEnd.Load()-1)
+			if d >= m.writeStart {
+				m.observe(tlsFirst, d)
+			}
+		}
 		return
 	}
 	c.recordReplyStart(finished, uint64(n))
@@ -1252,7 +1269,11 @@ func (c *routeScopedTCPConn) recordReplyStart(finished time.Time, firstReadBytes
 		r.firstReadUpload = c.upload.Load()
 		r.firstReadBytes = firstReadBytes
 	}
-	c.flow.responseWaiting.CompareAndSwap(nil, r)
+	if c.flow.responseWaiting.CompareAndSwap(nil, r) {
+		if m := c.tlsPhases.Load(); m != nil && c.canCountTLSPhases() {
+			m.observe(tlsFirst, r.finished.Sub(r.started))
+		}
+	}
 }
 
 // Check only fixed byte milestones. A burst followed by a long idle Close
@@ -1580,6 +1601,11 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 	facts.ClosedPromptDelivery = terminal && !closeFailed && !facts.TLSReplyExcluded && c.promptDelivery(now, up, down)
 	facts.Windows = []RouteScopedTCPTransferWindow{window}
 	o := &RouteScopedTCPOutcome{actor: c.actor, metadata: c.flow.metadata, flow: c.flow, facts: facts}
+	if terminal {
+		o.transport, o.terminalReason = c.finalTransport, c.terminalClass(facts)
+	} else if up > 0 && down > 0 && elapsed >= time.Second && !c.localReadClosed.Load() {
+		o.transport = c.meter.Sample(now)
+	}
 	if down >= initialResponseBytes && !c.transferIOFailed() {
 		if d := time.Duration(c.initialDataElapsed.Load()); d > 0 && d <= now.Sub(c.flow.dialStarted) {
 			o.initialDataWait = d
@@ -1687,6 +1713,11 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 		}
 	}
 	n, err := c.Conn.Read(b)
+	if n > 0 && (err == nil || errors.Is(err, io.EOF)) {
+		if m := c.tlsPhases.Load(); m != nil {
+			m.followup(c)
+		}
+	}
 	if firstRead {
 		c.endFirstRead()
 	}
@@ -1709,8 +1740,13 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 		c.postHelloEnd.Load().cancel()
 	}
 	if err != nil {
-		if errors.Is(err, io.EOF) {
+		// AnyTLS uses net.ErrClosed for both session loss and a peer FIN.
+		// Observe only its explicit, immutable FIN receipt. Preserve the
+		// original return to the relay, including real write failures.
+		remoteFIN := err == net.ErrClosed && n == 0 && !c.localReadClosed.Load() && c.anyTLSPeerFIN()
+		if errors.Is(err, io.EOF) || remoteFIN {
 			if !c.localReadClosed.Load() {
+				c.strictEOF.Store(err == io.EOF || remoteFIN)
 				c.peerEOF.Store(true)
 			}
 		} else {
@@ -1735,6 +1771,9 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 	}
 	if n > 0 {
 		total := c.download.Add(uint64(n))
+		if m := c.tlsPhases.Load(); m != nil {
+			m.crossing(c, uint64(n), total)
+		}
 		if burst := c.smallBurst.Load(); burst != nil {
 			burst.observe(c, b[:n], total, burstRead, false)
 		}
@@ -1761,6 +1800,7 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 	}
 	firstWrite := len(b) != 0 && !c.responseWriteOnce.Load() && c.ownsResponseObservation() && c.responseWriteOnce.CompareAndSwap(false, true)
 	var helloBytes uint64
+	var offered *tlsHelloOffer
 	confirmedName := false
 	if firstWrite {
 		var host string
@@ -1768,6 +1808,7 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 			host = c.flow.facts.Resolution.Host
 		}
 		if offer := singleRecordClientHelloForName(b, host); offer != nil {
+			offered = offer
 			confirmedName = offer.matchesObservedName && offer.psks == 0
 			helloBytes = uint64(len(b))
 			if smallBurstOffer(offer) {
@@ -1786,10 +1827,29 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 	if c.ongoingWrites.Add(1) != 1 {
 		c.quietRejected.Store(true)
 	}
-	if helloBytes != 0 {
+	var staged *scopedTLSPhases
+	if offered != nil {
 		c.openingAlert.Store(alertWriting)
+		staged = c.stageTLSPhases(offered, 0)
 	}
+	hadReply := c.download.Load() != 0
 	n, err := c.Conn.Write(b)
+	// An encrypted record after a positive reply could be more business
+	// data or shutdown. Report the ordering without guessing its contents.
+	if hadReply && len(b) > 0 && n == 0 && err != nil {
+		c.writeStoppedAfterDown.Store(true)
+	}
+	if staged != nil {
+		if err == nil && n == len(b) && c.ownsCommittedStream() && !c.flow.retired.Load() && !c.localReadClosed.Load() {
+			staged.commit()
+		} else {
+			c.tlsPhases.CompareAndSwap(staged, nil)
+		}
+	} else if err == nil && n > 0 && n == len(b) && offered == nil {
+		if m := c.tlsPhases.Load(); m != nil {
+			m.upload(c)
+		}
+	}
 	if helloBytes != 0 {
 		c.finishOpeningAlertWrite(err == nil && n == len(b))
 	}
@@ -1876,6 +1936,7 @@ func (c *routeScopedTCPConn) CloseRead() error {
 func (c *routeScopedTCPConn) Close() error {
 	c.endFirstRead()
 	c.localReadClosed.Store(true)
+	c.captureTransport()
 	err := c.Conn.Close()
 	c.once.Do(func() {
 		if err != nil || c.transferIOFailed() {
